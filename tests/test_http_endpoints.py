@@ -6,6 +6,7 @@ Uses the ``make_handler`` fixture to construct handlers without a running server
 
 import asyncio
 import json
+import re
 import urllib.error
 from pathlib import Path
 from unittest.mock import patch
@@ -57,6 +58,25 @@ class TestDashboardHandlerGET:
         assert status == 200
         assert b"ContextCut" in raw
         assert b"https://github.com/StevoKeano/ContextCut-PRO/blob/main/README.md" in raw
+
+    def test_dashboard_has_code_copy_buttons(self, make_handler):
+        status, raw = make_handler("/", "GET")
+        assert status == 200
+        html = raw.decode("utf-8", errors="replace")
+        assert 'class="code-copy"' in html
+        assert "function renderChatText" in html
+        assert "CODE_BLOCK_TEXT" in html
+        assert "navigator.clipboard.writeText" in html
+        assert r"const re = /```([^\n`]*)\n?" in html
+
+    def test_dashboard_scan_paths_reset_typing_before_do_scan(self, make_handler):
+        status, raw = make_handler("/", "GET")
+        assert status == 200
+        html = raw.decode("utf-8", errors="replace")
+        matches = re.findall(
+            r"resetSendButton\(\);\s*doScan\(fullText, assistantDiv, bubble\);", html
+        )
+        assert len(matches) >= 2
 
     def test_agent_kb_enabled_helper(self, monkeypatch):
         import qdrant_proxy_final as qpf

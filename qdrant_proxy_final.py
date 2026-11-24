@@ -3546,6 +3546,11 @@ tr:hover td{{background:var(--surf2)}}
 .msg.user{{align-self:flex-end}}.msg.assistant{{align-self:flex-start}}
 .bubble{{padding:9px 13px;border-radius:var(--r);line-height:1.6;white-space:pre-wrap;word-break:break-word;font-size:13px}}
 .bubble:empty{{display:none}}
+.code-block{{position:relative;margin:8px 0;border:1px solid var(--border);border-radius:6px;background:var(--bg);overflow:hidden}}
+.code-block pre{{margin:0;padding:14px 12px 12px;overflow-x:auto;white-space:pre;font-family:JetBrains Mono,monospace;font-size:12px;line-height:1.5}}
+.code-block code{{white-space:pre}}
+.code-copy{{position:absolute;top:6px;right:6px;background:var(--surf2);border:1px solid var(--border);color:var(--muted);font-size:10px;padding:3px 8px;border-radius:4px;cursor:pointer}}
+.code-copy:hover{{color:var(--text);border-color:var(--accent)}}
 .msg.user .bubble{{background:var(--accent);color:#000;font-weight:500}}
 .msg.assistant .bubble{{background:var(--surf2);border:1px solid var(--border)}}
 .generated-images{{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}}
@@ -4254,8 +4259,9 @@ async function runScan(text, assistantDiv, bubble, signal) {{
     }}
     // Persist scan display HTML to server session (always, even if no passages matched)
     if (bubble) {{
-      const finalHtml = sanitizeScanHtml(stripDeadKnowledgeLinks(linkCitations(highlighted)));
+      const finalHtml = protectCodeFences(sanitizeScanHtml(stripDeadKnowledgeLinks(linkCitations(highlighted))), text);
       bubble.innerHTML = finalHtml;
+      attachDiffusionImages(bubble, text);
       if (sessionId && conversationHistory.length > 0) {{
         const idx = conversationHistory.length - 1;
         fetch('/api/session/scan/' + sessionId, {{
@@ -4340,7 +4346,7 @@ async function testScan() {{
     if (data.backend) meta.push('backend: ' + data.backend);
     if (data.evidence) meta.push('evidence: ' + data.evidence);
     const note = meta.length ? '<div style="font-size:9px;color:var(--muted);margin-top:4px">' + esc(meta.join(' / ')) + '</div>' : '';
-    asstDiv.innerHTML = '<div class="bubble">' + sanitizeScanHtml(highlighted) + note + '</div>';
+    asstDiv.innerHTML = '<div class="bubble">' + protectCodeFences(sanitizeScanHtml(highlighted), TEST_SCAN_TEXT) + note + '</div>';
   }} catch(e) {{
     asstDiv.innerHTML = '<div class="bubble">\\u274c Test scan error: ' + esc(e.message) + '</div>';
   }}
@@ -4353,6 +4359,87 @@ function esc(s) {{
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
     .replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/\\n/g,'<br>');
 }}
+
+function escCode(s) {{
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}}
+
+const CODE_BLOCK_TEXT = Object.create(null);
+let codeBlockSeq = 0;
+
+function extractCodeBlocks(text) {{
+  const blocks = [];
+  const re = /```([^\\n`]*)\\n?([\\s\\S]*?)```/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {{
+    blocks.push({{start: m.index, end: re.lastIndex, code: m[2].replace(/\\n$/, '')}});
+  }}
+  const tail = text.slice(re.lastIndex);
+  const open = tail.indexOf('```');
+  if (open >= 0) {{
+    const rest = tail.slice(open + 3).replace(/^[^\\n]*\\n/, '').replace(/\\n$/, '');
+    blocks.push({{start: re.lastIndex + open, end: text.length, code: rest}});
+  }}
+  return blocks;
+}}
+
+function codeBlockHtml(code) {{
+  const id = 'code-' + (++codeBlockSeq);
+  CODE_BLOCK_TEXT[id] = code;
+  return '<div class="code-block"><button type="button" class="code-copy" data-code-id="' + id + '">Copy</button><pre><code data-code="' + escAttr(code) + '">' + escCode(code) + '</code></pre></div>';
+}}
+
+function renderChatText(raw) {{
+  const text = String(raw || '');
+  const blocks = extractCodeBlocks(text);
+  let html = '';
+  let cursor = 0;
+  for (const b of blocks) {{
+    html += stripDeadKnowledgeLinks(linkCitations(esc(text.slice(cursor, b.start))));
+    html += codeBlockHtml(b.code);
+    cursor = b.end;
+  }}
+  html += stripDeadKnowledgeLinks(linkCitations(esc(text.slice(cursor))));
+  return html;
+}}
+
+function protectCodeFences(html, raw) {{
+  const blocks = extractCodeBlocks(String(raw || ''));
+  let idx = 0;
+  return html.replace(/```([^\\n`]*)\\n?([\\s\\S]*?)```/g, (m, lang, body) => {{
+    const b = blocks[idx++];
+    return codeBlockHtml(b ? b.code : body.replace(/\\n$/, ''));
+  }});
+}}
+
+async function copyPlainText(text) {{
+  try {{
+    await navigator.clipboard.writeText(text);
+    return true;
+  }} catch (e) {{
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {{ ok = document.execCommand('copy'); }} catch (e2) {{}}
+    ta.remove();
+    return ok;
+  }}
+}}
+
+document.addEventListener('click', async (e) => {{
+  const btn = e.target.closest('.code-copy');
+  if (!btn) return;
+  e.preventDefault();
+  const codeEl = btn.parentElement && btn.parentElement.querySelector('code');
+  const text = CODE_BLOCK_TEXT[btn.dataset.codeId] || (codeEl && codeEl.dataset.code) || '';
+  const ok = await copyPlainText(text);
+  btn.textContent = ok ? 'Copied' : 'Failed';
+  setTimeout(() => {{ btn.textContent = 'Copy'; }}, 1600);
+}});
 
 function _diffusionImageAllowed(raw) {{
   try {{
@@ -5155,7 +5242,7 @@ function appendMsg(role, text, statHtml) {{
   const box = document.getElementById('messages');
   const div = document.createElement('div');
   div.className = 'msg ' + role;
-  const display = role === 'assistant' ? stripDeadKnowledgeLinks(linkCitations(esc(text))) : esc(text);
+  const display = role === 'assistant' ? renderChatText(text) : esc(text);
   div.innerHTML =
     `<div class="bubble">${{display}}</div>` +
     (statHtml ? `<div class="msg-meta"><div class="msg-stat">${{statHtml}}</div></div>` : '');
@@ -5983,7 +6070,12 @@ async function sendMessage(taskIdOverride) {{
       if (thinkingBlock) thinkingBlock.open = false;
       if (fullText) {{
         conversationHistory.push({{role:'assistant', content:fullText}});
+        if (bubble) {{
+          bubble.innerHTML = renderChatText(fullText);
+          attachDiffusionImages(bubble, fullText);
+        }}
         if (scanMode) {{
+          resetSendButton();
           doScan(fullText, assistantDiv, bubble);
           return;
         }}
@@ -6065,6 +6157,10 @@ async function sendMessage(taskIdOverride) {{
 
     ensureBubble();
     if (!fullText) bubble.innerHTML = '<em>(no response)</em>';
+    else {{
+      bubble.innerHTML = renderChatText(fullText);
+      attachDiffusionImages(bubble, fullText);
+    }}
     conversationHistory.push({{role:'assistant', content:fullText}});
 
     try {{
@@ -6089,6 +6185,7 @@ async function sendMessage(taskIdOverride) {{
 
     if (scanMode) {{
       clearTimeout(agentTimeout);
+      resetSendButton();
       doScan(fullText, assistantDiv, bubble);
       return;
     }}
@@ -6365,9 +6462,10 @@ async function recallSession(sid) {{
     if (msgs) {{
       msgs.innerHTML = s.history.map(m => {{
         if (m.role === 'assistant' && m.scan_html) {{
-          return '<div class="msg assistant"><div class="bubble">' + sanitizeScanHtml(stripDeadKnowledgeLinks(m.scan_html)) + '</div></div>';
+          const scanHtml = protectCodeFences(sanitizeScanHtml(stripDeadKnowledgeLinks(m.scan_html)), m.content || '');
+          return '<div class="msg assistant"><div class="bubble">' + scanHtml + '</div></div>';
         }}
-        return '<div class="msg ' + m.role + '"><div class="bubble">' + (m.role === 'assistant' ? stripDeadKnowledgeLinks(linkCitations(esc(m.content))) : esc(m.content)) + '</div></div>';
+        return '<div class="msg ' + m.role + '"><div class="bubble">' + (m.role === 'assistant' ? renderChatText(m.content) : esc(m.content)) + '</div></div>';
       }}).join('');
       msgs.querySelector('.bubble:last-of-type')?.scrollIntoView({{behavior:'instant', block:'end'}});
     }}
