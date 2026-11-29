@@ -3551,6 +3551,9 @@ tr:hover td{{background:var(--surf2)}}
 .code-block code{{white-space:pre}}
 .code-copy{{position:absolute;top:6px;right:6px;background:var(--surf2);border:1px solid var(--border);color:var(--muted);font-size:10px;padding:3px 8px;border-radius:4px;cursor:pointer}}
 .code-copy:hover{{color:var(--text);border-color:var(--accent)}}
+.msg-actions{{display:flex;justify-content:flex-start;margin-top:3px;padding:0 4px}}
+.raw-copy{{background:transparent;border:1px solid var(--border);color:var(--muted);font-size:9px;padding:2px 7px;border-radius:4px;cursor:pointer}}
+.raw-copy:hover{{color:var(--text);border-color:var(--accent)}}
 .msg.user .bubble{{background:var(--accent);color:#000;font-weight:500}}
 .msg.assistant .bubble{{background:var(--surf2);border:1px solid var(--border)}}
 .generated-images{{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}}
@@ -4366,28 +4369,79 @@ function escCode(s) {{
 }}
 
 const CODE_BLOCK_TEXT = Object.create(null);
+const RAW_MESSAGE_TEXT = new WeakMap();
 let codeBlockSeq = 0;
 
-function extractCodeBlocks(text) {{
+function findFenceBlocks(text) {{
+  const src = String(text || '');
+  const lines = src.split('\\n');
   const blocks = [];
-  const re = /```([^\\n`]*)\\n?([\\s\\S]*?)```/g;
-  let m;
-  while ((m = re.exec(text)) !== null) {{
-    blocks.push({{start: m.index, end: re.lastIndex, code: m[2].replace(/\\n$/, '')}});
+  let offset = 0;
+  let openLine = -1;
+  let fenceLen = 0;
+  let start = 0;
+  let codeStart = 0;
+  for (let i = 0; i < lines.length; i++) {{
+    const line = lines[i];
+    const lineStart = offset;
+    const lineEnd = lineStart + line.length;
+    const trimmed = line.replace(/^ {{0,3}}/, '');
+    if (openLine < 0) {{
+      const m = trimmed.match(/^(`{{3,}})([^`\\n]*)$/);
+      if (m) {{
+        openLine = i;
+        fenceLen = m[1].length;
+        start = lineStart;
+        codeStart = lineEnd + 1;
+      }}
+    }} else {{
+      const m = trimmed.match(/^(`{{3,}})\\s*$/);
+      if (m && m[1].length >= fenceLen) {{
+        blocks.push({{start, end: lineEnd, codeStart, codeEnd: lineStart}});
+        openLine = -1;
+      }}
+    }}
+    offset = lineEnd + 1;
   }}
-  const tail = text.slice(re.lastIndex);
-  const open = tail.indexOf('```');
-  if (open >= 0) {{
-    const rest = tail.slice(open + 3).replace(/^[^\\n]*\\n/, '').replace(/\\n$/, '');
-    blocks.push({{start: re.lastIndex + open, end: text.length, code: rest}});
+  if (openLine >= 0) {{
+    blocks.push({{start, end: src.length, codeStart, codeEnd: src.length}});
   }}
   return blocks;
+}}
+
+function extractCodeBlocks(text) {{
+  const src = String(text || '');
+  return findFenceBlocks(src).map(b => ({{
+    start: b.start,
+    end: b.end,
+    code: src.slice(b.codeStart, b.codeEnd).replace(/\\n$/, '')
+  }}));
 }}
 
 function codeBlockHtml(code) {{
   const id = 'code-' + (++codeBlockSeq);
   CODE_BLOCK_TEXT[id] = code;
   return '<div class="code-block"><button type="button" class="code-copy" data-code-id="' + id + '">Copy</button><pre><code data-code="' + escAttr(code) + '">' + escCode(code) + '</code></pre></div>';
+}}
+
+function attachRawCopy(msgDiv, getText) {{
+  if (!msgDiv || typeof getText !== 'function') return;
+  RAW_MESSAGE_TEXT.set(msgDiv, getText);
+  let actions = null;
+  for (const child of msgDiv.children) {{
+    if (child.classList && child.classList.contains('msg-actions')) {{ actions = child; break; }}
+  }}
+  if (!actions) {{
+    actions = document.createElement('div');
+    actions.className = 'msg-actions';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'raw-copy';
+    btn.textContent = 'Copy raw';
+    btn.title = 'Copy the exact reply, including brackets';
+    actions.appendChild(btn);
+    msgDiv.appendChild(actions);
+  }}
 }}
 
 function renderChatText(raw) {{
@@ -4405,12 +4459,33 @@ function renderChatText(raw) {{
 }}
 
 function protectCodeFences(html, raw) {{
+  const src = String(html || '');
   const blocks = extractCodeBlocks(String(raw || ''));
-  let idx = 0;
-  return html.replace(/```([^\\n`]*)\\n?([\\s\\S]*?)```/g, (m, lang, body) => {{
-    const b = blocks[idx++];
-    return codeBlockHtml(b ? b.code : body.replace(/\\n$/, ''));
-  }});
+  if (!blocks.length) return src;
+  let norm = '';
+  const map = [];
+  for (let i = 0; i < src.length;) {{
+    if (src.startsWith('<br>', i)) {{ norm += '\\n'; map.push(i); i += 4; }}
+    else if (src.startsWith('<br/>', i)) {{ norm += '\\n'; map.push(i); i += 5; }}
+    else if (src.startsWith('<br />', i)) {{ norm += '\\n'; map.push(i); i += 6; }}
+    else {{ norm += src[i]; map.push(i); i += 1; }}
+  }}
+  map.push(src.length);
+  const ranges = findFenceBlocks(norm);
+  let out = '';
+  let cursor = 0;
+  for (let i = 0; i < ranges.length; i++) {{
+    const r = ranges[i];
+    const start = map[r.start] !== undefined ? map[r.start] : r.start;
+    const end = map[r.end] !== undefined ? map[r.end] : src.length;
+    if (start < cursor) continue;
+    out += src.slice(cursor, start);
+    const code = blocks[i] ? blocks[i].code : norm.slice(r.codeStart, r.codeEnd).replace(/\\n$/, '');
+    out += codeBlockHtml(code);
+    cursor = end;
+  }}
+  out += src.slice(cursor);
+  return out;
 }}
 
 async function copyPlainText(text) {{
@@ -4431,14 +4506,22 @@ async function copyPlainText(text) {{
 }}
 
 document.addEventListener('click', async (e) => {{
-  const btn = e.target.closest('.code-copy');
+  const btn = e.target.closest('.code-copy, .raw-copy');
   if (!btn) return;
   e.preventDefault();
-  const codeEl = btn.parentElement && btn.parentElement.querySelector('code');
-  const text = CODE_BLOCK_TEXT[btn.dataset.codeId] || (codeEl && codeEl.dataset.code) || '';
+  let text = '';
+  if (btn.classList.contains('raw-copy')) {{
+    const msgDiv = btn.closest('.msg');
+    const getter = msgDiv && RAW_MESSAGE_TEXT.get(msgDiv);
+    text = typeof getter === 'function' ? String(getter() || '') : String(getter || '');
+  }} else {{
+    const codeEl = btn.parentElement && btn.parentElement.querySelector('code');
+    text = CODE_BLOCK_TEXT[btn.dataset.codeId] || (codeEl && codeEl.dataset.code) || '';
+  }}
   const ok = await copyPlainText(text);
+  const label = btn.classList.contains('raw-copy') ? 'Copy raw' : 'Copy';
   btn.textContent = ok ? 'Copied' : 'Failed';
-  setTimeout(() => {{ btn.textContent = 'Copy'; }}, 1600);
+  setTimeout(() => {{ btn.textContent = label; }}, 1600);
 }});
 
 function _diffusionImageAllowed(raw) {{
@@ -5247,6 +5330,7 @@ function appendMsg(role, text, statHtml) {{
     `<div class="bubble">${{display}}</div>` +
     (statHtml ? `<div class="msg-meta"><div class="msg-stat">${{statHtml}}</div></div>` : '');
   box.appendChild(div);
+  if (role === 'assistant') attachRawCopy(div, () => text);
   attachDiffusionImages(div.querySelector('.bubble'), text);
   div.scrollIntoView({{behavior:'smooth', block:'start'}});
 }}
@@ -5846,6 +5930,7 @@ async function sendMessage(taskIdOverride) {{
     assistantDiv.className = 'msg assistant';
     assistantDiv.innerHTML = '<div class="bubble"></div>';
     box.appendChild(assistantDiv);
+    attachRawCopy(assistantDiv, () => fullText);
     bubble = assistantDiv.querySelector('.bubble');
     assistantDiv.scrollIntoView({{behavior:'smooth', block:'start'}});
   }}
@@ -6467,6 +6552,12 @@ async function recallSession(sid) {{
         }}
         return '<div class="msg ' + m.role + '"><div class="bubble">' + (m.role === 'assistant' ? renderChatText(m.content) : esc(m.content)) + '</div></div>';
       }}).join('');
+      const assistantMsgs = Array.from(msgs.querySelectorAll('.msg.assistant'));
+      const assistantHistory = s.history.filter(m => m.role === 'assistant');
+      assistantMsgs.forEach((div, i) => {{
+        const m = assistantHistory[i];
+        attachRawCopy(div, () => m.content || '');
+      }});
       msgs.querySelector('.bubble:last-of-type')?.scrollIntoView({{behavior:'instant', block:'end'}});
     }}
     document.querySelectorAll('[style*="z-index:1000"]').forEach(el => el.remove());
