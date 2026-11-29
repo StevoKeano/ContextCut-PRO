@@ -27,6 +27,10 @@ ALLOWED_EXT = {".md", ".txt", ".py", ".js", ".ts", ".html", ".css", ".csv", ".js
                ".go", ".rs", ".rb", ".java", ".c", ".cpp", ".h", ".sh", ".sql", ".log"}
 CTX_LIMIT   = int(os.getenv("CC_CTX_LIMIT", "32768"))
 
+_FONT_TAG_RE = re.compile(r"</?font\b[^>]*>", re.IGNORECASE)
+def _strip_font_tags(value):
+    return _FONT_TAG_RE.sub("", str(value or ""))
+
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 KB_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -285,6 +289,9 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>ContextCut-Free</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{--bg:#0F172A;--surf:#1E293B;--border:#334155;--text:#E2E8F0;--muted:#64748B;--accent:#0EA5E9;--accent2:#7C3AED;--err:#EF4444;--ok:#4ADE80}
@@ -416,13 +423,60 @@ let _sid=null, _sending=false, _kbOpen=false, _wsOn=false, _models=[];
 
 function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
 function escAttr(s){return esc(s).replace(/"/g,'&quot;')}
+const KATEX_DELIMITERS = [
+  {left: '$$', right: '$$', display: true},
+  {left: '$', right: '$', display: false},
+  {left: '\\[', right: '\\]', display: true},
+  {left: '\\(', right: '\\)', display: false}
+];
+const MATH_SEGMENTS = Object.create(null);
+let mathSegmentSeq = 0;
+
+function renderMathInBubble(el){
+  if(!el||typeof window.renderMathInElement!=='function')return;
+  try{window.renderMathInElement(el,{delimiters:KATEX_DELIMITERS,throwOnError:false});}catch(e){}
+}
+function stripFontTags(s){
+  return String(s==null?'':s)
+    .replace(/<\/?font\b[^>]*>/gi,'')
+    .replace(/&lt;\/?font\b[^&]*&gt;/gi,'');
+}
+function protectMath(text){
+  const src=String(text||'');
+  let out='',i=0;
+  while(i<src.length){
+    let open='',close='',end=-1;
+    if(src.startsWith('$$',i)){open='$$';close='$$';}
+    else if(src.startsWith('\\[',i)){open='\\[';close='\\]';}
+    else if(src.startsWith('\\(',i)){open='\\(';close='\\)';}
+    else if(src[i]==='$'){open='$';close='$';}
+    if(!open){out+=src[i++];continue;}
+    end=src.indexOf(close,i+open.length);
+    if(end<0){out+=src[i++];continue;}
+    const tex=src.slice(i+open.length,end);
+    const id=++mathSegmentSeq;
+    MATH_SEGMENTS[id]={left:open,right:close,tex};
+    out+='CTXMATHPLACEHOLDER'+id+'END';
+    i=end+close.length;
+  }
+  return out;
+}
+function restoreMath(html){
+  return String(html||'').replace(/CTXMATHPLACEHOLDER(\d+)END/g,(m,id)=>{
+    const seg=MATH_SEGMENTS[id];
+    return seg?escAttr(seg.left+seg.tex+seg.right):m;
+  });
+}
 function md(s){
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-    .replace(/```(\w*)\n([\s\S]*?)```/g,'<pre><code>$2</code></pre>')
-    .replace(/`([^`]+)`/g,'<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>')
-    .replace(/\*([^*]+)\*/g,'<i>$1</i>')
-    .replace(/\n/g,'<br>');
+  const protectedText=protectMath(stripFontTags(s));
+  return restoreMath(
+    protectedText.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/```(\w*)\n([\s\S]*?)```/g,'<pre><code>$2</code></pre>')
+      .replace(/`([^`]+)`/g,'<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>')
+      .replace(/\*([^*]+)\*/g,'<i>$1</i>')
+      .replace(/\n/g,'<br>')
+  );
 }
 
 function addMsg(role,content,extra){
@@ -430,6 +484,7 @@ function addMsg(role,content,extra){
   d.className='msg '+role;
   d.innerHTML=role==='user'?esc(content):md(content);
   if(extra) d.innerHTML+=extra;
+  if(role==='ass')renderMathInBubble(d);
   _('cht').appendChild(d);
   _('cht').scrollTop=_('cht').scrollHeight;
 }
@@ -515,11 +570,11 @@ async function send(){
       for(const line of lines){
         if(!line.startsWith('data: '))continue;
         const d=JSON.parse(line.slice(6));
-        if(d.done){_sid=d.sid;_done=true;if(d.sources&&d.sources.length)_sources=d.sources;}
+        if(d.done){_sid=d.sid;_done=true;renderMathInBubble(msgEl);if(d.sources&&d.sources.length)_sources=d.sources;}
         else if(d.error){addMsg('ass','Error: '+esc(d.error));}
         else if(d.token){
           if(!msgEl){const el=document.createElement('div');el.className='msg ass';_('cht').appendChild(el);msgEl=el;}
-          full+=d.token; msgEl.innerHTML=md(full); _('cht').scrollTop=_('cht').scrollHeight;
+          full+=d.token; msgEl.innerHTML=md(full); renderMathInBubble(msgEl); _('cht').scrollTop=_('cht').scrollHeight;
         }
       }
     }
@@ -527,6 +582,7 @@ async function send(){
     if(!_done&&buf.startsWith('data: ')){
       try{const d=JSON.parse(buf.slice(6));if(d.done){_sid=d.sid;_done=true;if(d.sources&&d.sources.length)_sources=d.sources;}}catch(e){}
     }
+    if(msgEl)renderMathInBubble(msgEl);
     if(_sources&&_sources.length)addMsg('ass','**Sources:** '+_sources.map(s=>'`'+esc(s.filename)+'`').join(', '),'');
     loadSessions(); loadStats();
   }catch(e){
@@ -779,6 +835,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         for chunk in _chat_stream_yield(messages, model=model):
                             delta = chunk.get("message", {}).get("content", "")
                             if delta:
+                                delta = _strip_font_tags(delta)
                                 full_reply += delta
                                 event = json.dumps({"token": delta, "done": False})
                                 self.wfile.write(f"data: {event}\n\n".encode())
@@ -813,6 +870,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     reply = resp.get("message", {}).get("content", "")
                     if not reply:
                         reply = resp.get("response", "")
+                    reply = _strip_font_tags(reply)
                 except Exception as e:
                     return self._send(*_json({"error": str(e)}, 500))
 

@@ -118,6 +118,26 @@ EMBED_DIM_MAP = {
 }
 
 
+_FONT_TAG_RE = re.compile(r"</?font\b[^>]*>", re.IGNORECASE)
+
+
+def _strip_font_tags(value):
+    """Remove stray font/XML styling tags without touching inner text or LaTeX."""
+    if isinstance(value, str):
+        return _FONT_TAG_RE.sub("", value)
+    return value
+
+
+def _clean_font_tags(value):
+    if isinstance(value, str):
+        return _strip_font_tags(value)
+    if isinstance(value, list):
+        return [_clean_font_tags(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _clean_font_tags(item) for key, item in value.items()}
+    return value
+
+
 def _get_embed_dim(model: str) -> int:
     if not model:
         return 1024
@@ -2269,38 +2289,85 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     read_chunk = getattr(resp, "read1", resp.read)
                     decoder = codecs.getincrementaldecoder("utf-8")("ignore")
                     text_buf = ""
+
+                    def _clean_sse_line(line):
+                        stripped = line.strip()
+                        if stripped.startswith("data: ") and stripped != "data: [DONE]":
+                            try:
+                                chunk_data = json.loads(stripped[6:])
+                                choices = chunk_data.get("choices") or []
+                                if choices and isinstance(choices[0], dict):
+                                    delta = choices[0].get("delta") or {}
+                                    content = delta.get("content")
+                                    if isinstance(content, str):
+                                        clean = _strip_font_tags(content)
+                                        if clean:
+                                            full_response.append(clean)
+                                        if clean != content:
+                                            delta["content"] = clean
+                                            return "data: " + json.dumps(
+                                                chunk_data, ensure_ascii=False
+                                            )
+                            except Exception:
+                                pass
+                        return line
+
+                    def _write_sse_text(value):
+                        if not value:
+                            return
+                        payload = value.encode("utf-8")
+                        self.wfile.write(
+                            f"{len(payload):X}\r\n".encode() + payload + b"\r\n"
+                        )
+                        self.wfile.flush()
+
                     while True:
                         chunk = read_chunk(4096)
                         if not chunk:
+                            text_buf += decoder.decode(b"", final=True)
+                            if text_buf:
+                                _write_sse_text(
+                                    _clean_sse_line(text_buf.rstrip("\r")) + "\n"
+                                )
                             self.wfile.write(b"0\r\n\r\n")
+                            self.wfile.flush()
                             if session_id and full_response:
                                 add_to_history(
                                     session_id, "assistant", "".join(full_response)
                                 )
                             break
-                        size = f"{len(chunk):X}\r\n".encode()
-                        self.wfile.write(size + chunk + b"\r\n")
-                        self.wfile.flush()
-                        try:
-                            text_buf += decoder.decode(chunk)
-                            while "\n" in text_buf:
-                                line, text_buf = text_buf.split("\n", 1)
-                                line = line.strip()
-                                if line.startswith("data: ") and line != "data: [DONE]":
-                                    try:
-                                        chunk_data = json.loads(line[6:])
-                                        delta = chunk_data.get("choices", [{}])[0].get(
-                                            "delta", {}
-                                        )
-                                        content = delta.get("content", "")
-                                        if content:
-                                            full_response.append(content)
-                                    except Exception:
-                                        pass
-                        except Exception:
-                            pass
+                        text_buf += decoder.decode(chunk)
+                        out_lines = []
+                        while "\n" in text_buf:
+                            line, text_buf = text_buf.split("\n", 1)
+                            out_lines.append(_clean_sse_line(line.rstrip("\r")) + "\n")
+                        _write_sse_text("".join(out_lines))
                 else:
                     resp_body = resp.read()
+                    try:
+                        resp_json = json.loads(resp_body)
+                        changed = False
+                        for choice in resp_json.get("choices") or []:
+                            if not isinstance(choice, dict):
+                                continue
+                            message = choice.get("message")
+                            if isinstance(message, dict):
+                                content = message.get("content")
+                                if isinstance(content, str):
+                                    clean = _strip_font_tags(content)
+                                    if clean != content:
+                                        message["content"] = clean
+                                        changed = True
+                            text = choice.get("text")
+                            if isinstance(text, str):
+                                clean = _strip_font_tags(text)
+                                if clean != text:
+                                    choice["text"] = clean
+                                    changed = True
+                        if changed:
+                            resp_body = json.dumps(resp_json, ensure_ascii=False).encode()
+                    except Exception:
+                        pass
                     self.send_header("Content-Length", str(len(resp_body)))
                     self.end_headers()
                     self.wfile.write(resp_body)
@@ -3477,6 +3544,9 @@ def make_dashboard():
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ContextCut-PRO</title>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
 <style>
 :root{{--bg:#0d111e;--surf:#131a2b;--surf2:#182233;--border:#1e2d42;--text:#d1dce8;--muted:#5a7a9a;--accent:#00d4ff;--green:#22c55e;--yellow:#f59e0b;--red:#ef4444;--th-bg:#0a1628;--hit-bg:#0a1a2e;--hover:#1e293b;--active:#0f172a;--r:6px}}
 .light{{--bg:#f4f7fb;--surf:#fff;--surf2:#edf2f7;--border:#cbd5e1;--text:#0f172a;--muted:#475569;--accent:#0284c7;--th-bg:#e2e8f0;--hit-bg:#f1f5f9;--hover:#f1f5f9;--active:#e2e8f0}}
@@ -4262,8 +4332,9 @@ async function runScan(text, assistantDiv, bubble, signal) {{
     }}
     // Persist scan display HTML to server session (always, even if no passages matched)
     if (bubble) {{
-      const finalHtml = protectCodeFences(sanitizeScanHtml(stripDeadKnowledgeLinks(linkCitations(highlighted))), text);
+      const finalHtml = stripFontTags(protectCodeFences(sanitizeScanHtml(stripDeadKnowledgeLinks(linkCitations(highlighted))), text));
       bubble.innerHTML = finalHtml;
+      renderMathInBubble(bubble);
       attachDiffusionImages(bubble, text);
       if (sessionId && conversationHistory.length > 0) {{
         const idx = conversationHistory.length - 1;
@@ -4349,7 +4420,8 @@ async function testScan() {{
     if (data.backend) meta.push('backend: ' + data.backend);
     if (data.evidence) meta.push('evidence: ' + data.evidence);
     const note = meta.length ? '<div style="font-size:9px;color:var(--muted);margin-top:4px">' + esc(meta.join(' / ')) + '</div>' : '';
-    asstDiv.innerHTML = '<div class="bubble">' + protectCodeFences(sanitizeScanHtml(highlighted), TEST_SCAN_TEXT) + note + '</div>';
+    asstDiv.innerHTML = '<div class="bubble">' + stripFontTags(protectCodeFences(sanitizeScanHtml(highlighted), TEST_SCAN_TEXT)) + note + '</div>';
+    renderMathInBubble(asstDiv);
   }} catch(e) {{
     asstDiv.innerHTML = '<div class="bubble">\\u274c Test scan error: ' + esc(e.message) + '</div>';
   }}
@@ -4366,6 +4438,79 @@ function esc(s) {{
 function escCode(s) {{
   return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
     .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}}
+
+const KATEX_DELIMITERS = [
+  {{left: '$$', right: '$$', display: true}},
+  {{left: '$', right: '$', display: false}},
+  {{left: '\\\\[', right: '\\\\]', display: true}},
+  {{left: '\\\\(', right: '\\\\)', display: false}}
+];
+const MATH_SEGMENTS = Object.create(null);
+let mathSegmentSeq = 0;
+
+function renderMathInBubble(el) {{
+  if (!el || typeof window.renderMathInElement !== 'function') return;
+  try {{
+    window.renderMathInElement(el, {{
+      delimiters: KATEX_DELIMITERS,
+      throwOnError: false
+    }});
+  }} catch(e) {{}}
+}}
+
+function stripFontTags(s) {{
+  return String(s == null ? '' : s)
+    .replace(/<\\/?font\\b[^>]*>/gi, '')
+    .replace(/&lt;\\/?font\\b[^&]*&gt;/gi, '');
+}}
+
+function protectMath(text) {{
+  const src = String(text || '');
+  let out = '';
+  let i = 0;
+  while (i < src.length) {{
+    let open = '';
+    let close = '';
+    let display = false;
+    let end = -1;
+    if (src.startsWith('$$', i)) {{
+      open = '$$'; close = '$$'; display = true;
+    }} else if (src.startsWith('\\\\[', i)) {{
+      open = '\\\\['; close = '\\\\]'; display = true;
+    }} else if (src.startsWith('\\\\(', i)) {{
+      open = '\\\\('; close = '\\\\)'; display = false;
+    }} else if (src[i] === '$') {{
+      open = '$'; close = '$'; display = false;
+    }}
+    if (!open) {{ out += src[i++]; continue; }}
+    end = src.indexOf(close, i + open.length);
+    if (end < 0) {{ out += src[i++]; continue; }}
+    const tex = src.slice(i + open.length, end);
+    const id = ++mathSegmentSeq;
+    MATH_SEGMENTS[id] = {{left: open, right: close, tex, display}};
+    out += 'CTXMATHPLACEHOLDER' + id + 'END';
+    i = end + close.length;
+  }}
+  return out;
+}}
+
+function restoreMath(html) {{
+  return String(html || '').replace(/CTXMATHPLACEHOLDER(\\d+)END/g, (m, id) => {{
+    const seg = MATH_SEGMENTS[id];
+    if (!seg) return m;
+    return escCode(seg.left + seg.tex + seg.right);
+  }});
+}}
+
+function renderInlineText(raw) {{
+  return restoreMath(stripDeadKnowledgeLinks(linkCitations(esc(protectMath(stripFontTags(raw))))));
+}}
+
+function setAssistantHtml(el, raw, final) {{
+  if (!el) return;
+  el.innerHTML = final ? renderChatText(raw) : renderInlineText(raw);
+  renderMathInBubble(el);
 }}
 
 const CODE_BLOCK_TEXT = Object.create(null);
@@ -4445,16 +4590,16 @@ function attachRawCopy(msgDiv, getText) {{
 }}
 
 function renderChatText(raw) {{
-  const text = String(raw || '');
+  const text = stripFontTags(raw);
   const blocks = extractCodeBlocks(text);
   let html = '';
   let cursor = 0;
   for (const b of blocks) {{
-    html += stripDeadKnowledgeLinks(linkCitations(esc(text.slice(cursor, b.start))));
-    html += codeBlockHtml(b.code);
+    html += renderInlineText(text.slice(cursor, b.start));
+    html += codeBlockHtml(stripFontTags(b.code));
     cursor = b.end;
   }}
-  html += stripDeadKnowledgeLinks(linkCitations(esc(text.slice(cursor))));
+  html += renderInlineText(text.slice(cursor));
   return html;
 }}
 
@@ -5330,7 +5475,10 @@ function appendMsg(role, text, statHtml) {{
     `<div class="bubble">${{display}}</div>` +
     (statHtml ? `<div class="msg-meta"><div class="msg-stat">${{statHtml}}</div></div>` : '');
   box.appendChild(div);
-  if (role === 'assistant') attachRawCopy(div, () => text);
+  if (role === 'assistant') {{
+    attachRawCopy(div, () => text);
+    renderMathInBubble(div.querySelector('.bubble'));
+  }}
   attachDiffusionImages(div.querySelector('.bubble'), text);
   div.scrollIntoView({{behavior:'smooth', block:'start'}});
 }}
@@ -6058,7 +6206,7 @@ async function sendMessage(taskIdOverride) {{
                 if (thinkingBlock) thinkingBlock.open = false;
                 fullText += data.token;
                 ensureBubble();
-                bubble.innerHTML = stripDeadKnowledgeLinks(linkCitations(esc(fullText)));
+                setAssistantHtml(bubble, fullText, false);
                 attachDiffusionImages(bubble, fullText);
               }} else if (data.name && data.input && !data.result) {{
                 const td = getToolDiv();
@@ -6109,11 +6257,11 @@ async function sendMessage(taskIdOverride) {{
                 removeTyping();
                 finishGenerationProgress();
                 if (thinkingBlock) thinkingBlock.open = false;
-                const doneText = typeof data.response === 'string' ? data.response : '';
+                const doneText = typeof data.response === 'string' ? stripFontTags(data.response) : '';
                 if (doneText.trim()) {{
                   fullText = doneText;
                   ensureBubble();
-                  bubble.innerHTML = stripDeadKnowledgeLinks(linkCitations(esc(fullText)));
+                  setAssistantHtml(bubble, fullText, false);
                   attachDiffusionImages(bubble, fullText);
                 }} else if (!fullText) {{
                   ensureBubble();
@@ -6125,9 +6273,9 @@ async function sendMessage(taskIdOverride) {{
               }} else if (data.response) {{
                 removeTyping();
                 if (thinkingBlock) thinkingBlock.open = false;
-                fullText = data.response;
+                fullText = stripFontTags(data.response);
                 ensureBubble();
-                bubble.innerHTML = stripDeadKnowledgeLinks(linkCitations(esc(fullText)));
+                setAssistantHtml(bubble, fullText, false);
                 attachDiffusionImages(bubble, fullText);
               }} else if (data.error) {{
                 removeTyping();
@@ -6153,10 +6301,11 @@ async function sendMessage(taskIdOverride) {{
       removeTyping();
       finishGenerationProgress();
       if (thinkingBlock) thinkingBlock.open = false;
+      fullText = stripFontTags(fullText);
       if (fullText) {{
         conversationHistory.push({{role:'assistant', content:fullText}});
         if (bubble) {{
-          bubble.innerHTML = renderChatText(fullText);
+          setAssistantHtml(bubble, fullText, true);
           attachDiffusionImages(bubble, fullText);
         }}
         if (scanMode) {{
@@ -6195,6 +6344,7 @@ async function sendMessage(taskIdOverride) {{
     const reader  = resp.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
+    let sawDone = false;
 
     while (true) {{
       const {{done, value}} = await reader.read();
@@ -6205,7 +6355,12 @@ async function sendMessage(taskIdOverride) {{
       buf = lines.pop();
       for (const line of lines) {{
         const trimmed = line.trim();
-        if (!trimmed || trimmed === 'data: [DONE]') continue;
+        if (!trimmed) continue;
+        if (trimmed === 'data: [DONE]') {{
+          sawDone = true;
+          renderMathInBubble(bubble);
+          continue;
+        }}
         if (!trimmed.startsWith('data: ')) continue;
         try {{
           const chunk = JSON.parse(trimmed.slice(6));
@@ -6214,7 +6369,7 @@ async function sendMessage(taskIdOverride) {{
             const em = typeof chunk.error === 'string' ? chunk.error : (chunk.error.message || JSON.stringify(chunk.error));
             fullText += '\\n\\n\\u26a0 ' + em;
             ensureBubble();
-            bubble.innerHTML = stripDeadKnowledgeLinks(linkCitations(esc(fullText)));
+            setAssistantHtml(bubble, fullText, false);
             attachDiffusionImages(bubble, fullText);
             continue;
           }}
@@ -6227,12 +6382,13 @@ async function sendMessage(taskIdOverride) {{
           if (thinkingBlock) thinkingBlock.open = false;
           fullText += token;
           ensureBubble();
-          bubble.innerHTML = stripDeadKnowledgeLinks(linkCitations(esc(fullText)));
+          setAssistantHtml(bubble, fullText, false);
           attachDiffusionImages(bubble, fullText);
         }} catch(e) {{}}
       }}
     }}
     if (thinkingBlock) thinkingBlock.open = false;
+    if (sawDone) renderMathInBubble(bubble);
 
     const box = document.getElementById('messages');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 100;
@@ -6240,10 +6396,11 @@ async function sendMessage(taskIdOverride) {{
       box.scrollTop = box.scrollHeight;
     }}
 
+    fullText = stripFontTags(fullText);
     ensureBubble();
     if (!fullText) bubble.innerHTML = '<em>(no response)</em>';
     else {{
-      bubble.innerHTML = renderChatText(fullText);
+      setAssistantHtml(bubble, fullText, true);
       attachDiffusionImages(bubble, fullText);
     }}
     conversationHistory.push({{role:'assistant', content:fullText}});
@@ -6547,13 +6704,14 @@ async function recallSession(sid) {{
     if (msgs) {{
       msgs.innerHTML = s.history.map(m => {{
         if (m.role === 'assistant' && m.scan_html) {{
-          const scanHtml = protectCodeFences(sanitizeScanHtml(stripDeadKnowledgeLinks(m.scan_html)), m.content || '');
+          const scanHtml = protectCodeFences(stripFontTags(sanitizeScanHtml(stripDeadKnowledgeLinks(m.scan_html))), m.content || '');
           return '<div class="msg assistant"><div class="bubble">' + scanHtml + '</div></div>';
         }}
         return '<div class="msg ' + m.role + '"><div class="bubble">' + (m.role === 'assistant' ? renderChatText(m.content) : esc(m.content)) + '</div></div>';
-      }}).join('');
-      const assistantMsgs = Array.from(msgs.querySelectorAll('.msg.assistant'));
-      const assistantHistory = s.history.filter(m => m.role === 'assistant');
+        }}).join('');
+        msgs.querySelectorAll('.msg.assistant .bubble').forEach(renderMathInBubble);
+        const assistantMsgs = Array.from(msgs.querySelectorAll('.msg.assistant'));
+        const assistantHistory = s.history.filter(m => m.role === 'assistant');
       assistantMsgs.forEach((div, i) => {{
         const m = assistantHistory[i];
         attachRawCopy(div, () => m.content || '');
@@ -9409,7 +9567,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     )
 
                     def _oc_emit(data):
-                        payload = dict(data)
+                        payload = _clean_font_tags(dict(data))
                         evt = payload.get("type", "message")
                         try:
                             self.wfile.write(
@@ -9441,6 +9599,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                                 _oc_err
                                 or "✅ OpenCode finished but returned no textual response."
                             )
+                        output = _strip_font_tags(output)
                         add_to_history(sid, "assistant", output)
                         record(
                             {
@@ -9499,6 +9658,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                                 _oc_err
                                 or "✅ OpenCode finished but returned no textual response."
                             )
+                        output = _strip_font_tags(output)
                         _oc_emit({"type": "done", "response": output})
                         try:
                             self.wfile.write(
@@ -9962,7 +10122,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                         return local_tools
 
                     def _clean_final_text(text):
-                        text = (text or "").strip()
+                        text = _strip_font_tags((text or "").strip())
                         if not text:
                             return ""
                         if extract_textual_tool_calls(text):
@@ -10250,6 +10410,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             "Try simplifying the prompt."
                         )
                         print(f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] ⏰ Timeout", flush=True)
+                    output = _strip_font_tags(output)
                     add_to_history(sid, "assistant", output)
                     if not kb_lookup_done:
                         tok = count_tokens(message) + count_tokens(output)
@@ -10268,7 +10429,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     payload = {"response": output, "task_id": task_id}
                     if agent_warning:
                         payload["warning"] = agent_warning
-                    resp = json.dumps(payload).encode()
+                    resp = json.dumps(_clean_font_tags(payload)).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(resp)))
@@ -10282,7 +10443,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     self.end_headers()
 
                     def _agent_sse(data):
-                        payload = dict(data)
+                        payload = _clean_font_tags(dict(data))
                         evt = payload.get("type", "message")
                         self.wfile.write(
                             f"event: {evt}\ndata: {json.dumps(payload)}\n\n".encode()
@@ -10310,7 +10471,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         pass
 
-                    add_to_history(sid, "assistant", full_output)
+                    add_to_history(sid, "assistant", _strip_font_tags(full_output))
                     if not kb_lookup_done:
                         tok = count_tokens(message) + count_tokens(full_output)
                         record(

@@ -67,7 +67,22 @@ class TestDashboardHandlerGET:
         assert "function renderChatText" in html
         assert "CODE_BLOCK_TEXT" in html
         assert "navigator.clipboard.writeText" in html
-        assert r"const re = /```([^\n`]*)\n?" in html
+        assert "function findFenceBlocks" in html
+        assert r"^(`{3,})([^`\n]*)$" in html
+        assert r"^(`{3,})\s*$" in html
+        assert "const re = /```" not in html
+
+    def test_dashboard_has_live_raw_copy_button(self, make_handler):
+        status, raw = make_handler("/", "GET")
+        assert status == 200
+        html = raw.decode("utf-8", errors="replace")
+        assert "btn.className = 'raw-copy'" in html
+        assert ".raw-copy{" in html
+        assert "RAW_MESSAGE_TEXT" in html
+        assert "function attachRawCopy" in html
+        assert "attachRawCopy(assistantDiv, () => fullText)" in html
+        assert "btn.classList.contains('raw-copy')" in html
+        assert "attachRawCopy(div, () => m.content || '')" in html
 
     def test_dashboard_scan_paths_reset_typing_before_do_scan(self, make_handler):
         status, raw = make_handler("/", "GET")
