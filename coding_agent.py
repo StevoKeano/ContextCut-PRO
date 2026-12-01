@@ -8,9 +8,11 @@ Examples:
     python coding_agent.py --workspace ./sandbox --model qwen3:14b-q8_0 --json "fix the bug"
 
 Environment:
-    CONTEXTCUT_UPSTREAM                 http://localhost:11434 (base URL, /v1 appended)
-    CONTEXTCUT_CODING_MODEL             fallback: CONTEXTCUT_MODEL, then qwen3:14b-q8_0
-    CONTEXTCUT_CODING_API_KEY           default "not-needed"
+    CONTEXTCUT_UPSTREAM                 http://localhost:11434 (base URL, /v1 appended;
+                                        saved dashboard provider overrides it)
+    CONTEXTCUT_CODING_MODEL             override; else saved dashboard model, then
+                                        CONTEXTCUT_MODEL, then qwen3:14b-q8_0
+    CONTEXTCUT_CODING_API_KEY           override; else saved dashboard provider key
     CONTEXTCUT_CODING_MAX_STEPS         25
     CONTEXTCUT_CODING_TIMEOUT           900 seconds
     CONTEXTCUT_CODING_SHELL_TIMEOUT     fallback: AGENT_SHELL_TIMEOUT, then 60
@@ -132,12 +134,121 @@ def _first_env(*names: str) -> str:
     return ""
 
 
+_PROVIDER_URLS = {
+    "Ollama": "http://localhost:11434",
+    "OpenAI": "https://api.openai.com",
+    "OpenRouter": "https://openrouter.ai/api",
+    "Anthropic": "https://api.anthropic.com",
+    "xAI": "https://api.x.ai",
+    "Custom": "",
+}
+
+_saved_creds_cache: dict[str, Any] | None = None
+_saved_creds_mtime: float | None = None
+
+
+def _machine_key() -> bytes:
+    import base64
+    import hashlib
+    import platform
+
+    raw = ""
+    try:
+        if platform.system() == "Linux":
+            with open("/etc/machine-id") as f:
+                raw = f.read().strip()
+        elif platform.system() == "Darwin":
+            raw = subprocess.check_output(
+                ["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
+                encoding="utf-8",
+            ).strip()
+            match = re.search(r'"IOPlatformSerialNumber"\s*=\s*"([^"]+)"', raw)
+            if match:
+                raw = match.group(1)
+        else:
+            raw = platform.node()
+    except Exception:
+        raw = "fallback-constant-key"
+    return hashlib.sha256(raw.encode()).digest()
+
+
+def _load_saved_credentials() -> dict[str, Any]:
+    """Load the encrypted credential store written by the dashboard/proxy."""
+    global _saved_creds_cache, _saved_creds_mtime
+    path = Path(__file__).resolve().parent / ".contextcut_creds.enc"
+    if not path.is_file():
+        return {}
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    if _saved_creds_cache is not None and _saved_creds_mtime == mtime:
+        return _saved_creds_cache
+    data: dict[str, Any] = {}
+    try:
+        import base64
+        import json
+
+        from cryptography.fernet import Fernet
+
+        fernet = Fernet(base64.urlsafe_b64encode(_machine_key()))
+        with open(path, "rb") as fh:
+            loaded = json.loads(fernet.decrypt(fh.read()).decode())
+        if isinstance(loaded, dict):
+            data = loaded
+    except Exception:
+        data = {}
+    _saved_creds_cache = data
+    _saved_creds_mtime = mtime
+    return data
+
+
+def _normalize_custom_base(url: str) -> str:
+    url = (url or "").strip().rstrip("/")
+    if url.endswith("/v1"):
+        url = url[:-3].rstrip("/")
+    return url
+
+
+def _saved_model() -> str:
+    return str(_load_saved_credentials().get("model", "") or "").strip()
+
+
+def _saved_provider_base() -> str:
+    creds = _load_saved_credentials()
+    provider = str(creds.get("provider", "") or "").strip()
+    if not provider:
+        return ""
+    if provider == "Custom":
+        return _normalize_custom_base(creds.get("custom_url", ""))
+    if provider == "Ollama":
+        return str(creds.get("ollama_url", "") or "").strip().rstrip("/")
+    return _PROVIDER_URLS.get(provider, "")
+
+
+def _saved_provider_key() -> str:
+    creds = _load_saved_credentials()
+    provider = str(creds.get("provider", "") or "").strip()
+    if not provider or provider == "Ollama":
+        return ""
+    return str(creds.get("api_key", "") or "").strip()
+
+
 def default_model() -> str:
-    return _first_env("CONTEXTCUT_CODING_MODEL", "CONTEXTCUT_MODEL") or "qwen3:14b-q8_0"
+    return (
+        _first_env("CONTEXTCUT_CODING_MODEL")
+        or _saved_model()
+        or _first_env("CONTEXTCUT_MODEL")
+        or "qwen3:14b-q8_0"
+    )
 
 
 def default_base_url() -> str:
-    upstream = _first_env("CONTEXTCUT_UPSTREAM") or "http://localhost:11434"
+    upstream = (
+        _saved_provider_base()
+        or _first_env("CONTEXTCUT_UPSTREAM")
+        or "http://localhost:11434"
+    )
     base = upstream.rstrip("/")
     if not base.endswith("/v1"):
         base += "/v1"
@@ -145,7 +256,11 @@ def default_base_url() -> str:
 
 
 def default_api_key() -> str:
-    return _first_env("CONTEXTCUT_CODING_API_KEY") or "not-needed"
+    return (
+        _first_env("CONTEXTCUT_CODING_API_KEY")
+        or _saved_provider_key()
+        or "not-needed"
+    )
 
 
 def _is_strata_target(model: str, base_url: str | None) -> bool:
@@ -466,6 +581,8 @@ def run_task(
 ) -> RunResult:
     """Run one bounded coding task and return the result."""
     model = model or default_model()
+    base_url = base_url or default_base_url()
+    api_key = api_key or default_api_key()
     max_steps = max_steps if max_steps is not None else _env_int("CONTEXTCUT_CODING_MAX_STEPS", 25)
     timeout = timeout if timeout is not None else float(_env_int("CONTEXTCUT_CODING_TIMEOUT", 900))
     max_tokens = max_tokens if max_tokens is not None else _env_int(
@@ -501,8 +618,8 @@ def run_task(
     log = logger or RunLogger(resume_run_id)
     if client is None:
         client = OpenAI(
-            base_url=base_url or default_base_url(),
-            api_key=api_key or default_api_key(),
+            base_url=base_url,
+            api_key=api_key,
             timeout=max(30.0, min(timeout, 1800.0)),
         )
 
