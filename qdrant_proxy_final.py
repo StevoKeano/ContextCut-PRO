@@ -378,6 +378,7 @@ _ollama_url = ""
 _api_key = ""
 _free_only = False
 _local_only = True
+_selected_model = DEFAULT_MODEL
 
 
 def load_saved_credentials():
@@ -388,6 +389,7 @@ def load_saved_credentials():
         _api_key, \
         _free_only, \
         _local_only, \
+        _selected_model, \
         DIFFUSION_WORKER_URL, \
         DIFFUSION_ENABLED, \
         TTS_BASE_URL, \
@@ -425,6 +427,7 @@ def load_saved_credentials():
     _api_key = creds.get("api_key", "")
     _free_only = creds.get("free_only", False)
     _local_only = creds.get("local_only", True)
+    _selected_model = creds.get("model", DEFAULT_MODEL) or DEFAULT_MODEL
 
     saved_embed_mode = creds.get("embed_mode", "")
     if saved_embed_mode:
@@ -1989,7 +1992,7 @@ def _apply_strata_reasoning_defaults(body: dict) -> dict:
     if not isinstance(body, dict):
         return body
     if not _is_strata_request(
-        body.get("model") or DEFAULT_MODEL, get_current_upstream(), _provider_name
+        body.get("model") or _selected_model or DEFAULT_MODEL, get_current_upstream(), _provider_name
     ):
         return body
     effort = str(body.get("reasoning_effort") or "").strip().lower()
@@ -2721,6 +2724,9 @@ def make_settings_page():
         if current_provider == "Custom"
         else PROVIDERS.get(current_provider, {}).get("url", "")
     )
+    custom_url_value = _custom_base_url
+    selected_model_value = _selected_model or DEFAULT_MODEL
+    selected_model_js = json.dumps(selected_model_value)
     ollama_input_url = _ollama_url if _ollama_url else UPSTREAM
     diffusion_input_url = DIFFUSION_WORKER_URL
     diffusion_checked = " checked" if DIFFUSION_ENABLED else ""
@@ -2818,13 +2824,13 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp
 
     <div class="form-group hidden" id="customUrlGroup">
       <label>Base URL</label>
-      <input type="text" id="customUrl" placeholder="http://localhost:8080">
+      <input type="text" id="customUrl" value="{html.escape(custom_url_value)}" placeholder="http://localhost:8080">
     </div>
 
     <div class="form-group">
       <label>API Key</label>
       <input type="password" id="apiKey" value="{masked_key}" placeholder="Enter your API key">
-      <div style="font-size:10px;color:var(--muted);margin-top:4px">Stored encrypted on disk. Only your machine can decrypt it.</div>
+      <div style="font-size:10px;color:var(--muted);margin-top:4px">{'A key is saved (shown masked). Leave the field unchanged to keep it.' if has_key else 'Stored encrypted on disk. Only your machine can decrypt it.'}</div>
     </div>
 
     <div class="form-group hidden" id="freeOnlyGroup">
@@ -2892,7 +2898,13 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp
 </div>
 
 <script>
-let selectedModelName = null;
+const savedModelFromServer = {selected_model_js};
+let selectedModelName = savedModelFromServer;
+
+function renderSelectedModel() {{
+  const el = document.getElementById('selectedModel');
+  if (el) el.textContent = selectedModelName ? ('Selected: ' + selectedModelName) : '';
+}}
 
 function esc(s) {{
   return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
@@ -3007,7 +3019,10 @@ async function saveSettings() {{
     }});
     const data = await resp.json();
     if (data.ok) {{
-      if (selectedModelName) localStorage.setItem('contextcut_model', selectedModelName);
+      if (selectedModelName) {{
+        localStorage.setItem('contextcut_model', selectedModelName);
+        localStorage.setItem('cc_model', selectedModelName);
+      }}
       if (typeof sessionId !== 'undefined' && sessionId) localStorage.setItem('contextcut_session', sessionId);
       const msgs = document.getElementById('messages');
       if (msgs) localStorage.setItem('contextcut_msgs', msgs.innerHTML);
@@ -3090,6 +3105,8 @@ function togTheme(){{
   document.getElementById('togBtn').textContent=l?'☽':'☀';
 }}
 onProviderChange();
+selectedModelName = savedModelFromServer || selectedModelName;
+renderSelectedModel();
 document.getElementById('togBtn').addEventListener('click',togTheme);
 </script>
 </body>
@@ -3823,7 +3840,7 @@ tr.cloud-off td{{background:#0a1a2e!important;color:#22c55e!important;border-top
       <div class="model-row">
         <span class="model-label">Model:</span>
         <div class="model-combo">
-          <input class="model-input" id="modelInput" type="text" value="{DEFAULT_MODEL}" placeholder="e.g. qwen3:14b-q8_0" onchange="onModelInputChange()">
+          <input class="model-input" id="modelInput" type="text" value="{_selected_model}" placeholder="e.g. qwen3:14b-q8_0" onchange="onModelInputChange()">
           <select class="model-select" id="modelSelect" title="Available models" onchange="if(this.value){{setChatModel(this.value);this.value=\'\';}}">
             <option value="">▾</option>
           </select>
@@ -5729,17 +5746,25 @@ async function fetchModels() {{
     if (!r.ok) return;
     const d = await r.json();
     const models = (d.models||[]).map(m=>m.name).sort();
-    if (!models.length) return;
-    const sel = document.getElementById('modelSelect');
-    if (!sel) return;
-    sel.innerHTML = '<option value="">▾</option>' +
-      models.map(m=>`<option value="${{m}}">${{m}}</option>`).join('');
+    const serverModel = (d.model || '').trim();
     const inp = document.getElementById('modelInput');
+    const sel = document.getElementById('modelSelect');
+    if (models.length && sel) {{
+      sel.innerHTML = '<option value="">▾</option>' +
+        models.map(m=>`<option value="${{m}}">${{m}}</option>`).join('');
+    }}
     if (!inp) return;
+    if (serverModel) {{
+      inp.value = serverModel;
+      localStorage.setItem('cc_model', serverModel);
+      localStorage.removeItem('contextcut_model');
+      return;
+    }}
+    if (!models.length) return;
     const savedModel = localStorage.getItem('contextcut_model');
     if (savedModel) {{
-      if (models.includes(savedModel)) inp.value = savedModel;
-      else inp.value = models[0];
+      inp.value = models.includes(savedModel) ? savedModel : models[0];
+      localStorage.setItem('cc_model', inp.value);
       localStorage.removeItem('contextcut_model');
     }}
   }} catch(e) {{}}
@@ -5765,6 +5790,13 @@ async function unloadIfLoaded(name) {{
   }} catch(e) {{}}
 }}
 
+function persistModel(name) {{
+  if (!name) return;
+  try {{
+    fetch('/api/settings', {{method:'POST', headers:{{'Content-Type':'application/json'}}, body: JSON.stringify({{model: name}})}});
+  }} catch(e) {{}}
+}}
+
 async function setChatModel(name) {{
   const inp = document.getElementById('modelInput');
   if (!inp || !name) return;
@@ -5773,6 +5805,7 @@ async function setChatModel(name) {{
   inp.value = name;
   _prevModel = name;
   saveState();
+  persistModel(name);
   await unloadIfLoaded(old);
 }}
 
@@ -5786,6 +5819,7 @@ async function onModelInputChange() {{
   const old = _prevModel;
   _prevModel = name;
   saveState();
+  persistModel(name);
   await unloadIfLoaded(old);
 }}
 
@@ -7727,7 +7761,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             models = [
                                 {"name": m["name"]} for m in data.get("models", [])
                             ]
-                        body = json.dumps({"models": models}, ensure_ascii=True).encode(
+                        body = json.dumps({"models": models, "model": _selected_model}, ensure_ascii=True).encode(
                             "utf-8"
                         )
                 else:
@@ -7761,7 +7795,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                         else:
                             models = [{"name": m.get("id", str(m))} for m in raw_models]
                         models.sort(key=lambda x: x["name"])
-                        body = json.dumps({"models": models}, ensure_ascii=True).encode(
+                        body = json.dumps({"models": models, "model": _selected_model}, ensure_ascii=True).encode(
                             "utf-8"
                         )
 
@@ -7772,7 +7806,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                         for name in diffusion_model_names()
                         if name not in known
                     )
-                    body = json.dumps({"models": models}, ensure_ascii=True).encode(
+                    body = json.dumps({"models": models, "model": _selected_model}, ensure_ascii=True).encode(
                         "utf-8"
                     )
 
@@ -8374,6 +8408,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 "<hr><p style='color:#64748b;font-size:12px'><a href='/'>Back to dashboard</a></p></body></html>").encode("utf-8")
 
     def do_POST(self):
+        global _selected_model
         try:
             length = int(self.headers.get("Content-Length", 0))
         except Exception:
@@ -8413,6 +8448,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     _api_key, \
                     _free_only, \
                     _local_only, \
+                    _selected_model, \
                     UPSTREAM, \
                     DIFFUSION_WORKER_URL, \
                     DIFFUSION_ENABLED, \
@@ -8432,6 +8468,9 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 tts_format = body.get("tts_format", "").strip()
                 _free_only = body.get("free_only", False)
                 _local_only = body.get("local_only", False)
+                incoming_model = str(body.get("model") or "").strip()
+                if incoming_model:
+                    _selected_model = incoming_model
                 if diffusion_worker_url:
                     DIFFUSION_WORKER_URL = diffusion_worker_url
                 if "diffusion_enabled" in body:
@@ -8475,6 +8514,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 CredentialManager.save("tts_enabled", TTS_ENABLED)
                 CredentialManager.save("free_only", _free_only)
                 CredentialManager.save("local_only", _local_only)
+                CredentialManager.save("model", _selected_model)
                 if _api_key:
                     CredentialManager.save("api_key", _api_key)
 
@@ -8603,7 +8643,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     )
 
                 # Ensure ASCII-safe response
-                resp = json.dumps({"models": models}, ensure_ascii=True).encode("utf-8")
+                resp = json.dumps({"models": models, "model": _selected_model}, ensure_ascii=True).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(resp)))
@@ -8651,6 +8691,19 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         if self.path == "/api/settings":
             try:
                 body = json.loads(raw_body)
+                if "model" in body:
+                    incoming_model = str(body.get("model") or "").strip()
+                    if incoming_model and incoming_model != _selected_model:
+                        _selected_model = incoming_model
+                        CredentialManager.save("model", _selected_model)
+                        print(f"[contextcut] Model updated live: {_selected_model}")
+                    resp = json.dumps({"ok": True, "model": _selected_model}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                    return
                 if "min_score" in body:
                     global MIN_SCORE
                     with _lock:
@@ -9485,7 +9538,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 body = json.loads(raw_body)
                 message = body.get("message", "")
                 sid = body.get("session_id", _current_sid)
-                model_name = body.get("model", DEFAULT_MODEL)
+                model_name = body.get("model") or _selected_model or DEFAULT_MODEL
                 is_stream = body.get("stream", True)
                 deep = body.get("deep", False)
                 task_id = body.get("task_id", "").strip()
@@ -10711,7 +10764,7 @@ if __name__ == "__main__":
     print(
         f"[contextcut] Params     → temp={DEFAULT_TEMP} top_p={DEFAULT_TOP_P} max_tokens={DEFAULT_MAX_TK}"
     )
-    if DEFAULT_MODEL:
-        print(f"[contextcut] Model      → {DEFAULT_MODEL}")
+    if _selected_model:
+        print(f"[contextcut] Model      → {_selected_model}")
 
     ReusableHTTPServer((BIND_HOST, LISTEN_PORT), ProxyHandler).serve_forever()
