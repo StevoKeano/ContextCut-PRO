@@ -60,7 +60,7 @@ from diffusion import client as diffusion_client
 from diffusion.tools import make_image_tools
 from tts import client as tts_client
 from tts.tools import make_tts_tools
-from untrusted_content import UNTRUSTED_GUIDANCE, wrap_untrusted
+from untrusted_content import UNTRUSTED_GUIDANCE, strip_untrusted_markers, wrap_untrusted
 from capabilities import CAPABILITIES_BLURB, capabilities_block, is_meta_question
 from scan_sanitize import sanitize_scan_html
 from injection_guard import get_alerts_since, get_recent_alerts, latest_seq
@@ -1784,6 +1784,34 @@ _IMAGE_REQUEST_RE = re.compile(
     r"|\b(generate_image|edit_image)\b",
     re.IGNORECASE,
 )
+
+
+def _tool_output_content(output) -> str:
+    """Best-effort text content of a tool result (str, ToolMessage, or content list)."""
+    if output is None:
+        return ""
+    content = getattr(output, "content", output)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                parts.append(str(block.get("text") or ""))
+            else:
+                parts.append(str(block))
+        return "".join(parts)
+    return str(content)
+
+
+def tool_output_for_display(output, limit: int | None = None) -> str:
+    """Clean tool output for the dashboard/log: unwrap ToolMessage, drop markers."""
+    text = strip_untrusted_markers(_tool_output_content(output)).strip()
+    if limit is not None and len(text) > limit:
+        text = text[:limit]
+    return text
 
 
 def image_markdown_from_tool_output(output: str) -> str:
@@ -3724,6 +3752,12 @@ tr:hover td{{background:var(--surf2)}}
 .tool-call .tool-name{{color:var(--yellow)}}
 .tool-call .tool-input{{color:var(--muted);white-space:pre-wrap;word-break:break-word;font-size:11px;margin-top:4px}}
 .tool-call .tool-result{{color:var(--text);white-space:pre-wrap;word-break:break-word;font-size:11px;margin-top:4px;max-height:200px;overflow-y:auto;background:var(--bg);padding:6px;border-radius:3px}}
+.agent-trace{{margin:4px 0 6px;border:1px solid var(--border);border-radius:6px;background:rgba(148,163,184,.05);max-width:100%}}
+.agent-trace summary{{cursor:pointer;padding:5px 8px;font-size:10px;color:var(--muted);font-family:'JetBrains Mono',monospace;user-select:none;list-style:none}}
+.agent-trace summary::-webkit-details-marker{{display:none}}
+.agent-trace summary::before{{content:'▸ ';color:var(--accent)}}
+.agent-trace[open] summary::before{{content:'▾ '}}
+.agent-trace .agent-trace-body{{padding:6px 10px;font-size:11px;line-height:1.5;color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:260px;overflow-y:auto;border-top:1px solid var(--border)}}
 .shell-btns{{display:flex;gap:4px;margin-top:6px}}
 .shell-btns button{{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:3px;padding:2px 8px;font-size:10px;cursor:pointer;font-family:'JetBrains Mono',monospace}}
 .shell-btns button:hover{{border-color:var(--accent);color:var(--accent)}}
@@ -4607,6 +4641,30 @@ function attachRawCopy(msgDiv, getText) {{
     actions.appendChild(btn);
     msgDiv.appendChild(actions);
   }}
+}}
+
+function attachAgentTrace(msgDiv, traceText) {{
+  if (!msgDiv) return;
+  const text = String(traceText || '').trim();
+  let details = msgDiv.querySelector('.agent-trace');
+  if (!text) {{
+    if (details) details.remove();
+    return;
+  }}
+  const bubble = msgDiv.querySelector('.bubble');
+  if (bubble && bubble.textContent.trim() === text) {{
+    if (details) details.remove();
+    return;
+  }}
+  if (!details) {{
+    details = document.createElement('details');
+    details.className = 'agent-trace';
+    details.innerHTML = '<summary>Agent trace</summary><div class="agent-trace-body"></div>';
+    if (bubble) msgDiv.insertBefore(details, bubble);
+    else msgDiv.appendChild(details);
+  }}
+  const body = details.querySelector('.agent-trace-body');
+  if (body) body.textContent = text;
 }}
 
 function renderChatText(raw) {{
@@ -6107,6 +6165,9 @@ async function sendMessage(taskIdOverride) {{
   let assistantDiv = null;
   let bubble = null;
   let fullText = '';
+  let traceText = '';
+  let toolDetails = null;
+  let toolCount = 0;
   let usage = {{}};
   let agentTimeout = null;
   function armAgentTimeout() {{
@@ -6185,8 +6246,6 @@ async function sendMessage(taskIdOverride) {{
       const reader  = resp.body.getReader();
       const decoder = new TextDecoder();
       let buf = '';
-      let toolDetails = null;
-      let toolCount = 0;
       function getToolDiv() {{
         if (!toolDetails) {{
           ensureBubble();
@@ -6255,6 +6314,7 @@ async function sendMessage(taskIdOverride) {{
                 setTypingStatus('Writing response…');
                 if (thinkingBlock) thinkingBlock.open = false;
                 fullText += data.token;
+                traceText += data.token;
                 ensureBubble();
                 setAssistantHtml(bubble, fullText, false);
                 attachDiffusionImages(bubble, fullText);
@@ -6321,6 +6381,7 @@ async function sendMessage(taskIdOverride) {{
                     (n ? ' after ' + n + ' tool call' + (n === 1 ? '' : 's') : '') +
                     ' — no textual summary was returned.</span>';
                 }}
+                if (toolCount > 0) attachAgentTrace(assistantDiv, traceText);
               }} else if (data.response) {{
                 removeTyping();
                 if (thinkingBlock) thinkingBlock.open = false;
@@ -6371,6 +6432,7 @@ async function sendMessage(taskIdOverride) {{
           (n ? ' after ' + n + ' tool call' + (n === 1 ? '' : 's') : '') +
           ' — no textual summary was returned.</span>';
       }}
+      if (toolCount > 0) attachAgentTrace(assistantDiv, traceText);
       resetSendButton();
     }}
     return;
@@ -10107,8 +10169,8 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                                             output_data = event.get("data", {}).get(
                                                 "output", ""
                                             )
-                                            output_str = (
-                                                str(output_data)[:2000] if output_data else ""
+                                            output_str = tool_output_for_display(
+                                                output_data, limit=2000
                                             )
                                             for record in reversed(tool_records):
                                                 if record.get("run_id") == tool_run_id:
@@ -10141,7 +10203,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                                                     "goal": goal,
                                                     "tool_name": tool_name,
                                                     "tool_input": event.get("data", {}).get("input", {}),
-                                                    "tool_output": str(output_data)[:5000] if output_data else "",
+                                                    "tool_output": tool_output_for_display(output_data, limit=5000),
                                                     "reasoning": "",
                                                     "context_injected": "",
                                                     "model_used": model_name,
@@ -10223,10 +10285,10 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             return ""
                         digest = agent_tool_digest(tool_records)
                         prompt = (
-                            "The assistant used tools but ended without a final answer. "
-                            "Do not call tools. Reply with a concise final answer summarizing "
-                            "what was completed, including key values, file paths, and image "
-                            "URLs from the tool results.\n\n"
+                            "Write the final user-facing answer for this run. "
+                            "Do not call tools. Be concise and factual: summarize "
+                            "what was completed, including key values, file paths, "
+                            "and image URLs from the tool results.\n\n"
                             f"User request: {goal}\n\nTool results:\n{digest}"
                         )
                         messages = [
@@ -10242,7 +10304,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                                 openai_api_key=get_current_api_key() or "not-needed",
                                 temperature=0.2,
                                 streaming=False,
-                                max_tokens=600,
+                                max_tokens=1024,
                                 **chat_client_kwargs(),
                             )
                             result = await asyncio.to_thread(llm.invoke, messages)
@@ -10472,13 +10534,15 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                         except Exception as scan_e:
                             emit({'error': str(scan_e), 'type': 'correction'})
 
-                    if called_tools and not _has_substantive_text(
-                        _clean_final_text(text_after_last_tool)
-                    ):
-                        summary = await _request_final_summary()
-                        if summary:
-                            best_text = summary
-                            text_after_last_tool = summary
+                    if called_tools and not raw_repair_failed:
+                        final_candidate = _clean_final_text(
+                            text_after_last_tool or best_text or full_output
+                        )
+                        if not _has_substantive_text(final_candidate):
+                            summary = await _request_final_summary()
+                            if summary:
+                                best_text = summary
+                                text_after_last_tool = summary
                     return _finalize_and_emit()
 
                 print(f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] 🤖 Agent session started for model '{model_name}'", flush=True)

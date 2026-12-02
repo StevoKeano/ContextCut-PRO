@@ -104,10 +104,10 @@ EMPTY_STOP_RECOVERY_MESSAGE = (
 
 INSPECTION_BUDGET = 2
 INSPECTION_TOOL_NAMES = {"read_file", "list_dir", "grep", "find_files"}
-MUTATING_FILE_TOOL_NAMES = {"append_file", "edit_file", "write_file"}
+MUTATING_FILE_TOOL_NAMES = {"append_file", "write_file"}
 INSPECTION_BUDGET_MESSAGE = (
     "Inspection budget reached (2 reads). Do not run more read/python inspection "
-    "commands—call append_file, edit_file, or write_file now."
+    "commands—call append_file or write_file now."
 )
 
 _TOOL_OUTPUT_LIMITS = {
@@ -442,7 +442,8 @@ def _tool_call_is_read_only(name: str | None, args: dict) -> bool:
     if name in INSPECTION_TOOL_NAMES:
         return True
     if name == "run_python":
-        return not _run_python_writes_to_disk(args.get("code", ""))
+        code = args.get("code", "")
+        return python_reads_files(code) and not _run_python_writes_to_disk(code)
     return False
 
 
