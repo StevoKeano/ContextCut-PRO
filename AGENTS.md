@@ -31,6 +31,9 @@
   (default 256; `0` disables). Stale browser `cc_maxTok` values below 16384 auto-migrate once.
 - Agent-mode `build_agent()` sends `max_tokens` from `CONTEXTCUT_MAX_TOKENS` (fallback 16384);
   `ContextTuningMiddleware` uses the same ceiling for every turn.
+- `CONTEXTCUT_AGENT_RECURSION_LIMIT` — LangGraph graph step ceiling for dashboard agent runs
+  (default 150, minimum 25). Raise it for long multi-tool builds; a friendly step-limit error
+  is shown when reached. Used by `build_agent()` and all `/api/agent` invoke/stream paths.
 
 ## Local Diffusion (separate GPU worker)
 - `diffusion/worker.py` runs on the Windows RTX 4090 host in native Windows Python (`Z:\contextcut\diffusion-venv`), not on Ubuntu; stdlib `http.server` binds `DIFFUSION_HOST:DIFFUSION_PORT` (default `0.0.0.0:8189`).

@@ -538,6 +538,9 @@ DEFAULT_REASONING_BUDGET_TOKENS = int(
 )
 MAX_BODY_BYTES = int(os.getenv("CONTEXTCUT_MAX_BODY_BYTES", str(16 * 1024 * 1024)))
 MAX_LOOP_RETRIES = int(os.getenv("CONTEXTCUT_MAX_LOOP_RETRIES", "5"))
+AGENT_RECURSION_LIMIT = max(
+    25, int(os.getenv("CONTEXTCUT_AGENT_RECURSION_LIMIT", "150"))
+)
 APPROVAL_TIMEOUT = int(os.getenv("CONTEXTCUT_APPROVAL_TIMEOUT", "300"))
 BIND_HOST = os.getenv("CONTEXTCUT_BIND", "0.0.0.0")
 DEFAULT_TOP_P = float(os.getenv("CONTEXTCUT_TOP_P", "1.0"))
@@ -5483,6 +5486,18 @@ function stripDeadKnowledgeLinks(html) {{
   return html.replace(/🔗(?![^<]*>)/g, '');
 }}
 
+function chatIsNearBottom(box) {{
+  if (!box) return true;
+  return (box.scrollHeight - box.scrollTop - box.clientHeight) < 100;
+}}
+function scrollChatToBottom(force) {{
+  const box = document.getElementById('messages');
+  if (!box) return;
+  if (force || chatIsNearBottom(box)) {{
+    box.scrollTop = box.scrollHeight;
+  }}
+}}
+
 function appendMsg(role, text, statHtml) {{
   const box = document.getElementById('messages');
   const div = document.createElement('div');
@@ -5497,7 +5512,7 @@ function appendMsg(role, text, statHtml) {{
     renderMathInBubble(div.querySelector('.bubble'));
   }}
   attachDiffusionImages(div.querySelector('.bubble'), text);
-  div.scrollIntoView({{behavior:'smooth', block:'start'}});
+  scrollChatToBottom();
 }}
 
 let _ttsAudio = null;
@@ -5601,7 +5616,7 @@ function showTyping(status) {{
     div.className = 'msg assistant'; div.id = 'typing-indicator';
     div.innerHTML = '<div class="typing"><span></span><span></span><span></span><span class="typing-status">Working…</span></div>';
     box.appendChild(div);
-    div.scrollIntoView({{behavior:'smooth', block:'start'}});
+    scrollChatToBottom();
     _typingStarted = Date.now();
     if (_typingTimer) clearInterval(_typingTimer);
     _typingTimer = setInterval(() => {{
@@ -6022,6 +6037,7 @@ async function sendDirectImage(text) {{
   armDirectTimeout();
   setSendStop();
   appendMsg('user', text, '');
+  scrollChatToBottom(true);
   const body = {{prompt: text, model: 'z-image-turbo', size: '1024x1024', n: 1, response_format: 'url'}};
   startGenerationProgress('generate_image', JSON.stringify(body));
   try {{
@@ -6102,6 +6118,7 @@ async function sendMessage(taskIdOverride) {{
   armAgentTimeout();
   setSendStop();
   appendMsg('user', text, '');
+  scrollChatToBottom(true);
   conversationHistory.push({{role:'user', content:text}});
   showTyping('Preparing request…');
 
@@ -6114,7 +6131,7 @@ async function sendMessage(taskIdOverride) {{
     box.appendChild(assistantDiv);
     attachRawCopy(assistantDiv, () => fullText);
     bubble = assistantDiv.querySelector('.bubble');
-    assistantDiv.scrollIntoView({{behavior:'smooth', block:'start'}});
+    scrollChatToBottom();
   }}
 
   let thinkingBlock = null, thinkingText = '', thinkingTokens = 0;
@@ -6134,8 +6151,7 @@ async function sendMessage(taskIdOverride) {{
     if (tc) tc.textContent = thinkingText;
     const tk = thinkingBlock.querySelector('.think-count');
     if (tk) tk.textContent = thinkingTokens;
-    const box = document.getElementById('messages');
-    if (box) box.scrollTop = box.scrollHeight;
+    scrollChatToBottom();
   }}
 
   // ── Agent mode ──
@@ -6242,6 +6258,7 @@ async function sendMessage(taskIdOverride) {{
                 ensureBubble();
                 setAssistantHtml(bubble, fullText, false);
                 attachDiffusionImages(bubble, fullText);
+                scrollChatToBottom();
               }} else if (data.name && data.input && !data.result) {{
                 const td = getToolDiv();
                 const div = document.createElement('div');
@@ -6341,6 +6358,7 @@ async function sendMessage(taskIdOverride) {{
         if (bubble) {{
           setAssistantHtml(bubble, fullText, true);
           attachDiffusionImages(bubble, fullText);
+          scrollChatToBottom();
         }}
         if (scanMode) {{
           resetSendButton();
@@ -6418,17 +6436,14 @@ async function sendMessage(taskIdOverride) {{
           ensureBubble();
           setAssistantHtml(bubble, fullText, false);
           attachDiffusionImages(bubble, fullText);
+          scrollChatToBottom();
         }} catch(e) {{}}
       }}
     }}
     if (thinkingBlock) thinkingBlock.open = false;
     if (sawDone) renderMathInBubble(bubble);
 
-    const box = document.getElementById('messages');
-    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 100;
-    if (atBottom) {{
-      box.scrollTop = box.scrollHeight;
-    }}
+    scrollChatToBottom();
 
     fullText = stripFontTags(fullText);
     ensureBubble();
@@ -7027,7 +7042,7 @@ document.getElementById('togBtn').addEventListener('click',togTheme);
 # ── Dashboard handler ─────────────────────────────────────────────────────────
 def _agent_config(task_id: str) -> dict:
     return {
-        "recursion_limit": 50,
+        "recursion_limit": AGENT_RECURSION_LIMIT,
         "configurable": {"thread_id": task_id or "default"},
     }
 
@@ -9864,7 +9879,9 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
 
                     llm_started = time.monotonic()
                     result = await asyncio.wait_for(
-                        agent.with_config({"recursion_limit": 50}).ainvoke(
+                        agent.with_config(
+                            {"recursion_limit": AGENT_RECURSION_LIMIT}
+                        ).ainvoke(
                             msgs, config=config
                         ),
                         timeout=AGENT_TIMEOUT,
@@ -9890,7 +9907,9 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             emit=None,
                         )
                         result = await asyncio.wait_for(
-                            agent.with_config({"recursion_limit": 50}).ainvoke(
+                            agent.with_config(
+                                {"recursion_limit": AGENT_RECURSION_LIMIT}
+                            ).ainvoke(
                                 Command(resume={"decisions": decisions}),
                                 config=config,
                             ),
@@ -10167,7 +10186,19 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             print(f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] \u23f0 Timeout", flush=True)
                             raise _AgentAbort()
                         except Exception as e:
-                            err_msg = f"Agent error: {e}"
+                            try:
+                                from langgraph.errors import GraphRecursionError
+                            except Exception:
+                                GraphRecursionError = ()  # type: ignore[assignment]
+                            if GraphRecursionError and isinstance(e, GraphRecursionError):
+                                err_msg = (
+                                    f"Agent stopped at the step limit "
+                                    f"({AGENT_RECURSION_LIMIT}). Increase "
+                                    f"CONTEXTCUT_AGENT_RECURSION_LIMIT or split the "
+                                    f"task into smaller steps."
+                                )
+                            else:
+                                err_msg = f"Agent error: {e}"
                             emit({'error': err_msg})
                             full_output = err_msg
                             print(f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] \u274c {err_msg[:200]}", flush=True)
@@ -10463,6 +10494,23 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             "Try simplifying the prompt."
                         )
                         print(f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] ⏰ Timeout", flush=True)
+                    except Exception as agent_exc:
+                        try:
+                            from langgraph.errors import GraphRecursionError
+                        except Exception:
+                            GraphRecursionError = ()  # type: ignore[assignment]
+                        if GraphRecursionError and isinstance(
+                            agent_exc, GraphRecursionError
+                        ):
+                            output = (
+                                f"Agent stopped at the step limit "
+                                f"({AGENT_RECURSION_LIMIT}). Increase "
+                                f"CONTEXTCUT_AGENT_RECURSION_LIMIT or split the "
+                                f"task into smaller steps."
+                            )
+                        else:
+                            output = f"Agent error: {agent_exc}"
+                        print(f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] ❌ {output[:200]}", flush=True)
                     output = _strip_font_tags(output)
                     add_to_history(sid, "assistant", output)
                     if not kb_lookup_done:

@@ -86,6 +86,7 @@ TOOL_OUTPUT_MAX_CHARS = _env_int("CONTEXTCUT_TOOL_OUTPUT_MAX_CHARS", 4000)
 READ_FILE_OUTPUT_MAX_CHARS = _env_int("CONTEXTCUT_READ_FILE_OUTPUT_MAX_CHARS", 12000)
 SEARCH_OUTPUT_MAX_CHARS = _env_int("CONTEXTCUT_SEARCH_OUTPUT_MAX_CHARS", 6000)
 TOOL_TURN_MAX_TOKENS = _env_int("CONTEXTCUT_TOOL_TURN_MAX_TOKENS", AGENT_MAX_TOKENS)
+AGENT_RECURSION_LIMIT = max(25, _env_int("CONTEXTCUT_AGENT_RECURSION_LIMIT", 150))
 TOOL_TURN_REASONING = os.environ.get(
     "CONTEXTCUT_TOOL_TURN_REASONING", "none"
 ).strip().lower()
@@ -4069,7 +4070,7 @@ def build_agent(model_name: str = None, upstream: str = None,
         middleware=middleware,
         checkpointer=checkpointer or _AGENT_CHECKPOINTER,
     )
-    agent.recursion_limit = 50
+    agent.recursion_limit = AGENT_RECURSION_LIMIT
 
     callbacks = [telemetry]
     if task_id:
