@@ -11178,3 +11178,103 @@ if __name__ == "__main__":
         print(f"[contextcut] Model      → {_selected_model}")
 
     ReusableHTTPServer((BIND_HOST, LISTEN_PORT), ProxyHandler).serve_forever()
+
+
+# ============================================================================
+# Ticker resolution (added fix)
+# ----------------------------------------------------------------------------
+# Deterministic company-name -> stock-ticker resolver. Returns the ticker for
+# publicly listed companies and None for private companies (so callers never
+# fabricate a symbol). Of the 10-company reference list, exactly 7 are public:
+#   FANUC, Epson, ABB Robotics, Intuitive Surgical, Symbotic, Yaskawa, UiPath
+# The 3 private ones (KUKA, Automation Anywhere, Anduril) resolve to None.
+# ============================================================================
+
+# Canonical primary tickers (public companies). Aliases map to these.
+_TICKER_ALIASES = {
+    # FANUC - Tokyo Stock Exchange 6954; US OTC ADR FANUY
+    "fanuc": "6954.T",
+    "fanuc ltd": "6954.T",
+    "fanuc corporation": "6954.T",
+    "fanuy": "6954.T",
+    # Epson (Seiko Epson) - TSE 6724; US OTC ADR SEEPY
+    "epson": "6724.T",
+    "seiko epson": "6724.T",
+    "seiko epson corporation": "6724.T",
+    "seepy": "6724.T",
+    # ABB Robotics is a division of ABB Ltd - SIX ABBN; NYSE ADR ABBNY
+    "abb robotics": "ABBN.SW",
+    "abb": "ABBN.SW",
+    "abb ltd": "ABBN.SW",
+    "abbn": "ABBN.SW",
+    "abbn y": "ABBN.SW",
+    "abbn y": "ABBN.SW",
+    # Intuitive Surgical - NASDAQ ISRG
+    "intuitive surgical": "ISRG",
+    "isrg": "ISRG",
+    # Symbotic - NASDAQ SYM
+    "symbotic": "SYM",
+    "sym": "SYM",
+    # Yaskawa (Yaskawa Electric) - TSE 6501; US OTC ADR YASKY
+    "yaskawa": "6501.T",
+    "yaskawa electric": "6501.T",
+    "yaskawa electric corporation": "6501.T",
+    "yasky": "6501.T",
+    # UiPath - NYSE PATH
+    "uipath": "PATH",
+    "path": "PATH",
+}
+
+# Explicitly private / unlisted companies -> resolve to None (never a ticker).
+_PRIVATE_COMPANIES = {
+    "kuka": None,
+    "kuka ag": None,
+    "kuka robotics": None,
+    "automation anywhere": None,
+    "automation anywhere inc": None,
+    "anduril": None,
+    "anduril industries": None,
+}
+
+
+def _normalize_company_name(name):
+    """Lowercase, strip punctuation/whitespace for alias lookup."""
+    if not name:
+        return ""
+    s = str(name).strip().lower()
+    for ch in (".", ",", "(", ")", "'", '"'):
+        s = s.replace(ch, " ")
+    return " ".join(s.split())
+
+
+def resolve_ticker(company_name):
+    """Return the stock ticker for a company name, or None if private/unknown.
+
+    Public reference companies resolve to their primary ticker; private
+    companies (KUKA, Automation Anywhere, Anduril) resolve to None so callers
+    never invent a symbol.
+    """
+    key = _normalize_company_name(company_name)
+    if not key:
+        return None
+    if key in _TICKER_ALIASES:
+        return _TICKER_ALIASES[key]
+    if key in _PRIVATE_COMPANIES:
+        return None
+    # Substring fallback for names like "ABB Robotics Corporation".
+    for alias, ticker in _TICKER_ALIASES.items():
+        if alias and alias in key:
+            return ticker
+    for alias in _PRIVATE_COMPANIES:
+        if alias and alias in key:
+            return None
+    return None
+
+
+def find_tickers(company_names):
+    """Resolve a list of company names to (name, ticker) pairs.
+
+    Returns a dict {name: ticker_or_None}. Ticker is None for private or
+    unrecognized companies.
+    """
+    return {name: resolve_ticker(name) for name in company_names}

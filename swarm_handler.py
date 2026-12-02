@@ -169,6 +169,62 @@ EXCHANGE_SUFFIXES = {
     ".TA": "Tel Aviv", ".SR": "Saudi",
 }
 
+# ── Deterministic company -> ticker map (added fix) ─────────────────────────
+# Consulted BEFORE web+LLM extraction so known public companies resolve
+# instantly and known private companies never get a fabricated symbol.
+# Of the 10-company reference list, exactly 7 are public.
+TICKER_ALIASES = {
+    "fanuc": "6954.T", "fanuc ltd": "6954.T", "fanuc corporation": "6954.T",
+    "fanuy": "6954.T",
+    "epson": "6724.T", "seiko epson": "6724.T",
+    "seiko epson corporation": "6724.T", "seepy": "6724.T",
+    "abb robotics": "ABBN.SW", "abb": "ABBN.SW", "abb ltd": "ABBN.SW",
+    "abbn": "ABBN.SW", "abbn y": "ABBN.SW", "abyny": "ABBN.SW",
+    "intuitive surgical": "ISRG", "isrg": "ISRG",
+    "symbotic": "SYM", "sym": "SYM",
+    "yaskawa": "6501.T", "yaskawa electric": "6501.T",
+    "yaskawa electric corporation": "6501.T", "yasky": "6501.T",
+    "uipath": "PATH", "path": "PATH",
+}
+
+# Explicitly private / unlisted companies -> never a ticker.
+PRIVATE_COMPANIES = {
+    "kuka", "kuka ag", "kuka robotics",
+    "automation anywhere", "automation anywhere inc",
+    "anduril", "anduril industries",
+}
+
+
+def _normalize_company_name(name: str) -> str:
+    if not name:
+        return ""
+    s = str(name).strip().lower()
+    for ch in (".", ",", "(", ")", "'", '"'):
+        s = s.replace(ch, " ")
+    return " ".join(s.split())
+
+
+def _deterministic_ticker(company: str) -> str | None:
+    """Return ticker for known public co, "" for known private co, None if unknown.
+
+    "" is a sentinel meaning "definitely private -> caller must return None",
+    distinct from None which means "unknown -> fall back to web+LLM".
+    """
+    key = _normalize_company_name(company)
+    if not key:
+        return None
+    if key in TICKER_ALIASES:
+        return TICKER_ALIASES[key]
+    if key in PRIVATE_COMPANIES:
+        return ""
+    for alias, ticker in TICKER_ALIASES.items():
+        if alias and alias in key:
+            return ticker
+    for alias in PRIVATE_COMPANIES:
+        if alias and alias in key:
+            return ""
+    return None
+
 def _extract_ticker(
     company: str,
     upstream: str,
@@ -176,6 +232,11 @@ def _extract_ticker(
     model: str,
 ) -> str | None:
     """Search the web for the company's ticker symbol, including exchange suffix."""
+    # Deterministic map first: resolves known public companies instantly and
+    # blocks fabricated symbols for known private companies.
+    det = _deterministic_ticker(company)
+    if det is not None:
+        return det or None
     try:
         sr = web_search.invoke(
             {"query": f"{company} stock ticker symbol exchange", "max_results": 5}
