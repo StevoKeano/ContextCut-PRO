@@ -580,6 +580,13 @@ MAX_OUTPUT_TOKENS = int(os.getenv("CONTEXTCUT_MAX_OUTPUT_TOKENS", str(DEFAULT_MA
 DEFAULT_REASONING_BUDGET_TOKENS = int(
     os.getenv("CONTEXTCUT_REASONING_BUDGET_TOKENS", "256")
 )
+STRATA_METRICS_URL = os.getenv(
+    "CONTEXTCUT_STRATA_METRICS_URL",
+    os.getenv("STRATA_METRICS_URL", "http://127.0.0.1:8081/metrics"),
+).strip()
+STRATA_METRICS_API_KEY = os.getenv(
+    "CONTEXTCUT_STRATA_API_KEY", os.getenv("STRATA_API_KEY", "")
+).strip()
 MAX_BODY_BYTES = int(os.getenv("CONTEXTCUT_MAX_BODY_BYTES", str(16 * 1024 * 1024)))
 MAX_LOOP_RETRIES = int(os.getenv("CONTEXTCUT_MAX_LOOP_RETRIES", "5"))
 AGENT_RECURSION_LIMIT = max(
@@ -2054,12 +2061,27 @@ def _is_strata_request(model_name=None, upstream=None, provider=None) -> bool:
     name = str(model_name or "").lower()
     host = str(upstream or "").lower()
     prov = str(provider or "").lower()
+    # A custom upstream that points at the same host as the configured Strata
+    # metrics endpoint IS the Strata backend (e.g. Strata set as the custom LLM
+    # URL), even when the model name is a generic alias that does not start with
+    # "deepseek". Compare hostname only (ignore port) so the LLM port and the
+    # metrics port may differ.
+    try:
+        upstream_host = urllib.parse.urlparse(str(upstream or "")).hostname or ""
+    except Exception:
+        upstream_host = ""
+    try:
+        metrics_host = urllib.parse.urlparse(STRATA_METRICS_URL).hostname or ""
+    except Exception:
+        metrics_host = ""
+    same_host = bool(upstream_host) and bool(metrics_host) and upstream_host == metrics_host
     return (
         name.startswith("deepseek")
         or "ds4" in name
         or "strata" in host
         or "strata" in prov
         or "deepseek" in prov
+        or same_host
     )
 
 
@@ -3955,6 +3977,7 @@ tr.cloud-off td{{background:#0a1a2e!important;color:#22c55e!important;border-top
   <div class="right">
     <div class="chat-header" id="chatHeader">
       <span class="session-badge" id="sessionBadge">Session: new</span>
+      <span class="session-badge" id="tokBadge" style="display:none;margin-left:6px" title="Strata throughput">tok/s: —</span>
       <span class="task-badge" id="taskBadge" style="display:none;font-size:9px;color:var(--muted);margin-left:4px"></span>
       <button class="clear-btn" id="resumeBtn" onclick="resumeTask()" style="display:none;font-size:9px;padding:1px 6px" title="Resume previous agent task">↩ Resume</button>
       <button class="clear-btn" id="fsBtn" onclick="toggleFullscreen()" title="Toggle fullscreen (F11)" style="font-size:15px;padding:2px 8px;line-height:1">⛶</button>
@@ -5564,6 +5587,7 @@ function handleCommand(text) {{
 }}
 
 function abortGeneration() {{
+  stopStrataMetrics();
   if (abortController) {{
     abortController.abort();
     abortController = null;
@@ -6100,9 +6124,91 @@ async function pollGpu() {{
   }} catch(_) {{}}
 }}
 
+let _tokPollMs = 1000;
+let _tokPollTimer = null;
+let _tokActive = false;
+let _tokRun = 0;
+let _tokModel = '';
+function _fmtTokS(v) {{
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return n >= 10 ? n.toFixed(1) : n.toFixed(2);
+}}
+function _hideTokBadge() {{
+  const el = document.getElementById('tokBadge');
+  if (!el) return;
+  el.style.display = 'none';
+  el.textContent = 'tok/s: —';
+  el.style.color = 'var(--muted)';
+}}
+function stopStrataMetrics() {{
+  _tokActive = false;
+  _tokRun++;
+  clearTimeout(_tokPollTimer);
+  _tokPollTimer = null;
+  //  _hideTokBadge();
+}}
+function startStrataMetrics(model) {{
+  stopStrataMetrics();
+  _tokActive = true;
+  _tokModel = model || '';
+  _tokPollMs = 1000;
+  //pollStrataMetrics();
+}}
+async function pollStrataMetrics() {{
+  if (!_tokActive) return;
+  const el = document.getElementById('tokBadge');
+  if (!el) return;
+  const run = _tokRun;
+  try {{
+    const qs = _tokModel ? '?model=' + encodeURIComponent(_tokModel) : '';
+    const r = await fetch('/api/strata/metrics' + qs, {{cache:'no-store'}});
+    if (!r.ok) throw new Error('http ' + r.status);
+    const d = await r.json();
+    if (!_tokActive || run !== _tokRun) return;
+    if (!d.ok || !d.strata) {{
+      _hideTokBadge();
+      _tokPollMs = 1000;
+      return;
+    }}
+    const live = _fmtTokS(d.live_tok_s);
+    const last = _fmtTokS(d.last_decode_tok_s);
+    const avg = _fmtTokS(d.avg_decode_tok_s);
+    const shown = live || last || avg;
+    _tokPollMs = 1000;
+    el.style.display = 'inline';
+    el.textContent = 'tok/s: ' + (shown || '—');
+    const active = d.state === 'generating' || d.state === 'prefilling';
+    el.style.color = shown && active ? 'var(--accent)' : 'var(--muted)';
+    const parts = [];
+    if (live) parts.push('live ' + live + ' tok/s');
+    if (last) parts.push('last ' + last + ' tok/s');
+    if (avg) parts.push('avg ' + avg + ' tok/s');
+    if (d.state) parts.push('state ' + d.state);
+    el.title = 'Strata throughput (' + (d.url || '') + ')\\n' + parts.join(' · ');
+  }} catch(_) {{
+    if (_tokActive && run === _tokRun) {{
+      _hideTokBadge();
+      _tokPollMs = Math.min(_tokPollMs * 2, 5000);
+    }}
+  }} finally {{
+    if (_tokActive && run === _tokRun) {{
+      clearTimeout(_tokPollTimer);
+      _tokPollTimer = setTimeout(pollStrataMetrics, _tokPollMs);
+    }}
+  }}
+}}
+
 setInterval(pollStats, 3000);
 setInterval(pollLicense, 5000);
 setInterval(pollGpu, 5000);
+if (window.__CC_IS_STRATA) {{
+  const tokEl = document.getElementById('tokBadge');
+  if (tokEl) tokEl.style.display = 'inline-block';
+  pollStrataMetrics();
+  setInterval(pollStrataMetrics, 2000);
+}}
 pollStats();
 pollLicense();
 pollGpu();
@@ -6115,6 +6221,7 @@ fetch('/api/knowledge/files').then(r=>r.json()).then(d=>{{ _kbFiles = new Set(d.
 document.querySelector('.right')?.classList.add('fullscreen');
 
 function resetSendButton() {{
+  stopStrataMetrics();
   const sendBtn = document.getElementById('sendBtn');
   if (!sendBtn) return;
   sendBtn.disabled = false;
@@ -6256,6 +6363,7 @@ async function sendMessage(taskIdOverride) {{
   input.value = '';
   sendBtn.disabled = true;
   abortController = new AbortController();
+  startStrataMetrics(model);
   let assistantDiv = null;
   let bubble = null;
   let fullText = '';
@@ -6350,6 +6458,13 @@ async function sendMessage(taskIdOverride) {{
         }}
         return toolDetails;
       }}
+      let tFirstAgent = 0;
+      let chunkCountAgent = 0;
+      const tokBadge = document.getElementById('tokBadge');
+      if (tokBadge) {{
+        tokBadge.style.display = 'inline';
+        tokBadge.textContent = 'tok/s: —';
+      }}
       while (true) {{
         const {{done, value}} = await reader.read();
         if (done) break;
@@ -6370,6 +6485,15 @@ async function sendMessage(taskIdOverride) {{
               if (data.task_id) {{
                 lastTaskId = data.task_id;
                 updateTaskBadge();
+              }}
+              if (data.reasoning || data.token) {{
+                if (!tFirstAgent) tFirstAgent = performance.now();
+                chunkCountAgent++;
+                const elapsedSec = (performance.now() - tFirstAgent) / 1000;
+                if (tokBadge && elapsedSec > 0.05) {{
+                  tokBadge.style.display = 'inline';
+                  tokBadge.textContent = `tok/s: ${{(chunkCountAgent / elapsedSec).toFixed(1)}}`;
+                }}
               }}
               if (data.alert) {{
                 showSecurityAlert(data.alert);
@@ -6554,6 +6678,14 @@ async function sendMessage(taskIdOverride) {{
     let buf = '';
     let sawDone = false;
 
+    let tFirst = 0;
+    let chunkCount = 0;
+    const isStrata = /strata|deepseek|qwen3\.8|ornith|hy4|inkling/i.test(model || '') || /strata/i.test(document.getElementById('providerSelect')?.value || '');
+    const tokBadge = document.getElementById('tokBadge');
+    if (tokBadge) {{
+      tokBadge.style.display = isStrata ? 'inline' : 'none';
+      if (isStrata) tokBadge.textContent = 'tok/s: —';
+    }}
     while (true) {{
       const {{done, value}} = await reader.read();
       if (done) break;
@@ -6581,11 +6713,20 @@ async function sendMessage(taskIdOverride) {{
             attachDiffusionImages(bubble, fullText);
             continue;
           }}
+
           const delta = chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
           if (!delta) continue;
           const think = delta.reasoning_content || delta.reasoning;
-          if (think) updateThinking(think);
           const token = delta.content || '';
+          if (think || token) {{
+            if (!tFirst) tFirst = performance.now();
+            chunkCount++;
+            const elapsedSec = (performance.now() - tFirst) / 1000;
+            if (tokBadge && elapsedSec > 0.05) {{
+              tokBadge.textContent = `tok/s: ${{(chunkCount / elapsedSec).toFixed(1)}}`;
+            }}
+          }}
+          if (think) updateThinking(think);
           if (!token) continue;
           if (thinkingBlock) thinkingBlock.open = false;
           fullText += token;
@@ -7409,6 +7550,59 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         result["latency_ms"] = int((time.monotonic() - started) * 1000)
         self._send_json(result)
 
+    def _handle_strata_metrics(self):
+        parsed = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(parsed.query)
+        url = (qs.get("url") or [""])[0].strip() or STRATA_METRICS_URL
+        requested_model = (qs.get("model") or [""])[0].strip()
+        strata_backend = _is_strata_request(
+            requested_model or _selected_model,
+            get_current_upstream(),
+            _provider_name,
+        )
+        if not url:
+            self._send_json({"ok": False, "error": "no strata metrics URL configured", "strata": strata_backend}, 200)
+            return
+        if not is_local_lan_upstream(url):
+            self._send_json({"ok": False, "error": "strata metrics URL must be local/LAN", "strata": strata_backend}, 400)
+            return
+        req = urllib.request.Request(url, method="GET")
+        _metrics_key = STRATA_METRICS_API_KEY or (get_current_api_key() or "")
+        if _metrics_key:
+            req.add_header("Authorization", f"Bearer {_metrics_key}")
+        try:
+            with urllib.request.urlopen(req, timeout=2) as resp:
+                raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)[:200], "url": url, "strata": strata_backend}, 200)
+            return
+        live = raw.get("live") if isinstance(raw.get("live"), dict) else {}
+        if not strata_backend and live.get("state") in ("generating", "prefilling"):
+            strata_backend = True
+        totals = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
+        requests = raw.get("requests") if isinstance(raw.get("requests"), list) else []
+        last = requests[0] if requests and isinstance(requests[0], dict) else {}
+        decode_ms = totals.get("decode_ms")
+        out_tok = totals.get("output_tokens")
+        avg_decode = None
+        try:
+            if decode_ms and float(decode_ms) > 0 and out_tok is not None:
+                avg_decode = round(float(out_tok) / (float(decode_ms) / 1000.0), 1)
+        except Exception:
+            avg_decode = None
+        self._send_json(
+            {
+                "ok": True,
+                "url": url,
+                "strata": strata_backend,
+                "state": live.get("state"),
+                "live_tok_s": live.get("tok_s"),
+                "last_decode_tok_s": last.get("decode_tok_s"),
+                "avg_decode_tok_s": avg_decode,
+                "output_tokens": out_tok,
+            }
+        )
+
     def _handle_diffusion_status(self):
         if not DIFFUSION_ENABLED:
             self._send_json({"ok": False, "enabled": False,
@@ -7759,6 +7953,9 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             return
         if path == "/api/diffusion/status":
             self._handle_diffusion_status()
+            return
+        if path == "/api/strata/metrics":
+            self._handle_strata_metrics()
             return
         if path == "/api/tts/events":
             self._handle_tts_events()
