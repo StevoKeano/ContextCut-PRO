@@ -46,6 +46,7 @@ import platform
 import hashlib
 import base64
 import codecs
+import ipaddress
 import urllib.request
 import urllib.error
 import urllib.parse
@@ -63,6 +64,7 @@ from tts.tools import make_tts_tools
 from untrusted_content import UNTRUSTED_GUIDANCE, strip_untrusted_markers, wrap_untrusted
 from capabilities import CAPABILITIES_BLURB, capabilities_block, is_meta_question
 from scan_sanitize import sanitize_scan_html
+from agent_policy import is_private_url
 from injection_guard import get_alerts_since, get_recent_alerts, latest_seq
 
 try:
@@ -458,6 +460,48 @@ def get_current_upstream():
 
 def get_current_api_key():
     return _api_key if PROVIDERS.get(_provider_name, {}).get("key_required") else None
+
+
+def is_local_lan_upstream(url: str | None = None) -> bool:
+    """True for loopback/private-LAN upstreams that do not send data off-LAN."""
+    target = (url or get_current_upstream() or "").strip()
+    if not target:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(target)
+    except Exception:
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(
+        (".localhost", ".local", ".internal", ".lan", ".home")
+    ):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    # Treat loopback and RFC1918/link-local as local/LAN. Exclude docs/TEST-NET
+    # and other non-global reserved ranges that are not on the user's LAN.
+    if ip.is_loopback or ip.is_link_local:
+        return True
+    if isinstance(ip, ipaddress.IPv4Address):
+        rfc1918 = (
+            ip in ipaddress.ip_network("10.0.0.0/8")
+            or ip in ipaddress.ip_network("172.16.0.0/12")
+            or ip in ipaddress.ip_network("192.168.0.0/16")
+        )
+        return rfc1918
+    return bool(getattr(ip, "is_private", False) and not ip.is_global)
+
+
+def is_cloud_provider(provider: str | None = None, upstream: str | None = None) -> bool:
+    prov = provider if provider is not None else _provider_name
+    url = upstream if upstream is not None else get_current_upstream()
+    if prov == "Ollama":
+        return not _local_only
+    return not is_local_lan_upstream(url)
 
 
 _MODEL_TOOL_WARNING_CACHE = {}
@@ -2845,7 +2889,11 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp
 
     <div id="cloudWarning" style="display:none;background:#2a0a0a;border:1px solid #dc2626;border-radius:6px;padding:12px;margin-bottom:16px">
       <div style="color:#ef4444;font-weight:700;font-size:13px;margin-bottom:4px">&#9888; DATA LEAVES YOUR MACHINE</div>
-      <div style="color:#fca5a5;font-size:11px;line-height:1.5">This provider runs on remote servers. Your queries, context from your knowledge base, and conversation history will be sent to a third party. Review their privacy policy and terms of service before use. Only local Ollama models keep 100% of your data on your machine.</div>
+      <div style="color:#fca5a5;font-size:11px;line-height:1.5">This provider runs on remote servers. Your queries, context from your knowledge base, and conversation history will be sent to a third party. Review their privacy policy and terms of service before use. Only local/LAN endpoints keep your data on your network.</div>
+    </div>
+    <div id="localLanNotice" style="display:none;background:#052e16;border:1px solid #166534;border-radius:6px;padding:12px;margin-bottom:16px">
+      <div style="color:#4ade80;font-weight:700;font-size:13px;margin-bottom:4px">&#9989; LOCAL/LAN ENDPOINT</div>
+      <div style="color:#bbf7d0;font-size:11px;line-height:1.5">This endpoint resolves to localhost or a private LAN address. Data stays on your machine/network, not a third-party cloud.</div>
     </div>
 
     <div class="form-group hidden" id="ollamaUrlGroup">
@@ -2944,6 +2992,42 @@ function esc(s) {{
 
 function escAttr(s) {{ return (s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }}
 
+function isLocalLanUrl(url) {{
+  if (!url) return false;
+  let u;
+  try {{ u = new URL(url); }} catch(e) {{ return false; }}
+  const host = (u.hostname || '').toLowerCase();
+  if (!host) return false;
+  if (host === 'localhost' || host === 'localhost.localdomain' || host.endsWith('.localhost') ||
+      host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')) return true;
+  if (/^127\./.test(host) || host === '::1' || host === '0.0.0.0') return true;
+  const m = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m) return false;
+  const a = +m[1], b = +m[2];
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}}
+
+function updateEndpointWarning() {{
+  const p = document.getElementById('providerSelect').value;
+  const w = document.getElementById('cloudWarning');
+  const n = document.getElementById('localLanNotice');
+  let url = '';
+  if (p === 'Ollama') url = document.getElementById('ollamaUrl').value;
+  else if (p === 'Custom') url = document.getElementById('customUrl').value;
+  const localLan = isLocalLanUrl(url);
+  if (p === 'Ollama') {{
+    w.style.display = 'none';
+    n.style.display = localLan ? 'block' : 'none';
+  }} else {{
+    w.style.display = localLan ? 'none' : 'block';
+    n.style.display = localLan ? 'block' : 'none';
+  }}
+}}
+
 function onProviderChange() {{
   const p = document.getElementById('providerSelect').value;
   const o = document.getElementById('ollamaUrlGroup');
@@ -2951,14 +3035,12 @@ function onProviderChange() {{
   const c = document.getElementById('customUrlGroup');
   const f = document.getElementById('freeOnlyGroup');
   const k = document.getElementById('apiKey');
-  const w = document.getElementById('cloudWarning');
   if (p === 'Ollama') {{
     o.classList.remove('hidden');
     l.classList.remove('hidden');
     c.classList.add('hidden');
     f.classList.add('hidden');
     k.placeholder = 'Not required for local Ollama';
-    w.style.display = 'none';
   }} else {{
     o.classList.add('hidden');
     l.classList.add('hidden');
@@ -2967,8 +3049,8 @@ function onProviderChange() {{
     if (p === 'OpenRouter') f.classList.remove('hidden');
     else f.classList.add('hidden');
     k.placeholder = 'Enter your API key';
-    w.style.display = 'block';
   }}
+  updateEndpointWarning();
   hideModelList();
 }}
 
@@ -3135,6 +3217,8 @@ function togTheme(){{
   localStorage.setItem('ccTheme',l?'light':'dark');
   document.getElementById('togBtn').textContent=l?'☽':'☀';
 }}
+document.getElementById('ollamaUrl').addEventListener('input', updateEndpointWarning);
+document.getElementById('customUrl').addEventListener('input', updateEndpointWarning);
 onProviderChange();
 selectedModelName = savedModelFromServer || selectedModelName;
 renderSelectedModel();
@@ -3529,7 +3613,9 @@ def make_dashboard():
         else ""
     )
 
-    is_cloud = _provider_name != "Ollama" or not _local_only
+    upstream = get_current_upstream()
+    local_lan = is_local_lan_upstream(upstream)
+    is_cloud = is_cloud_provider(_provider_name, upstream)
 
     cloud_banner = ""
     if is_cloud:
@@ -3540,6 +3626,14 @@ def make_dashboard():
     <div style="font-size:12px;opacity:.9;margin-top:2px">Your queries and context from your knowledge base are sent to a third-party server. Switch back to <b>Ollama</b> with <b>Local models only</b> checked for 100% local processing.</div>
   </div>
   <a href="/settings" style="background:#dc2626;color:#fff;border:none;border-radius:4px;padding:6px 14px;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap">Settings &rarr;</a>
+</div>"""
+    elif local_lan and _provider_name != "Ollama":
+        cloud_banner = f"""<div class="cloud-banner" style="background:#052e16;border-color:#166534;color:#dcfce7">
+  <span style="font-size:18px;margin-right:10px">&#9989;</span>
+  <div style="flex:1">
+    <strong>LOCAL/LAN PROVIDER</strong> &mdash; Using <b>{html.escape(_provider_name)}</b>
+    <div style="font-size:12px;opacity:.9;margin-top:2px">Endpoint <code>{html.escape(upstream)}</code> is on your local machine or private LAN. Data is not sent to a third-party cloud by this provider setting.</div>
+  </div>
 </div>"""
 
     rows_html = ""
@@ -8595,14 +8689,21 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 if _api_key:
                     CredentialManager.save("api_key", _api_key)
 
+                upstream_now = get_current_upstream()
+                local_lan_now = is_local_lan_upstream(upstream_now)
+                is_cloud = is_cloud_provider(_provider_name, upstream_now)
                 print(
-                    f"[contextcut] Provider switched to {_provider_name} | upstream: {get_current_upstream()}"
+                    f"[contextcut] Provider switched to {_provider_name} | upstream: {upstream_now}"
                 )
-                is_cloud = _provider_name != "Ollama" or not _local_only
+                switch_label = (
+                    f"⚠ Provider switched to ☁ {_provider_name}"
+                    if is_cloud
+                    else f"✓ Provider switched to {_provider_name} ({'local/LAN' if local_lan_now else 'local'})"
+                )
                 _log.appendleft(
                     {
                         "ts": datetime.now().strftime("%H:%M:%S"),
-                        "query": f"⚠ Provider switched to {'☁ ' + _provider_name if is_cloud else '✓ Ollama (local)'}",
+                        "query": switch_label,
                         "tokens_before": "—",
                         "tokens_after": "—",
                         "pct": 0,
