@@ -258,6 +258,18 @@ class TestInspectionBudget:
         assert second.content == "ok"
         assert mw.read_only_calls == 2
 
+    def test_pure_computation_run_python_does_not_count_as_inspection(self):
+        from agent_handler import ContextTuningMiddleware
+
+        mw = ContextTuningMiddleware(provider="DeepSeek")
+        result = mw.wrap_tool_call(
+            _ToolRequest("run_python", {"code": "print(2 + 2)"}),
+            lambda request: _tool_message("run_python"),
+        )
+
+        assert result.content == "ok"
+        assert mw.read_only_calls == 0
+
     def test_third_read_only_call_is_blocked_and_tools_are_pruned(self):
         from agent_handler import ContextTuningMiddleware
 
@@ -272,12 +284,12 @@ class TestInspectionBudget:
             pytest.fail("third read-only tool should not execute")
 
         blocked = mw.wrap_tool_call(
-            _ToolRequest("run_python", {"code": "print('more')"}),
+            _ToolRequest("run_python", {"code": 'print(open("b.txt").read())'}),
             forbidden_handler,
         )
         assert blocked.content == (
             "Inspection budget reached (2 reads). Do not run more read/python "
-            "inspection commands—call append_file, edit_file, or write_file now."
+            "inspection commands—call append_file or write_file now."
         )
         assert blocked.status == "error"
 
@@ -298,7 +310,6 @@ class TestInspectionBudget:
         "name,args",
         [
             ("append_file", {"path": "a.txt", "content": "more"}),
-            ("edit_file", {"path": "a.txt", "old": "a", "new": "b"}),
             ("write_file", {"path": "b.txt", "content": "new"}),
         ],
     )

@@ -8,6 +8,7 @@ from untrusted_content import (
     END_MARKER,
     BEGIN_PREFIX,
     redact_special_tokens,
+    strip_untrusted_markers,
     wrap_untrusted,
 )
 
@@ -82,3 +83,20 @@ def test_source_label_is_sanitized():
     header = result.splitlines()[0]
     assert 'evil"\n' not in header
     assert ">>>source" not in header
+
+
+def test_strip_untrusted_markers_removes_boundary():
+    wrapped = wrap_untrusted("hello world", source="run_python", kind="command-output")
+    assert strip_untrusted_markers(wrapped) == "hello world"
+    assert "UNTRUSTED" not in strip_untrusted_markers(wrapped)
+
+
+def test_strip_untrusted_markers_keeps_inner_content():
+    text = (
+        'content=\'<<<UNTRUSTED_BEGIN source="x" kind="file">>>\n'
+        "line one\nline two\n<<<UNTRUSTED_END>>>'"
+    )
+    cleaned = strip_untrusted_markers(text)
+    assert "line one" in cleaned
+    assert "line two" in cleaned
+    assert "UNTRUSTED" not in cleaned

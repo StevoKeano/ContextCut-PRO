@@ -76,6 +76,13 @@ def _escape_markers(text: str) -> str:
     return _MARKER_RE.sub("[ESCAPED_UNTRUSTED_MARKER]", text)
 
 
+def strip_untrusted_markers(text: str) -> str:
+    """Remove UNTRUSTED boundary markers for user-facing display."""
+    if not text:
+        return ""
+    return _MARKER_RE.sub("", text).strip()
+
+
 def _safe_label(value: str, limit: int = 120) -> str:
     cleaned = (value or "unknown").replace("\n", " ").replace("\r", " ")
     cleaned = cleaned.replace('"', "'").replace("<", "(").replace(">", ")")
@@ -123,5 +130,6 @@ __all__ = [
     "UNTRUSTED_GUIDANCE",
     "redact_secret_values",
     "redact_special_tokens",
+    "strip_untrusted_markers",
     "wrap_untrusted",
 ]

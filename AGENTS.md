@@ -31,6 +31,12 @@
   (default 256; `0` disables). Stale browser `cc_maxTok` values below 16384 auto-migrate once.
 - Agent-mode `build_agent()` sends `max_tokens` from `CONTEXTCUT_MAX_TOKENS` (fallback 16384);
   `ContextTuningMiddleware` uses the same ceiling for every turn.
+- `CONTEXTCUT_USE_OPENCODE` / dashboard ⌨ OpenCode toggle — route Agent runs through `opencode run`.
+- `CONTEXTCUT_OPENCODE_AUTO` — pass `--auto` to `opencode run` (default **1**). Without it,
+  non-interactive runs auto-REJECT every permission prompt ("The user rejected permission to
+  use this specific tool call") and the agent dies mid-task. Editable via the dashboard
+  "auto-approve" checkbox next to `-c cache`.
+- `CONTEXTCUT_OPENCODE_CACHE` — pass `-c` (continue last OpenCode session).
 - `CONTEXTCUT_AGENT_RECURSION_LIMIT` — LangGraph graph step ceiling for dashboard agent runs
   (default 150, minimum 25). Raise it for long multi-tool builds; a friendly step-limit error
   is shown when reached. Used by `build_agent()` and all `/api/agent` invoke/stream paths.

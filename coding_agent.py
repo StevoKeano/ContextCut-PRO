@@ -24,6 +24,8 @@ Environment:
     CONTEXTCUT_CTX_LIMIT                32768 (used for message trimming)
     CONTEXTCUT_USE_OPENCODE             1 to run through `opencode run` instead of the native loop
     CONTEXTCUT_OPENCODE_CACHE           1 to pass `-c` (continue last session) to `opencode run`
+    CONTEXTCUT_OPENCODE_AUTO            1 to pass `--auto` (auto-approve permission prompts;
+                                        without it `opencode run` auto-REJECTS every prompt)
     CONTEXTCUT_OPENCODE_MODEL           model passed to `opencode run --model` (provider/model)
     CONTEXTCUT_OPENCODE_MODEL_BUILD     per-agent override for the implementer
     CONTEXTCUT_OPENCODE_MODEL_PLAN      per-agent override for the verifier
@@ -968,11 +970,22 @@ def build_opencode_command(
     agent: str = "build",
     model: str | None = None,
     cache: bool = False,
+    auto: bool | None = None,
 ) -> list[str]:
-    """Build the ``opencode run`` argv, including ``-c`` when cache is enabled."""
+    """Build the ``opencode run`` argv, including ``-c`` when cache is enabled.
+
+    ``auto`` passes ``--auto`` so non-interactive runs auto-approve permission
+    prompts; ``None`` falls back to the CONTEXTCUT_OPENCODE_AUTO env flag.
+    Without it, ``opencode run`` rejects every prompt ("The user rejected
+    permission to use this specific tool call") and the agent dies mid-task.
+    """
+    if auto is None:
+        auto = _env_flag("CONTEXTCUT_OPENCODE_AUTO")
     command = [_opencode_binary(), "run", prompt, "--format", "json", "--agent", agent]
     if cache:
         command.append("-c")
+    if auto:
+        command.append("--auto")
     if model:
         command.extend(["--model", model])
     return command
@@ -1023,9 +1036,12 @@ def run_opencode_task(
     stderr = ""
     returncode: int | None = None
     try:
+        run_env = dict(os.environ)
+        run_env["PWD"] = str(ws)
         completed = subprocess.run(
             command,
             cwd=str(ws),
+            env=run_env,
             capture_output=True,
             text=True,
             timeout=limit,
@@ -1075,8 +1091,14 @@ def run_opencode_task(
         elif event_type in _OPENCODE_TOOL_TYPES:
             tool_count += 1
             name = part.get("tool") or part.get("name") or event.get("tool") or event.get("name") or ""
-            arguments = part.get("input") or part.get("arguments") or event.get("input") or {}
             state = part.get("state") if isinstance(part.get("state"), dict) else {}
+            arguments = (
+                part.get("input")
+                or state.get("input")
+                or part.get("arguments")
+                or event.get("input")
+                or {}
+            )
             tool_output = state.get("output") if isinstance(state.get("output"), str) else ""
             logger.event(
                 type="tool",

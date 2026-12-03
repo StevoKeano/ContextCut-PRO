@@ -267,6 +267,26 @@ class TestImageRequestDetection:
         )
         assert image_markdown_from_tool_output("no image") == ""
 
+    def test_tool_output_for_display_unwraps_toolmessage_and_markers(self):
+        from qdrant_proxy_final import tool_output_for_display
+
+        class FakeToolMessage:
+            def __init__(self, content):
+                self.content = content
+
+            def __str__(self):
+                return f"content={self.content!r} name='run_python'"
+
+        wrapped = (
+            '<<<UNTRUSTED_BEGIN source="run_python" kind="command-output">>>\n'
+            "hello\n<<<UNTRUSTED_END>>>"
+        )
+        assert tool_output_for_display(FakeToolMessage(wrapped)) == "hello"
+        assert tool_output_for_display(wrapped) == "hello"
+        assert tool_output_for_display("plain text") == "plain text"
+        assert tool_output_for_display(None) == ""
+        assert tool_output_for_display("x" * 50, limit=10) == "x" * 10
+
     def test_image_reply_includes_elapsed_seconds(self):
         from qdrant_proxy_final import image_reply_from_tool_output
 

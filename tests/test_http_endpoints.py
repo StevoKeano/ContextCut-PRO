@@ -292,9 +292,12 @@ class TestDashboardHandlerPOST:
         import qdrant_proxy_final as qpf
 
         monkeypatch.setattr(qpf, "_persist_env_key", lambda *a, **k: None)
-        old_use, old_cache = qpf.USE_OPENCODE, qpf.OPENCODE_CACHE
+        old_use = qpf.USE_OPENCODE
+        old_cache = qpf.OPENCODE_CACHE
+        old_auto = qpf.OPENCODE_AUTO
         monkeypatch.setenv("CONTEXTCUT_USE_OPENCODE", "1" if old_use else "0")
         monkeypatch.setenv("CONTEXTCUT_OPENCODE_CACHE", "1" if old_cache else "0")
+        monkeypatch.setenv("CONTEXTCUT_OPENCODE_AUTO", "1" if old_auto else "0")
         try:
             body = json.dumps({"use_opencode": True}).encode()
             status, raw = make_handler("/api/settings", "POST", body)
@@ -302,6 +305,7 @@ class TestDashboardHandlerPOST:
             data = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
             assert data["use_opencode"] is True
             assert qpf.USE_OPENCODE is True
+            assert isinstance(data.get("opencode_auto"), bool)
 
             body = json.dumps({"opencode_cache": True}).encode()
             status, raw = make_handler("/api/settings", "POST", body)
@@ -309,9 +313,17 @@ class TestDashboardHandlerPOST:
             data = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
             assert data["opencode_cache"] is True
             assert qpf.OPENCODE_CACHE is True
+
+            body = json.dumps({"opencode_auto": False}).encode()
+            status, raw = make_handler("/api/settings", "POST", body)
+            assert status == 200
+            data = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+            assert data["opencode_auto"] is False
+            assert qpf.OPENCODE_AUTO is False
         finally:
             qpf.USE_OPENCODE = old_use
             qpf.OPENCODE_CACHE = old_cache
+            qpf.OPENCODE_AUTO = old_auto
 
     def test_settings_workspace(self, make_handler, monkeypatch, tmp_path):
         import agent_handler
@@ -611,6 +623,167 @@ def test_opencode_chat_stream_parses_text_and_forwards_tokens(tmp_path, monkeypa
     assert captured["cwd"] == str(tmp_path)
 
 
+def test_opencode_chat_tool_state_input_and_no_text_fallback(tmp_path, monkeypatch):
+    """opencode >=1.x nests tool args/results under part.state; a run that ends
+    without text parts must fall back to a tool-result digest."""
+    import qdrant_proxy_final as qpf
+
+    lines = [
+        json.dumps(
+            {
+                "type": "tool_use",
+                "part": {
+                    "type": "tool",
+                    "tool": "glob",
+                    "callID": "call_1",
+                    "id": "prt_1",
+                    "state": {
+                        "status": "completed",
+                        "input": {"pattern": "*.html"},
+                        "output": "ticker_monitor.html",
+                    },
+                },
+            }
+        )
+        + "\n",
+        json.dumps({"type": "step_finish", "part": {"type": "step-finish", "reason": "stop"}})
+        + "\n",
+    ]
+
+    class _Stream:
+        def __init__(self):
+            self._lines = list(lines)
+
+        async def readline(self):
+            return self._lines.pop(0).encode() if self._lines else b""
+
+        async def read(self):
+            return b""
+
+    class _Proc:
+        returncode = None
+
+        def __init__(self):
+            self.stdout = _Stream()
+            self.stderr = _Stream()
+
+        async def wait(self):
+            self.returncode = 0
+            return 0
+
+        def kill(self):
+            self.returncode = -9
+
+    async def fake_exec(*cmd, **kwargs):
+        return _Proc()
+
+    monkeypatch.setattr(qpf.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(qpf, "OPENCODE_WORKSPACE", str(tmp_path))
+
+    events = []
+    output, error = asyncio.run(
+        qpf._run_opencode_chat(
+            "review ticker_monitor.html", model=None, cache=False, emit=events.append
+        )
+    )
+
+    assert error == ""
+    starts = [e for e in events if e.get("name") == "glob" and "input" in e and "result" not in e]
+    results = [e for e in events if e.get("name") == "glob" and e.get("result")]
+    assert starts and starts[0]["input"] == {"pattern": "*.html"}
+    assert results and "ticker_monitor.html" in results[0]["result"]
+    assert starts[0]["run_id"] == results[0]["run_id"]
+    assert output
+    assert "1 tool call" in output
+    assert "glob: ticker_monitor.html" in output
+
+
+class _FakeProcNoText:
+    def __init__(self, lines):
+        self._lines = list(lines)
+        self.returncode = None
+        self.stdout = self
+        self.stderr = self
+
+    async def readline(self):
+        return self._lines.pop(0).encode() if self._lines else b""
+
+    async def read(self):
+        return b""
+
+    async def wait(self):
+        self.returncode = 0
+        return 0
+
+    def kill(self):
+        self.returncode = -9
+
+
+def test_opencode_chat_passes_auto_flag_by_default(tmp_path, monkeypatch):
+    """Non-interactive opencode rejects every permission prompt; the proxy
+    must pass --auto by default so the agent does not die mid-task."""
+    import qdrant_proxy_final as qpf
+
+    captured = {}
+
+    async def fake_exec(*cmd, **kwargs):
+        captured["cmd"] = cmd
+        return _FakeProcNoText([
+            json.dumps({"type": "text", "part": {"text": "done"}}) + "\n"
+        ])
+
+    monkeypatch.setattr(qpf.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(qpf, "OPENCODE_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(qpf, "OPENCODE_AUTO", True)
+
+    output, error = asyncio.run(qpf._run_opencode_chat("do it"))
+    assert error == ""
+    assert output == "done"
+    assert "--auto" in captured["cmd"]
+
+    output, error = asyncio.run(qpf._run_opencode_chat("do it", auto=False))
+    assert "--auto" not in captured["cmd"]
+
+
+def test_opencode_chat_permission_denied_fallback_hint(tmp_path, monkeypatch):
+    """A run that dies on opencode's auto-rejected permission prompt must
+    explain why when --auto is off, and not add the hint when --auto is on."""
+    import qdrant_proxy_final as qpf
+
+    lines = [
+        json.dumps(
+            {
+                "type": "tool_use",
+                "part": {
+                    "type": "tool",
+                    "tool": "glob",
+                    "callID": "call_2",
+                    "state": {
+                        "status": "error",
+                        "input": {"path": "/home/steve/dev/ContextCut-PRO"},
+                        "error": "The user rejected permission to use this specific tool call.",
+                    },
+                },
+            }
+        )
+        + "\n",
+    ]
+
+    async def fake_exec(*cmd, **kwargs):
+        return _FakeProcNoText(lines)
+
+    monkeypatch.setattr(qpf.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(qpf, "OPENCODE_WORKSPACE", str(tmp_path))
+
+    output, error = asyncio.run(qpf._run_opencode_chat("review file", auto=False))
+    assert error == ""
+    assert "1 tool call" in output
+    assert "auto-rejected a tool permission prompt" in output
+
+    output, error = asyncio.run(qpf._run_opencode_chat("review file", auto=True))
+    assert "auto-rejected a tool permission prompt" not in output
+
+
 def test_agent_completion_text_fallback():
     import qdrant_proxy_final as qpf
 
@@ -735,6 +908,58 @@ def test_non_strata_chat_is_unchanged(monkeypatch):
     monkeypatch.setattr(qpf, "_provider_name", "Ollama")
     body = {"model": "qwen3:14b-q8_0", "max_tokens": 8192}
     assert qpf._apply_strata_reasoning_defaults(body) == body
+
+
+def test_dashboard_tok_badge_polls_only_during_active_chat(make_handler):
+    status, raw = make_handler("/", "GET")
+    assert status == 200
+    html = raw.decode("utf-8", errors="replace")
+    assert 'id="tokBadge"' in html
+    assert "function startStrataMetrics(model)" in html
+    assert "startStrataMetrics(model);" in html
+    assert "stopStrataMetrics();" in html
+    assert "if (!d.ok || !d.strata)" in html
+    assert html.count("pollStrataMetrics();") == 1
+
+
+@pytest.mark.parametrize(
+    "model, upstream, provider, live, expected",
+    [
+        (
+            "deepseek-v4.1-flash",
+            "http://192.168.137.1:8080",
+            "Custom",
+            {"state": "generating", "tok_s": 6.2},
+            True,
+        ),
+        (
+            "qwen3:14b-q8_0",
+            "http://localhost:11434",
+            "Ollama",
+            {"state": "idle", "tok_s": None},
+            False,
+        ),
+    ],
+)
+def test_strata_metrics_reports_backend(
+    make_handler, monkeypatch, model, upstream, provider, live, expected
+):
+    import qdrant_proxy_final as qpf
+
+    monkeypatch.setattr(qpf, "get_current_upstream", lambda: upstream)
+    monkeypatch.setattr(qpf, "_provider_name", provider)
+    payload = json.dumps(
+        {"live": live, "requests": [], "totals": {"decode_ms": 0, "output_tokens": 0}}
+    ).encode("utf-8")
+    with patch("qdrant_proxy_final.urllib.request.urlopen") as m_urlopen:
+        m_urlopen.return_value.__enter__.return_value.read.return_value = payload
+        status, raw = make_handler(
+            f"/api/strata/metrics?model={model}", "GET"
+        )
+    body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+    assert status == 200
+    assert body["ok"] is True
+    assert body["strata"] is expected
 
 
 def test_dashboard_migrates_stale_max_tokens(make_handler):

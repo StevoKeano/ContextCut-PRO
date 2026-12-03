@@ -606,6 +606,11 @@ def _env_bool(name: str, default: bool = False) -> bool:
 
 USE_OPENCODE = _env_bool("CONTEXTCUT_USE_OPENCODE", False)
 OPENCODE_CACHE = _env_bool("CONTEXTCUT_OPENCODE_CACHE", False)
+# Non-interactive `opencode run` REJECTS every permission prompt by default
+# ("The user rejected permission to use this specific tool call"), which kills
+# Agent runs mid-task. --auto auto-approves prompts that are not explicitly
+# denied in opencode config. Keep ON unless you want prompts to fail closed.
+OPENCODE_AUTO = _env_bool("CONTEXTCUT_OPENCODE_AUTO", True)
 AGENT_KB_DEFAULT = _env_bool("CONTEXTCUT_AGENT_KB", False)
 _DEFAULT_WORKSPACE = str(Path(__file__).resolve().parent)
 _ENV_AGENT_WORKSPACE = os.getenv("CONTEXTCUT_AGENT_WORKSPACE", "").strip()
@@ -700,12 +705,24 @@ def agent_completion_text(
     return "\n".join(parts)[:4000]
 
 
+def _opencode_permission_denied(tool_records: list[dict] | None) -> bool:
+    markers = ("rejected permission", "user rejected")
+    for record in tool_records or []:
+        if not isinstance(record, dict):
+            continue
+        result = str(record.get("result") or "").lower()
+        if any(marker in result for marker in markers):
+            return True
+    return False
+
+
 async def _run_opencode_chat(
     prompt: str,
     *,
     model: str | None = None,
     cache: bool = False,
     emit=None,
+    auto: bool | None = None,
 ) -> tuple[str, str]:
     """Run one chat turn through ``opencode run --format json``.
 
@@ -715,18 +732,28 @@ async def _run_opencode_chat(
     """
     from coding_agent import build_opencode_command
 
-    cmd = build_opencode_command(prompt, agent="build", model=model, cache=cache)
+    use_auto = OPENCODE_AUTO if auto is None else auto
+    cmd = build_opencode_command(
+        prompt, agent="build", model=model, cache=cache, auto=use_auto
+    )
 
     workspace = Path(OPENCODE_WORKSPACE).expanduser()
     if not workspace.is_dir():
         return "", f"OpenCode workspace is not a directory: {workspace}"
 
+    # opencode resolves its session directory from $PWD (falling back to cwd),
+    # so the inherited PWD must match cwd or it runs in the proxy's directory.
+    run_env = dict(os.environ)
+    run_env["PWD"] = str(workspace)
+
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(workspace),
+            env=run_env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=16 * 1024 * 1024,
         )
     except FileNotFoundError:
         return "", "opencode binary was not found on PATH"
@@ -736,6 +763,9 @@ async def _run_opencode_chat(
     deadline = time.monotonic() + AGENT_TIMEOUT
     output_parts: list[str] = []
     error_text = ""
+    tool_records: list[dict] = []
+    tool_count = 0
+    started_tools: set[str] = set()
     stderr_task = (
         asyncio.create_task(proc.stderr.read())
         if proc.stderr is not None
@@ -779,28 +809,72 @@ async def _run_opencode_chat(
                     output_parts.append(text)
                     if emit:
                         emit({"token": text})
+            elif event_type in ("reasoning", "reasoning_part"):
+                text = part.get("text") or event.get("text")
+                if isinstance(text, str) and text and emit:
+                    emit({"reasoning": text})
             elif event_type in ("tool_use", "tool-use", "tool"):
-                name = (
+                name = str(
                     part.get("tool")
                     or part.get("name")
                     or event.get("tool")
                     or event.get("name")
                     or ""
                 )
+                # opencode >= 1.x nests input/output/status under part.state
+                state = (
+                    part.get("state")
+                    if isinstance(part.get("state"), dict)
+                    else {}
+                )
                 arguments = (
                     part.get("input")
+                    or state.get("input")
                     or part.get("arguments")
                     or event.get("input")
                     or {}
                 )
-                if emit:
-                    emit(
-                        {
-                            "name": str(name),
-                            "input": str(arguments)[:200],
-                            "type": "tool",
-                        }
-                    )
+                status = str(state.get("status") or "").lower()
+                call_key = str(part.get("id") or part.get("callID") or "")
+                if not call_key:
+                    call_key = f"anon-{len(output_parts)}-{tool_count}"
+                if call_key not in started_tools:
+                    started_tools.add(call_key)
+                    tool_count += 1
+                    if emit:
+                        emit(
+                            {
+                                "name": name,
+                                "input": arguments,
+                                "run_id": call_key,
+                                "type": "tool",
+                            }
+                        )
+                if status in ("completed", "error", "failed"):
+                    failed = status in ("error", "failed")
+                    if failed:
+                        err = state.get("error")
+                        if isinstance(err, dict):
+                            err = err.get("message") or json.dumps(err)
+                        result_text = str(err or "tool error")
+                    else:
+                        out = state.get("output")
+                        result_text = (
+                            out
+                            if isinstance(out, str)
+                            else json.dumps(out, default=str)
+                        )
+                    result_text = result_text.strip()
+                    tool_records.append({"name": name, "result": result_text})
+                    if emit and result_text:
+                        emit(
+                            {
+                                "name": name,
+                                "result": result_text[:4000],
+                                "type": "tool_result",
+                                "run_id": call_key,
+                            }
+                        )
             elif event_type == "error":
                 err = part.get("text") or event.get("text") or event.get("error")
                 if err:
@@ -833,9 +907,25 @@ async def _run_opencode_chat(
             else f"opencode exited with status {proc.returncode}"
         )
 
-    output = "\n".join(part for part in output_parts if part).strip()
+    output = "\n".join(chunk for chunk in output_parts if chunk).strip()
     if error_text:
         output = (output + "\n" if output else "") + f"Error: {error_text}"
+    if not output and not error_text:
+        output = agent_completion_text(
+            tool_count, goal=prompt, tool_records=tool_records
+        )
+    if (
+        output
+        and _opencode_permission_denied(tool_records)
+        and not use_auto
+        and "rejected a tool permission" not in output
+    ):
+        output += (
+            "\n\n⚠ opencode auto-rejected a tool permission prompt: non-interactive "
+            "`opencode run` denies every prompt unless --auto is passed. Enable the "
+            "OpenCode \"auto-approve\" checkbox (or CONTEXTCUT_OPENCODE_AUTO=1) "
+            "and re-run."
+        )
     return output, error_text
 
 
@@ -4048,6 +4138,7 @@ tr.cloud-off td{{background:#0a1a2e!important;color:#22c55e!important;border-top
             <button class="kb-toggle" id="kbToggle" onclick="toggleAgentKb()" title="Allow automatic knowledge-base retrieval on Agent runs (off by default)">📚 KB OFF</button>
             <button class="opencode-toggle" id="opencodeToggle" onclick="toggleOpenCodeMode()" title="Route Agent runs through the opencode CLI (changes apply to the next run)" style="background:{'var(--accent)' if USE_OPENCODE else 'transparent'};border:1px solid {'var(--accent)' if USE_OPENCODE else 'var(--border)'};color:{'#000' if USE_OPENCODE else 'var(--muted)'};border-radius:3px;padding:4px 8px;font-size:10px;cursor:pointer;font-family:'JetBrains Mono',monospace;font-weight:{'600' if USE_OPENCODE else '400'}">⌨ OpenCode {'ON' if USE_OPENCODE else 'OFF'}</button>
             <label class="unattended-lbl{' show' if USE_OPENCODE else ''}" id="opencodeCacheLbl" title="Pass -c to continue the last OpenCode session. If you change the workspace, -c may resume a different session. Applies to the next run."><input type="checkbox" id="opencodeCacheChk"{' checked' if OPENCODE_CACHE else ''} onchange="setOpenCodeCache(this.checked)"> -c cache</label>
+            <label class="unattended-lbl{' show' if USE_OPENCODE else ''}" id="opencodeAutoLbl" title="Pass --auto to opencode: auto-approve tool permission prompts. OFF = every prompt is auto-REJECTED in non-interactive runs (agent dies mid-task with 'user rejected permission'). Applies to the next run."><input type="checkbox" id="opencodeAutoChk"{' checked' if OPENCODE_AUTO else ''} onchange="setOpenCodeAuto(this.checked)"> auto-approve</label>
             <span id="opencodeNextRunHint" title="OpenCode changes apply to the next Agent run; an in-flight run keeps its current mode" style="font-size:9px;color:var(--muted);margin:0 4px;white-space:nowrap">⏭ applies to the next run</span>
             <button class="scan-toggle" id="scanToggle" onclick="toggleScanMode()" title="Scan responses for potential hallucinations" style="font-size:10px;padding:4px 8px">🧪 Scan OFF</button>
             <button class="scan-test" id="scanTestBtn" onclick="testScan()" title="Run a demo scan on known false claims to test highlighting" style="font-size:10px;padding:4px 8px">🔬 Test</button>
@@ -4110,6 +4201,7 @@ let typesafeMode = {'true' if ts_on else 'false'};
 let typesafeKeyPresent = {'true' if ts_key_present else 'false'};
 let opencodeMode = {'true' if USE_OPENCODE else 'false'};
 let opencodeCache = {'true' if OPENCODE_CACHE else 'false'};
+let opencodeAuto = {'true' if OPENCODE_AUTO else 'false'};
 let clientTimeoutMs = {CLIENT_TIMEOUT_MS};
 
 function saveState() {{
@@ -5387,6 +5479,10 @@ function updateOpenCodeUI() {{
   if (lbl) lbl.classList.toggle('show', opencodeMode);
   const chk = document.getElementById('opencodeCacheChk');
   if (chk) chk.checked = opencodeCache;
+  const autoLbl = document.getElementById('opencodeAutoLbl');
+  if (autoLbl) autoLbl.classList.toggle('show', opencodeMode);
+  const autoChk = document.getElementById('opencodeAutoChk');
+  if (autoChk) autoChk.checked = opencodeAuto;
 }}
 
 function toggleOpenCodeMode() {{
@@ -5399,6 +5495,11 @@ function toggleOpenCodeMode() {{
   }}).then(r => r.json()).then(d => {{
     if (d && typeof d.opencode_cache === 'boolean') {{
       opencodeCache = d.opencode_cache;
+    }}
+    if (d && typeof d.opencode_auto === 'boolean') {{
+      opencodeAuto = d.opencode_auto;
+    }}
+    if (d && (typeof d.opencode_cache === 'boolean' || typeof d.opencode_auto === 'boolean')) {{
       updateOpenCodeUI();
     }}
   }}).catch(e => console.warn('use_opencode sync failed', e));
@@ -5413,6 +5514,17 @@ function setOpenCodeCache(checked) {{
     headers: {{'Content-Type': 'application/json'}},
     body: JSON.stringify({{opencode_cache: opencodeCache}})
   }}).catch(e => console.warn('opencode_cache sync failed', e));
+}}
+
+function setOpenCodeAuto(checked) {{
+  opencodeAuto = !!checked;
+  const hint = document.getElementById('agentWorkspaceHint');
+  if (hint && !opencodeAuto) hint.textContent = '⚠ auto-approve OFF: opencode denies tool prompts';
+  fetch('/api/settings', {{
+    method: 'POST',
+    headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{opencode_auto: opencodeAuto}})
+  }}).catch(e => console.warn('opencode_auto sync failed', e));
 }}
 
 function setWorkspace() {{
@@ -9174,8 +9286,12 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     self.end_headers()
                     self.wfile.write(resp)
                     return
-                if "use_opencode" in body or "opencode_cache" in body:
-                    global USE_OPENCODE, OPENCODE_CACHE
+                if (
+                    "use_opencode" in body
+                    or "opencode_cache" in body
+                    or "opencode_auto" in body
+                ):
+                    global USE_OPENCODE, OPENCODE_CACHE, OPENCODE_AUTO
                     if "use_opencode" in body:
                         val = body.get("use_opencode")
                         USE_OPENCODE = (
@@ -9204,16 +9320,31 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             "CONTEXTCUT_OPENCODE_CACHE",
                             "1" if OPENCODE_CACHE else "0",
                         )
+                    if "opencode_auto" in body:
+                        val = body.get("opencode_auto")
+                        OPENCODE_AUTO = (
+                            val
+                            if isinstance(val, bool)
+                            else str(val).strip().lower() in ("1", "true", "yes", "on")
+                        )
+                        os.environ["CONTEXTCUT_OPENCODE_AUTO"] = (
+                            "1" if OPENCODE_AUTO else "0"
+                        )
+                        _persist_env_key(
+                            "CONTEXTCUT_OPENCODE_AUTO",
+                            "1" if OPENCODE_AUTO else "0",
+                        )
                     print(
                         f"[{datetime.now().strftime('%H:%M:%S')}] [Settings] "
                         f"OpenCode use={USE_OPENCODE} cache={OPENCODE_CACHE} "
-                        f"workspace={OPENCODE_WORKSPACE}",
+                        f"auto={OPENCODE_AUTO} workspace={OPENCODE_WORKSPACE}",
                         flush=True,
                     )
                     resp = json.dumps({
                         "ok": True,
                         "use_opencode": USE_OPENCODE,
                         "opencode_cache": OPENCODE_CACHE,
+                        "opencode_auto": OPENCODE_AUTO,
                         "workspace": OPENCODE_WORKSPACE,
                     }).encode()
                     self.send_response(200)
@@ -9985,7 +10116,8 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     oc_model = _opencode_chat_model(model_name)
                     print(
                         f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] ⌨ OpenCode run "
-                        f"(model={oc_model or 'default'}, cache={OPENCODE_CACHE})",
+                        f"(model={oc_model or 'default'}, cache={OPENCODE_CACHE}, "
+                        f"auto={OPENCODE_AUTO})",
                         flush=True,
                     )
 
