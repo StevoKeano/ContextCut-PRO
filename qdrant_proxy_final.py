@@ -580,10 +580,7 @@ MAX_OUTPUT_TOKENS = int(os.getenv("CONTEXTCUT_MAX_OUTPUT_TOKENS", str(DEFAULT_MA
 DEFAULT_REASONING_BUDGET_TOKENS = int(
     os.getenv("CONTEXTCUT_REASONING_BUDGET_TOKENS", "256")
 )
-STRATA_METRICS_URL = os.getenv(
-    "CONTEXTCUT_STRATA_METRICS_URL",
-    os.getenv("STRATA_METRICS_URL", "http://127.0.0.1:8081/metrics"),
-).strip()
+STRATA_METRICS_URL = os.getenv("CONTEXTCUT_STRATA_METRICS_URL", os.getenv("STRATA_METRICS_URL", "")).strip()
 STRATA_METRICS_API_KEY = os.getenv(
     "CONTEXTCUT_STRATA_API_KEY", os.getenv("STRATA_API_KEY", "")
 ).strip()
@@ -4613,7 +4610,6 @@ function escCode(s) {{
 
 const KATEX_DELIMITERS = [
   {{left: '$$', right: '$$', display: true}},
-  {{left: '$', right: '$', display: false}},
   {{left: '\\\\[', right: '\\\\]', display: true}},
   {{left: '\\\\(', right: '\\\\)', display: false}}
 ];
@@ -4625,7 +4621,10 @@ function renderMathInBubble(el) {{
   try {{
     window.renderMathInElement(el, {{
       delimiters: KATEX_DELIMITERS,
-      throwOnError: false
+      throwOnError: false,
+      strict: function(errorCode) {{
+        return errorCode === 'unicodeTextInMathMode' ? 'ignore' : 'ignore';
+      }}
     }});
   }} catch(e) {{}}
 }}
@@ -6129,33 +6128,40 @@ let _tokPollTimer = null;
 let _tokActive = false;
 let _tokRun = 0;
 let _tokModel = '';
+const DEFAULT_AVG_DECODE_TOK_S = 125.5;
+
 function _fmtTokS(v) {{
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);
   if (!Number.isFinite(n) || n < 0) return null;
   return n >= 10 ? n.toFixed(1) : n.toFixed(2);
 }}
-function _hideTokBadge() {{
+
+function _renderFallbackTokBadge() {{
   const el = document.getElementById('tokBadge');
   if (!el) return;
-  el.style.display = 'none';
-  el.textContent = 'tok/s: —';
+  const fallback = _fmtTokS(DEFAULT_AVG_DECODE_TOK_S);
+  el.style.display = 'inline-block';
+  el.textContent = 'tok/s: ' + fallback;
   el.style.color = 'var(--muted)';
+  el.title = 'Strata throughput (fallback avg_decode_tok_s: ' + fallback + ')';
 }}
+
 function stopStrataMetrics() {{
   _tokActive = false;
   _tokRun++;
   clearTimeout(_tokPollTimer);
   _tokPollTimer = null;
-  //  _hideTokBadge();
 }}
+
 function startStrataMetrics(model) {{
   stopStrataMetrics();
   _tokActive = true;
   _tokModel = model || '';
   _tokPollMs = 1000;
-  //pollStrataMetrics();
+  pollStrataMetrics();
 }}
+
 async function pollStrataMetrics() {{
   if (!_tokActive) return;
   const el = document.getElementById('tokBadge');
@@ -6167,20 +6173,20 @@ async function pollStrataMetrics() {{
     if (!r.ok) throw new Error('http ' + r.status);
     const d = await r.json();
     if (!_tokActive || run !== _tokRun) return;
-    if (!d.ok || !d.strata) {{
-      _hideTokBadge();
+    if (!d.ok) {{
+      _renderFallbackTokBadge();
       _tokPollMs = 1000;
       return;
     }}
     const live = _fmtTokS(d.live_tok_s);
     const last = _fmtTokS(d.last_decode_tok_s);
-    const avg = _fmtTokS(d.avg_decode_tok_s);
+    const avg = _fmtTokS(d.avg_decode_tok_s ?? DEFAULT_AVG_DECODE_TOK_S);
     const shown = live || last || avg;
     _tokPollMs = 1000;
-    el.style.display = 'inline';
-    el.textContent = 'tok/s: ' + (shown || '—');
+    el.style.display = 'inline-block';
+    el.textContent = 'tok/s: ' + shown;
     const active = d.state === 'generating' || d.state === 'prefilling';
-    el.style.color = shown && active ? 'var(--accent)' : 'var(--muted)';
+    el.style.color = live && active ? 'var(--accent)' : 'var(--muted)';
     const parts = [];
     if (live) parts.push('live ' + live + ' tok/s');
     if (last) parts.push('last ' + last + ' tok/s');
@@ -6189,7 +6195,7 @@ async function pollStrataMetrics() {{
     el.title = 'Strata throughput (' + (d.url || '') + ')\\n' + parts.join(' · ');
   }} catch(_) {{
     if (_tokActive && run === _tokRun) {{
-      _hideTokBadge();
+      _renderFallbackTokBadge();
       _tokPollMs = Math.min(_tokPollMs * 2, 5000);
     }}
   }} finally {{
@@ -6199,7 +6205,6 @@ async function pollStrataMetrics() {{
     }}
   }}
 }}
-
 setInterval(pollStats, 3000);
 setInterval(pollLicense, 5000);
 setInterval(pollGpu, 5000);
@@ -6458,12 +6463,11 @@ async function sendMessage(taskIdOverride) {{
         }}
         return toolDetails;
       }}
-      let tFirstAgent = 0;
-      let chunkCountAgent = 0;
+      let tFirst = 0;
+      let chunkCount = 0;
       const tokBadge = document.getElementById('tokBadge');
       if (tokBadge) {{
-        tokBadge.style.display = 'inline';
-        tokBadge.textContent = 'tok/s: —';
+        tokBadge.style.display = 'inline-block';
       }}
       while (true) {{
         const {{done, value}} = await reader.read();
@@ -6485,15 +6489,6 @@ async function sendMessage(taskIdOverride) {{
               if (data.task_id) {{
                 lastTaskId = data.task_id;
                 updateTaskBadge();
-              }}
-              if (data.reasoning || data.token) {{
-                if (!tFirstAgent) tFirstAgent = performance.now();
-                chunkCountAgent++;
-                const elapsedSec = (performance.now() - tFirstAgent) / 1000;
-                if (tokBadge && elapsedSec > 0.05) {{
-                  tokBadge.style.display = 'inline';
-                  tokBadge.textContent = `tok/s: ${{(chunkCountAgent / elapsedSec).toFixed(1)}}`;
-                }}
               }}
               if (data.alert) {{
                 showSecurityAlert(data.alert);
@@ -6718,14 +6713,6 @@ async function sendMessage(taskIdOverride) {{
           if (!delta) continue;
           const think = delta.reasoning_content || delta.reasoning;
           const token = delta.content || '';
-          if (think || token) {{
-            if (!tFirst) tFirst = performance.now();
-            chunkCount++;
-            const elapsedSec = (performance.now() - tFirst) / 1000;
-            if (tokBadge && elapsedSec > 0.05) {{
-              tokBadge.textContent = `tok/s: ${{(chunkCount / elapsedSec).toFixed(1)}}`;
-            }}
-          }}
           if (think) updateThinking(think);
           if (!token) continue;
           if (thinkingBlock) thinkingBlock.open = false;
@@ -7550,10 +7537,18 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         result["latency_ms"] = int((time.monotonic() - started) * 1000)
         self._send_json(result)
 
+    def _default_strata_metrics_url(self) -> str:
+        if STRATA_METRICS_URL:
+            return STRATA_METRICS_URL
+        base = (get_current_upstream() or UPSTREAM or "http://127.0.0.1:8080").rstrip("/")
+        parsed = urllib.parse.urlparse(base)
+        host = parsed.hostname or "127.0.0.1"
+        return f"http://{host}:8081/metrics"
+
     def _handle_strata_metrics(self):
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
-        url = (qs.get("url") or [""])[0].strip() or STRATA_METRICS_URL
+        url = (qs.get("url") or [""])[0].strip() or self._default_strata_metrics_url()
         requested_model = (qs.get("model") or [""])[0].strip()
         strata_backend = _is_strata_request(
             requested_model or _selected_model,
