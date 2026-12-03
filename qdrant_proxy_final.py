@@ -715,12 +715,16 @@ def _opencode_permission_denied(tool_records: list[dict] | None) -> bool:
             return True
     return False
 
+# Track last OpenCode session ID per ContextCut session (or task_id)
+_opencode_sessions: dict[str, str] = {}
 
 async def _run_opencode_chat(
     prompt: str,
     *,
     model: str | None = None,
     cache: bool = False,
+    session_id: str | None = None,
+    cc_session_id: str | None = None,
     emit=None,
     auto: bool | None = None,
 ) -> tuple[str, str]:
@@ -733,10 +737,20 @@ async def _run_opencode_chat(
     from coding_agent import build_opencode_command
 
     use_auto = OPENCODE_AUTO if auto is None else auto
+    # Prefer explicit session_id; otherwise build_opencode_command can fall back to --continue when cache=True
     cmd = build_opencode_command(
-        prompt, agent="build", model=model, cache=cache, auto=use_auto
+        prompt,
+        agent="build",
+        model=model,
+        cache=cache and not session_id,
+        auto=use_auto,
     )
-
+    if session_id:
+        # Insert before the trailing positional prompt so CLI flags precede positional args
+        if cmd and cmd[-1] == prompt:
+            cmd[-1:-1] = ["--session", session_id]
+        else:
+            cmd.extend(["--session", session_id])
     workspace = Path(OPENCODE_WORKSPACE).expanduser()
     if not workspace.is_dir():
         return "", f"OpenCode workspace is not a directory: {workspace}"
@@ -803,6 +817,18 @@ async def _run_opencode_chat(
                 continue
             event_type = str(event.get("type") or "").strip().lower()
             part = event.get("part") if isinstance(event.get("part"), dict) else {}
+
+            oc_sid = (
+                event.get("sessionID")
+                or event.get("session_id")
+                or part.get("sessionID")
+            )
+            if isinstance(oc_sid, str) and oc_sid:
+                if cc_session_id:
+                    _opencode_sessions[cc_session_id] = oc_sid
+                if emit:
+                    emit({"opencode_session_id": oc_sid})
+
             if event_type == "text":
                 text = part.get("text") or event.get("text") or event.get("content")
                 if isinstance(text, str) and text:
@@ -927,7 +953,6 @@ async def _run_opencode_chat(
             "and re-run."
         )
     return output, error_text
-
 
 # ── Token estimation ──────────────────────────────────────────────────────────
 try:
@@ -5259,7 +5284,7 @@ function resumeTask() {{
   if (!lastTaskId) return;
   const input = document.getElementById('chatInput');
   if (input) {{
-    input.value = '/resume ' + lastTaskId;
+    input.value = '/resume ' + lastTaskId + ' ';
     input.focus();
   }}
 }}
@@ -10114,10 +10139,24 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
 
                 if USE_OPENCODE:
                     oc_model = _opencode_chat_model(model_name)
+                    oc_session_id = (
+                        _opencode_sessions.get(task_id)
+                        or _opencode_sessions.get(sid)
+                        or (ckpt_mgr.load_task_meta(task_id) or {}).get("opencode_session_id")
+                    )
+                    # Strip leading `/resume <task_id>` prefix if triggered from the UI Resume button
+                    oc_prompt = message
+                    if oc_prompt.lower().startswith("/resume"):
+                        parts = oc_prompt.split(None, 2)
+                        if len(parts) >= 3:
+                            oc_prompt = parts[2]
+                        else:
+                            oc_prompt = "Continue from where you left off."
+
                     print(
                         f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] ⌨ OpenCode run "
                         f"(model={oc_model or 'default'}, cache={OPENCODE_CACHE}, "
-                        f"auto={OPENCODE_AUTO})",
+                        f"session={oc_session_id or 'new'}, auto={OPENCODE_AUTO})",
                         flush=True,
                     )
 
@@ -10137,9 +10176,11 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                         try:
                             output, _oc_err = asyncio.run(
                                 _run_opencode_chat(
-                                    message,
+                                    oc_prompt,
                                     model=oc_model,
                                     cache=OPENCODE_CACHE,
+                                    session_id=oc_session_id,
+                                    cc_session_id=sid,
                                 )
                             )
                         except asyncio.TimeoutError:
@@ -10149,6 +10190,9 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             )
                         except Exception as opencode_exc:
                             output = f"❌ OpenCode failed: {opencode_exc}"
+                        if _opencode_sessions.get(sid):
+                            _opencode_sessions[task_id] = _opencode_sessions[sid]
+                            ckpt_mgr.save_task_meta(task_id, {"opencode_session_id": _opencode_sessions[sid]})
                         if not output.strip():
                             output = (
                                 _oc_err
@@ -10175,7 +10219,11 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             }
                         )
                         resp = json.dumps(
-                            {"response": output, "task_id": task_id}
+                            {
+                                "response": output,
+                                "task_id": task_id,
+                                "opencode_session_id": _opencode_sessions.get(sid, ""),
+                            }
                         ).encode()
                         self.send_response(200)
                         self.send_header("Content-Type", "application/json")
@@ -10192,9 +10240,11 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                         try:
                             output, _oc_err = asyncio.run(
                                 _run_opencode_chat(
-                                    message,
+                                    oc_prompt,
                                     model=oc_model,
                                     cache=OPENCODE_CACHE,
+                                    session_id=oc_session_id,
+                                    cc_session_id=sid,
                                     emit=_oc_emit,
                                 )
                             )
@@ -10208,6 +10258,9 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             output = f"❌ OpenCode failed: {opencode_exc}"
                             _oc_err = output
                             _oc_emit({"type": "error", "error": output})
+                        if _opencode_sessions.get(sid):
+                            _opencode_sessions[task_id] = _opencode_sessions[sid]
+                            ckpt_mgr.save_task_meta(task_id, {"opencode_session_id": _opencode_sessions[sid]})
                         if not output.strip():
                             output = (
                                 _oc_err
