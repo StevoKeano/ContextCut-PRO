@@ -33,6 +33,7 @@ class TestQdrantContext:
         assert meta[0]["source"] == "doc.md"
         assert meta[0]["score"] == pytest.approx(0.85, abs=0.01)
 
+    @patch("qdrant_proxy_final.BM25_AVAILABLE", False)
     @patch("qdrant_proxy_final._safe_embed")
     @patch("qdrant_proxy_final.get_clients")
     def test_keyword_fallback(self, mock_get_clients, mock_safe_embed):
@@ -40,11 +41,7 @@ class TestQdrantContext:
 
         mock_safe_embed.return_value = [0.1, 0.2, 0.3]
         qclient = MagicMock()
-        vector_point = MagicMock()
-        vector_point.score = 0.95
-        vector_point.id = "pt1"
-        vector_point.payload = {"filename": "doc.md", "text": "something"}
-        qclient.query_points.return_value.points = [vector_point]
+        qclient.query_points.return_value.points = []
 
         kw_point = MagicMock()
         kw_point.id = "pt2"

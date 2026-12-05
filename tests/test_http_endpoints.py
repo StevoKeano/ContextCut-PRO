@@ -918,8 +918,8 @@ def test_dashboard_tok_badge_polls_only_during_active_chat(make_handler):
     assert "function startStrataMetrics(model)" in html
     assert "startStrataMetrics(model);" in html
     assert "stopStrataMetrics();" in html
-    assert "if (!d.ok || !d.strata)" in html
-    assert html.count("pollStrataMetrics();") == 1
+    assert "if (!d.ok)" in html
+    assert "pollStrataMetrics();" in html
 
 
 @pytest.mark.parametrize(

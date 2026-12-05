@@ -10632,7 +10632,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     oc_session_id = (
                         _opencode_sessions.get(task_id)
                         or _opencode_sessions.get(sid)
-                        or (ckpt_mgr.load_task_meta(task_id) or {}).get("opencode_session_id")
+                        or ((ckpt_mgr.load_task_meta(task_id) if hasattr(ckpt_mgr, "load_task_meta") else None) or {}).get("opencode_session_id")
                     )
                     # Strip leading `/resume <task_id>` prefix if triggered from the UI Resume button
                     oc_prompt = message

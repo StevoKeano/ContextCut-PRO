@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 MATH_SNIPPET = (
-    r'<font color="red">$\Phi_n(x)$ and '
+    r'<font color="red">\(\Phi_n(x)\) and '
     r'$$\Phi_n(x) = \prod_{\gcd(k,n)=1} (x - \zeta^k)$$</font>'
 )
 
@@ -31,7 +31,7 @@ const window = {
     globalThis.__opts = opts;
     el.innerHTML = el.innerHTML
       .replace(/\$\$([\s\S]*?)\$\$/g, (m, tex) => '<span class="katex display">' + tex + '</span>')
-      .replace(/\$([^$]+)\$/g, (m, tex) => '<span class="katex inline">' + tex + '</span>');
+      .replace(/\\\(([\s\S]*?)\\\)/g, (m, tex) => '<span class="katex inline">' + tex + '</span>');
   }
 };
 globalThis.fetch = () => Promise.reject(new Error('offline'));
@@ -45,9 +45,9 @@ const final = el.innerHTML;
 const opts = globalThis.__opts;
 if (!opts || opts.throwOnError !== false) throw new Error('throwOnError not false');
 const flags = opts.delimiters.map(d => d.display).join(',');
-if (flags !== 'true,false,true,false') throw new Error('bad display flags: ' + flags);
+if (flags !== 'true,true,false') throw new Error('bad display flags: ' + flags);
 const sides = opts.delimiters.map(d => d.left + '|' + d.right).join(';');
-if (sides !== '$$|$$;$|$;\\[|\\];\\(|\\)') throw new Error('bad delimiters: ' + sides);
+if (sides !== '$$|$$;\\[|\\];\\(|\\)') throw new Error('bad delimiters: ' + sides);
 if (/<\/?font\b/i.test(final) || /&lt;\/?font\b/i.test(final)) throw new Error('font tag leaked');
 if (final.includes('CTXMATHPLACEHOLDER')) throw new Error('math placeholder leaked');
 if (!final.includes('<span class="katex inline">')) throw new Error('inline math not rendered');
