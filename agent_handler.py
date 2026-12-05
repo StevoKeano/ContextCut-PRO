@@ -41,6 +41,10 @@ from capabilities import CAPABILITIES_BLURB, capabilities_text
 from agent_policy import (
     CommandNeedsApproval,
     CommandPolicyError,
+    SECRET_DIRS,
+    SECRET_NAMES,
+    SECRET_PREFIXES,
+    SECRET_SUFFIXES,
     is_private_url,
     is_sensitive_path,
     parse_command,
@@ -3294,6 +3298,205 @@ print(json.dumps({{"status": "ok" if not errors else "fail", "modules_tested": n
     return out or err or "verify_emcraft_html: no output"
 
 
+# ── Git / GitHub PR tools ─────────────────────────────────────────────────────
+
+_GIT_BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]+")
+
+
+def _run_git(args: list, timeout: int = SHELL_TIMEOUT):
+    """Run a git command in AGENT_WORKSPACE without a shell."""
+    return _run_subprocess(
+        ["git"] + list(args),
+        shell=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+        cwd=str(AGENT_WORKSPACE),
+    )
+
+
+def _git_is_secret_file(path: str) -> bool:
+    """True for credential-like paths that must never be auto-committed."""
+    p = Path(path)
+    name = p.name
+    if name in SECRET_NAMES or name.startswith(SECRET_PREFIXES):
+        return True
+    if Path(name).suffix.lower() in SECRET_SUFFIXES:
+        return True
+    return any(part in SECRET_DIRS for part in p.parts)
+
+
+def _parse_porcelain_paths(porcelain: str) -> list:
+    """Extract file paths from `git status --porcelain` output."""
+    paths = []
+    for line in (porcelain or "").splitlines():
+        if len(line) < 4:
+            continue
+        entry = line[3:]
+        if " -> " in entry:
+            entry = entry.split(" -> ", 1)[1]
+        entry = entry.strip().strip('"')
+        if entry:
+            paths.append(entry)
+    return paths
+
+
+def _format_proc_result(result, source: str) -> str:
+    out = (result.stdout or "").strip()
+    err = (result.stderr or "").strip()
+    parts = []
+    if out:
+        parts.append(out)
+    if err:
+        parts.append(f"[stderr]\n{err}")
+    if not parts:
+        parts.append("(no output)")
+    return wrap_untrusted("\n".join(parts), source=source, kind="command-output")
+
+
+@tool
+def git_create_branch(branch_name: str) -> str:
+    """
+    Create and check out a new git branch in the workspace
+    (`git checkout -b <branch_name>`).
+    Branch names may only contain letters, digits, and . _ / -
+    (e.g. feature/my-feature-1). Returns git stdout/stderr.
+    """
+    if not branch_name or not _GIT_BRANCH_RE.fullmatch(branch_name):
+        return (
+            "git_create_branch error: invalid branch name. Use only the "
+            "characters [A-Za-z0-9._/-] (e.g. feature/my-feature-1)."
+        )
+    try:
+        result = _run_git(["checkout", "-b", branch_name])
+        if result.returncode != 0:
+            err = (result.stderr or "").strip() or (result.stdout or "").strip()
+            return (
+                f"git_create_branch error (exit {result.returncode}): "
+                f"{err or 'no output'}"
+            )
+        return _format_proc_result(
+            result, source=f"git:checkout -b {branch_name[:80]}"
+        )
+    except subprocess.TimeoutExpired:
+        return f"git_create_branch timed out after {SHELL_TIMEOUT}s"
+    except Exception as e:
+        return f"git_create_branch error: {e}"
+
+
+@tool
+def git_commit_verified(message: str) -> str:
+    """
+    Verify-then-commit: read `git status --porcelain`, stage modified/untracked
+    files that are NOT secrets (.env, *.key, *.pem, .ssh, id_rsa, ...), then run
+    `git commit -m <message>`. Secret files are skipped and reported.
+    Requires human approval unless unattended mode is on.
+    """
+    message = (message or "").strip()
+    if not message:
+        return "git_commit_verified error: commit message is required"
+    try:
+        status = _run_git(["status", "--porcelain"])
+        if status.returncode != 0:
+            err = (status.stderr or "").strip() or (status.stdout or "").strip()
+            return (
+                f"git_commit_verified error: git status failed "
+                f"(exit {status.returncode}): {err or 'no output'}"
+            )
+        raw_paths = _parse_porcelain_paths(status.stdout)
+        skipped = [p for p in raw_paths if _git_is_secret_file(p)]
+        to_stage = [p for p in raw_paths if not _git_is_secret_file(p)]
+        if not to_stage:
+            if skipped:
+                return (
+                    "git_commit_verified: nothing to commit — all changed files "
+                    f"were secret-filtered: {', '.join(skipped[:10])}"
+                )
+            return "git_commit_verified: working tree clean — nothing to commit"
+        staged = _run_git(["add", "--"] + to_stage)
+        if staged.returncode != 0:
+            err = (staged.stderr or "").strip() or (staged.stdout or "").strip()
+            return (
+                f"git_commit_verified error: git add failed "
+                f"(exit {staged.returncode}): {err or 'no output'}"
+            )
+        commit = _run_git(["commit", "-m", message])
+        if commit.returncode != 0:
+            err = (commit.stderr or "").strip() or (commit.stdout or "").strip()
+            return (
+                f"git_commit_verified error (exit {commit.returncode}): "
+                f"{err or 'no output'}"
+            )
+        out = (commit.stdout or "").strip() or "(no output)"
+        if skipped:
+            out += f"\n[skipped secret files: {', '.join(skipped[:10])}]"
+        err = (commit.stderr or "").strip()
+        if err:
+            out += f"\n[stderr]\n{err}"
+        return wrap_untrusted(out, source="git:commit", kind="command-output")
+    except subprocess.TimeoutExpired:
+        return f"git_commit_verified timed out after {SHELL_TIMEOUT}s"
+    except Exception as e:
+        return f"git_commit_verified error: {e}"
+
+
+@tool
+def gh_create_pr(title: str, body: str, base: str = "main") -> str:
+    """
+    Create a GitHub pull request for the current branch with
+    `gh pr create --title <title> --body <body> --base <base>` and return the
+    PR URL. Requires the gh CLI on PATH. Requires human approval unless
+    unattended mode is on.
+    """
+    if shutil.which("gh") is None:
+        return (
+            "gh_create_pr error: gh CLI not found on PATH. "
+            "Install it from https://cli.github.com and run `gh auth login`."
+        )
+    try:
+        result = _run_subprocess(
+            [
+                "gh",
+                "pr",
+                "create",
+                "--title",
+                title,
+                "--body",
+                body,
+                "--base",
+                base,
+            ],
+            shell=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=SHELL_TIMEOUT,
+            cwd=str(AGENT_WORKSPACE),
+        )
+        out = (result.stdout or "").strip()
+        err = (result.stderr or "").strip()
+        if result.returncode != 0:
+            return (
+                f"gh_create_pr error (exit {result.returncode}): "
+                f"{err or out or 'no output'}"
+            )
+        url_match = re.search(r"https?://\S+", out)
+        if url_match:
+            return wrap_untrusted(
+                f"PR created: {url_match.group(0)}",
+                source="gh:pr create",
+                kind="command-output",
+            )
+        return wrap_untrusted(
+            out or "(no output)", source="gh:pr create", kind="command-output"
+        )
+    except subprocess.TimeoutExpired:
+        return f"gh_create_pr timed out after {SHELL_TIMEOUT}s"
+    except Exception as e:
+        return f"gh_create_pr error: {e}"
+
+
 ALL_TOOLS = [
     shell_exec,
     read_file,
@@ -3321,6 +3524,9 @@ ALL_TOOLS = [
     init_emcraft_shell,
     append_emcraft_module,
     verify_emcraft_html,
+    git_create_branch,
+    git_commit_verified,
+    gh_create_pr,
 ]
 
 TOOL_DESCRIPTIONS = {
@@ -3350,6 +3556,9 @@ TOOL_DESCRIPTIONS = {
     "init_emcraft_shell": "Create a locked EMCraft interactive 3D HTML shell with vertical sidebar CSS, WebGL stage, and smooth wheel zoom.",
     "append_emcraft_module": "Insert a modules.push({...}) block at /* === EMCRAFT_MODULES_ANCHOR === */ in an EMCraft HTML file.",
     "verify_emcraft_html": "Run headless Playwright smoke tests across all EMCraft modules and fail on any layout collapse or JS runtime error.",
+    "git_create_branch": "Create and check out a new git branch ([A-Za-z0-9._/-] names only).",
+    "git_commit_verified": "Stage modified/untracked non-secret files and git commit. Requires approval unless unattended.",
+    "gh_create_pr": "Open a GitHub PR with gh pr create and return the PR URL. Requires approval unless unattended.",
     "speak": "Read text aloud with the local BlueTTS voice service; supports [voice] markers for multi-speaker lines.",
     "audio_briefing": "Read a multi-agent briefing aloud with distinct voices per role (orchestrator=david, researcher=noa, coder/reviewer=adam).",
 }
@@ -3377,6 +3586,7 @@ You have access to:
 - plan: Create a structured multi-step plan for complex tasks
 - remember / recall / forget: Persistent key-value memory across sessions
 - compose_tool: Create new compound tools that chain primitive tools
+- git_create_branch / git_commit_verified / gh_create_pr: Git branch creation, secret-filtered verified commits, and GitHub PR creation
 - speak / audio_briefing: Local BlueTTS speech; [voice] markers switch speakers mid-utterance
 
 NATIVE TOOL CALLS ONLY:
@@ -4049,6 +4259,8 @@ def build_agent(model_name: str = None, upstream: str = None,
                     "content_write": {"allowed_decisions": ["approve", "reject"]},
                     "publish_content": {"allowed_decisions": ["approve", "reject"]},
                     "delete_knowledge": {"allowed_decisions": ["approve", "reject"]},
+                    "git_commit_verified": {"allowed_decisions": ["approve", "reject"]},
+                    "gh_create_pr": {"allowed_decisions": ["approve", "reject"]},
                 },
                 description_prefix="High-impact tool requires approval",
             )

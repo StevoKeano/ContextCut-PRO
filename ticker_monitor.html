@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Value Entry Monitor — XOM · HD · VZ · MO · PFE · KMI · WMB · TSLA · VWEAX</title>
+<style>
+  :root{
+    --green:#16a34a; --yellow:#eab308; --red:#dc2626; --over:#374151;
+    --bg:#0f172a; --card:#1e293b; --ink:#e2e8f0; --muted:#94a3b8;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+       background:var(--bg);color:var(--ink);padding:24px}
+  h1{font-size:1.4rem;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:.85rem;margin-bottom:18px}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px;font-size:.8rem}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .dot{width:14px;height:14px;border-radius:3px;display:inline-block}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
+  .card{background:var(--card);border-radius:12px;padding:16px;border-left:6px solid var(--over);
+        box-shadow:0 2px 8px rgba(0,0,0,.3)}
+  .card.green{border-left-color:var(--green)}
+  .card.yellow{border-left-color:var(--yellow)}
+  .card.red{border-left-color:var(--red)}
+  .ticker{font-size:1.3rem;font-weight:700;display:flex;justify-content:space-between;align-items:center}
+  .co{color:var(--muted);font-size:.8rem;margin-bottom:10px}
+  .price{font-size:1.9rem;font-weight:700;margin:6px 0}
+  .badge{font-size:.72rem;font-weight:700;padding:4px 10px;border-radius:999px;color:#fff;text-transform:uppercase}
+  .b-green{background:var(--green)} .b-yellow{background:var(--yellow);color:#1a1a1a}
+  .b-red{background:var(--red)} .b-over{background:var(--over)}
+  .zones{display:flex;gap:8px;margin:12px 0;font-size:.72rem}
+  .zone{flex:1;text-align:center;padding:6px 4px;border-radius:6px;background:#0b1220}
+  .zone b{display:block;font-size:.95rem}
+  .z-best{color:var(--green)} .z-better{color:var(--yellow)} .z-now{color:var(--red)}
+  .row{display:flex;gap:8px;align-items:center;margin-top:8px}
+  input[type=number]{background:#0b1220;border:1px solid #334155;color:var(--ink);
+        border-radius:6px;padding:6px 8px;width:110px;font-size:.85rem}
+  button{background:#334155;color:var(--ink);border:none;border-radius:6px;padding:6px 12px;
+        cursor:pointer;font-size:.85rem}
+  button:hover{background:#475569}
+  .status{font-size:.75rem;color:var(--muted);margin-top:10px}
+  #status{margin-top:18px;font-size:.8rem}
+  .bar{height:6px;border-radius:3px;background:#0b1220;margin-top:10px;position:relative;overflow:hidden}
+  .bar i{position:absolute;top:0;bottom:0;left:0;border-radius:3px}
+  .chg{font-size:.85rem;font-weight:600}
+  .chg.up{color:var(--green)} .chg.down{color:var(--red)}
+  footer{margin-top:24px;color:var(--muted);font-size:.72rem;line-height:1.5}
+</style>
+</head>
+<body>
+  <h1>Value Entry Monitor</h1>
+  <div class="sub">Color-coded by my valuation zones. <b>GREEN</b> = best entry · <b>YELLOW</b> = better entry · <b>RED</b> = buy-now level · <b>GRAY</b> = above buy-now (wait). Prices auto-refresh every 60s while the US market is open.</div>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--green)"></i>Best entry (most attractive)</span>
+    <span><i class="dot" style="background:var(--yellow)"></i>Better entry</span>
+    <span><i class="dot" style="background:var(--red)"></i>Buy-now level</span>
+    <span><i class="dot" style="background:var(--over)"></i>Above buy-now</span>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="status" id="status">Loading live prices…</div>
+  <footer>
+    Thresholds are my valuation anchors (forward P/E + dividend-yield bands), not investment advice.
+    VWEAX is a mutual fund — Yahoo quotes its once-daily NAV.
+    Live feed tries Yahoo directly, then falls back through a public CORS proxy (allorigins.win), since Yahoo blocks browser requests.
+    Refreshes every 60s during US trading hours (9:30 AM – 4:00 PM ET, Mon–Fri, holidays not observed);
+    outside those hours prices are fetched <b>once</b> (to show the last close) and no further requests are made.
+    If all feeds fail, type a price in each box and press Set — the color logic still works.
+  </footer>
+<script>
+// Value Entry Monitor — standalone. Edit thresholds in TICKERS below.
+// best = most attractive (deepest value), better = mid, now = buy-now ceiling.
+// Color: price <= best -> GREEN; <= better -> YELLOW; <= now -> RED; else GRAY.
+const TICKERS = [
+  { sym:"XOM",   name:"ExxonMobil",                 best:135,  better:150,  now:163  },
+  { sym:"HD",    name:"Home Depot",                 best:290,  better:320,  now:357  },
+  { sym:"VZ",    name:"Verizon",                    best:41,   better:44,   now:48   },
+  { sym:"MO",    name:"Altria",                     best:62,   better:70,   now:77   },
+  { sym:"PFE",   name:"Pfizer",                     best:24,   better:26,   now:29   },
+  { sym:"KMI",   name:"Kinder Morgan",              best:27,   better:31,   now:34   },
+  { sym:"WMB",   name:"Williams Cos.",              best:58,   better:66,   now:72   },
+  { sym:"TSLA",  name:"Tesla",                      best:340,  better:385,  now:425  },
+  { sym:"VWEAX", name:"Vanguard Wellington (NAV)",  best:4.55, better:4.80, now:5.30 },
+];
+
+const state = {}; // sym -> {price, chg, hi52, lo52, source}
+
+function classify(t, price){
+  if (price <= t.best)   return {cls:"green",  label:"Best entry",  badge:"b-green"};
+  if (price <= t.better) return {cls:"yellow", label:"Better entry",badge:"b-yellow"};
+  if (price <= t.now)    return {cls:"red",    label:"Buy now",     badge:"b-red"};
+  return {cls:"over", label:"Above buy-now", badge:"b-over"};
+}
+
+function render(){
+  const grid = document.getElementById("grid");
+  grid.innerHTML = "";
+  for (const t of TICKERS){
+    const s = state[t.sym] || {};
+    const price = s.price;
+    const c = price != null ? classify(t, price) : {cls:"over",label:"No price",badge:"b-over"};
+    const card = document.createElement("div");
+    card.className = "card " + c.cls;
+    // position bar: where price sits between best (left) and now*1.15 (right)
+    let pct = 0;
+    if (price != null){
+      const lo = t.best, hi = t.now * 1.15;
+      pct = Math.max(0, Math.min(100, ((price - lo) / (hi - lo)) * 100));
+    }
+    let chg = "";
+    if (s.chg != null){
+      const up = s.chg >= 0;
+      chg = ` <span class="chg ${up?'up':'down'}">${up?"▲":"▼"} ${Math.abs(s.chg).toFixed(2)}%</span>`;
+    }
+    const w52 = (s.hi52 != null) ? `52w $${s.lo52} – $${s.hi52} · ` : "";
+    card.innerHTML = `
+      <div class="ticker">${t.sym}
+        <span class="badge ${c.badge}">${c.label}</span></div>
+      <div class="co">${t.name}</div>
+      <div class="price">${price != null ? "$"+price.toFixed(2) : "—"}${chg}</div>
+      <div class="zones">
+        <div class="zone z-best">BEST<b>$${t.best}</b></div>
+        <div class="zone z-better">BETTER<b>$${t.better}</b></div>
+        <div class="zone z-now">NOW<b>$${t.now}</b></div>
+      </div>
+      <div class="bar"><i class="${c.cls}" style="width:${pct}%;background:var(--${c.cls==='over'?'over':c.cls})"></i></div>
+      <div class="row">
+        <input type="number" step="0.01" placeholder="price" id="in-${t.sym}">
+        <button onclick="setPrice('${t.sym}')">Set</button>
+      </div>
+      <div class="status">${w52}${s.source || "manual / live"}</div>`;
+    grid.appendChild(card);
+  }
+}
+
+function setPrice(sym){
+  const v = parseFloat(document.getElementById("in-"+sym).value);
+  if (!isNaN(v)){ state[sym] = {price:v, source:"manual entry"}; render(); }
+}
+
+// ---- US market hours (America/New_York, 9:30–16:00, Mon–Fri; holidays not observed)
+const OPEN_MIN = 9*60+30, CLOSE_MIN = 16*60;
+function etParts(d){
+  const f = new Intl.DateTimeFormat("en-US", {
+    timeZone:"America/New_York", weekday:"short",
+    hour:"2-digit", minute:"2-digit", hourCycle:"h23",
+  });
+  const p = {};
+  for (const x of f.formatToParts(d)) p[x.type] = x.value;
+  return { wd:p.weekday, minutes:(+p.hour)*60 + (+p.minute) };
+}
+function marketOpen(d = new Date()){
+  const { wd, minutes } = etParts(d);
+  if (wd === "Sat" || wd === "Sun") return false;
+  return minutes >= OPEN_MIN && minutes < CLOSE_MIN;
+}
+function nextOpenText(){
+  const { wd, minutes } = etParts(new Date());
+  let day;
+  if (wd === "Sat" || wd === "Sun")    day = "Monday";
+  else if (minutes >= CLOSE_MIN)       day = (wd === "Fri") ? "Monday" : "tomorrow";
+  else                                 day = "today";
+  return `Market closed — resumes ${day} 9:30 AM ET. Showing last data.`;
+}
+
+// Live price fetch: direct Yahoo first, then public CORS-proxy fallbacks
+// (Yahoo sends no Access-Control-Allow-Origin, so a browser fetch is blocked without one).
+const QUOTE_URL = sym => "https://query2.finance.yahoo.com/v8/finance/chart/" +
+                          encodeURIComponent(sym) + "?range=1d&interval=1d";
+const CHANNELS = [
+  { label:"live · Yahoo",     make:u=>u,                                    wrapped:false },
+  { label:"live · proxy",     make:u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u), wrapped:false },
+  { label:"live · proxy(get)",make:u=>"https://api.allorigins.win/get?url="+encodeURIComponent(u), wrapped:true  },
+];
+
+async function fetchJson(url, wrapped){
+  const ctl = new AbortController();
+  const timer = setTimeout(()=>ctl.abort(), 9000);
+  try{
+    const r = await fetch(url, {signal:ctl.signal});
+    if (!r.ok) throw new Error("HTTP "+r.status);
+    const j = await r.json();
+    return wrapped ? JSON.parse(j.contents) : j;
+  } finally { clearTimeout(timer); }
+}
+
+async function fetchQuote(sym){
+  const direct = QUOTE_URL(sym);
+  let lastErr = new Error("no price");
+  for (const ch of CHANNELS){
+    try{
+      const j = await fetchJson(ch.make(direct), ch.wrapped);
+      const m = j && j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta;
+      if (m && m.regularMarketPrice) return {meta:m, label:ch.label};
+      lastErr = new Error("no price in payload");
+    }catch(e){ lastErr = e; }
+  }
+  throw lastErr;
+}
+
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+
+async function fetchLive(){
+  let ok = 0;
+  for (const t of TICKERS){
+    try{
+      const {meta:m, label} = await fetchQuote(t.sym);
+      state[t.sym] = {
+        price: m.regularMarketPrice,
+        chg:   m.regularMarketChangePercent ?? null,
+        hi52:  m.fiftyTwoWeekHigh ?? null,
+        lo52:  m.fiftyTwoWeekLow  ?? null,
+        source:label,
+      };
+      ok++;
+      await sleep(300); // be gentle with the API/proxy
+    }catch(e){ /* keep last good price / manual fallback */ }
+  }
+  const st = document.getElementById("status");
+  st.textContent = ok ? `Live prices updated (${ok}/${TICKERS.length}) · ${new Date().toLocaleTimeString()}`
+                      : "Live feed blocked (CORS/network). Use the price boxes to set values manually.";
+  render();
+}
+
+// Scheduler: load once on open; refresh every 60s during trading hours.
+// When the market is closed we still fetch ONCE (to capture the last close),
+// then stop making requests until the next status change.
+render();
+let closedFetchDone = !marketOpen();
+if (closedFetchDone){
+  fetchLive().then(()=>{
+    document.getElementById("status").textContent = nextOpenText();
+  });
+} else {
+  fetchLive();
+}
+setInterval(()=>{
+  if (marketOpen()){
+    closedFetchDone = false;
+    fetchLive();
+  } else if (!closedFetchDone){
+    closedFetchDone = true; // market just closed -> one final refresh
+    fetchLive().then(()=>{
+      document.getElementById("status").textContent = nextOpenText();
+    });
+  } else {
+    document.getElementById("status").textContent = nextOpenText();
+  }
+}, 60000);
+</script>
+</body>
+</html>

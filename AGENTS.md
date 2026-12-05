@@ -27,6 +27,12 @@
   E.g. `qwen3:4b` or `llama3.2:1b-instruct-q4_K_M`
 - `CONTEXTCUT_CODING_REASONING_BUDGET_TOKENS` — Strata thinking cap for `coding_agent.py` /
   `orchestrator.py` (default 256; `0` disables); CLI: `--reasoning-budget-tokens`.
+- `orchestrator.py --parallel-workers N` (default 1, max 4) — cycle-1 multi-mandate prompts are
+  split by `plan_subtasks` into N subtasks run concurrently in isolated `git worktree` copies
+  (`<cycle-dir>/worktrees/worker-N`); per-worker `git diff` patches are applied to the main
+  workspace, worktrees are removed before `collect_git_info`/gate, and a failed apply records
+  `CheckResult(name="worktree_merge", passed=False)` so the gate fails closed into a fix cycle.
+  Tests: `tests/test_parallel_orchestrator.py`.
 - `CONTEXTCUT_REASONING_BUDGET_TOKENS` — Strata thinking cap for dashboard chat/agent requests
   (default 256; `0` disables). Stale browser `cc_maxTok` values below 16384 auto-migrate once.
 - Agent-mode `build_agent()` sends `max_tokens` from `CONTEXTCUT_MAX_TOKENS` (fallback 16384);
@@ -92,8 +98,11 @@
 - The approval list is defined in exactly one place: `HumanInTheLoopMiddleware(interrupt_on=...)`
   in `build_agent()` (`agent_handler.py`). There is no `.env` var or second definition.
 - Tools that pause for Allow/Deny: `shell_exec`, `content_write`, `publish_content`,
-  `delete_knowledge` (all `allowed_decisions: ["approve", "reject"]`).
-- `run_python`, `write_file`, and `append_file` do NOT prompt.
+  `delete_knowledge`, `git_commit_verified`, `gh_create_pr`
+  (all `allowed_decisions: ["approve", "reject"]`).
+- `run_python`, `write_file`, `append_file`, and `git_create_branch` do NOT prompt.
+- Git tools: `git_create_branch` / `git_commit_verified` / `gh_create_pr` run in
+  `AGENT_WORKSPACE`; commits skip secret files (`.env`, `*.key`/`*.pem`, `.ssh`, ...).
 - `_shell_is_safe()` (`agent_handler.py`) + `agent_policy.py` are an extra safety gate that
   applies only to `shell_exec`, independent of the approval list.
 - The dashboard **Unattended** toggle sets `shell_confirm_mode="always"`, which auto-approves
@@ -128,3 +137,31 @@ Every agent tool invocation is checkpointed to disk at `~/.contextcut/checkpoint
 ### Tests
 - Unit: `tests/test_checkpoints.py` (23 tests, always run)
 - Live: `tests/test_integration.py::TestLiveCheckpointIntegration` (4 tests, `--live` flag)
+
+## Scheduler (scheduled + webhook jobs)
+- `scheduler.py` — `JobScheduler` backed by `.contextcut_sessions.db` tables
+  `scheduled_jobs` (job_id, name, workspace, prompt, trigger, interval_seconds,
+  enabled, last_run) and `scheduled_runs` (run_id, job_id, trigger, started,
+  finished, exit_code, pid, log, event_payload).
+- `interval_seconds > 0` = recurring; `0` = webhook-only (triggers `github_issue`,
+  `ci_failure`; time-based jobs use trigger label `cron`). A daemon thread started
+  in `__main__` polls every 15s and spawns
+  `python3 orchestrator.py --mode run --workspace <ws> --prompt <prompt>` via
+  `subprocess.Popen` (log at `outputs/scheduler/<job_id>-<run_id>.log`);
+  a per-run watcher thread records exit codes. Active jobs are not double-spawned.
+- Dashboard routes: `GET /api/schedules` (jobs + last 25 runs),
+  `POST /api/schedules` (`{"action":"toggle"|"delete"}` or create/upsert),
+  `POST /api/webhooks/trigger` `{"job_id", "event_payload"}` → immediate run.
+- Unified inbox: `GET /api/inbox` aggregates live `_APPROVALS` agent gates +
+  `Supervisor().approvals.list(status="pending")` + finished `scheduled_runs`
+  awaiting review (failed until `ack`, successes drop out after 24h;
+  `mark_run_reviewed`/`reviewed_at` column). `POST /api/inbox` actions:
+  `agent_decision`, `experiment_decision`, `ack_run`;
+  `GET /api/inbox/artifacts?run_id=N` previews the matched
+  `~/.contextcut/orchestrations/<id>` dir (override:
+  `CONTEXTCUT_ORCH_ARTIFACTS_DIR`). Dashboard 📥 Inbox badge polls every 5s.
+  Tests: `tests/test_inbox_api.py`.
+- `CONTEXTCUT_WEBHOOK_SECRET`: when set, the webhook route verifies
+  header `X-Webhook-Token` (or body `secret`) with `hmac.compare_digest`;
+  unset = unauthenticated.
+- Tests: `tests/test_scheduler.py` (31 tests, mocked `Popen`).

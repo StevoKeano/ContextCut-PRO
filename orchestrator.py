@@ -20,6 +20,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -1654,6 +1655,256 @@ def _copy_run_log(result: dict[str, Any], destination: Path) -> None:
         shutil.copy2(source, destination)
 
 
+# ── Parallel implementers (git worktrees) ─────────────────────────────────────
+
+MAX_PARALLEL_WORKERS = 4
+
+
+def plan_subtasks(prompt: str, workers: int = 1) -> list[str]:
+    """Split a multi-mandate prompt into independent per-worker work items.
+
+    Returns ``[prompt]`` when there is nothing to split (fewer than 2 workers
+    or fewer than 2 mandates); otherwise one focused subtask prompt per group
+    of mandates, each carrying the full task for context.
+    """
+    workers = int(workers)
+    if workers < 2:
+        return [prompt]
+    mandates = extract_mandates(prompt)
+    if len(mandates) < 2:
+        return [prompt]
+    groups: list[list[Mandate]] = [[] for _ in range(min(workers, len(mandates)))]
+    for index, mandate in enumerate(mandates):
+        groups[index % len(groups)].append(mandate)
+    subtasks: list[str] = []
+    for group in groups:
+        if not group:
+            continue
+        body = "\n".join(
+            f"- [{mandate.id}] {mandate.text.strip()}" for mandate in group
+        )
+        subtasks.append(
+            "Work ONLY on the assigned subset of the overall task. Touch only the "
+            "files your subset needs; other workers own the rest.\n\n"
+            f"YOUR SUBTASKS\n{body}\n\n"
+            f"FULL TASK CONTEXT (do not implement the other items)\n{prompt.strip()}\n"
+        )
+    return subtasks if len(subtasks) > 1 else [prompt]
+
+
+def _worker_patch(worktree: Path) -> tuple[bool, str, str]:
+    """Return (ok, unified diff, error) for all changes inside *worktree*."""
+    returncode, _stdout, stderr, error = _git(worktree, ["add", "-A", "--intent-to-add"])
+    if returncode != 0:
+        return False, "", f"git add -N failed: {stderr.strip() or error}"
+    untracked = [
+        line[3:].strip().strip('"')
+        for line in (
+            _git(worktree, ["status", "--porcelain"])[1] or ""
+        ).splitlines()
+        if line.startswith("?? ")
+    ]
+    if untracked:
+        _git(worktree, ["reset", "-q", "--", *untracked])
+    returncode, stdout, stderr, error = _git(worktree, ["diff"])
+    if returncode != 0:
+        return False, "", f"git diff failed: {stderr.strip() or error}"
+    return True, stdout, ""
+
+
+def _apply_worker_patch(workspace: Path, patch_path: Path) -> tuple[bool, str]:
+    returncode, _stdout, stderr, error = _git(
+        workspace, ["apply", "-p1", "--whitespace=nowarn", str(patch_path)]
+    )
+    if returncode == 0:
+        return True, ""
+    return False, stderr.strip() or error or f"git apply exited {returncode}"
+
+
+def _remove_worktrees(workspace: Path, worktrees: Sequence[Path]) -> list[str]:
+    errors: list[str] = []
+    for worktree in worktrees:
+        returncode, _stdout, stderr, error = _git(
+            workspace, ["worktree", "remove", "--force", str(worktree)]
+        )
+        if returncode != 0 and worktree.exists():
+            shutil.rmtree(worktree, ignore_errors=True)
+            errors.append(f"worktree remove {worktree.name}: {stderr.strip() or error}")
+    _git(workspace, ["worktree", "prune"])
+    return errors
+
+
+def run_parallel_implementers(
+    subtasks: Sequence[str],
+    *,
+    workspace: Path,
+    artifact_dir: Path,
+    baseline: str | None,
+    model: str | None,
+    base_url: str | None,
+    api_key: str | None,
+    max_steps: int,
+    timeout: float,
+    reasoning: str,
+    max_tokens: int,
+    ctx_limit: int,
+    reasoning_budget_tokens: int | None = None,
+    progress: Callable[[str], None],
+    use_opencode: bool = False,
+    opencode_model: str | None = None,
+    opencode_cache: bool = False,
+    check_timeout: float = DEFAULT_CHECK_TIMEOUT,
+) -> tuple[list[dict[str, Any]], list[CheckResult]]:
+    """Run one implementer per subtask in an isolated ``git worktree``.
+
+    Each worktree lives under ``artifact_dir / "worktrees"``; its changes are
+    captured as a unified patch and applied to the main workspace in order.
+    Worktrees are always removed before this returns, i.e. before
+    ``collect_git_info`` and the deterministic/verifier gate run. A patch that
+    does not apply yields ``CheckResult(name="worktree_merge", passed=False)``
+    so the gate fails closed and triggers a fix cycle.
+    """
+    workspace = Path(workspace).expanduser().resolve()
+    worktrees_root = artifact_dir / "worktrees"
+    worktrees_root.mkdir(parents=True, exist_ok=True)
+
+    returncode, _stdout, stderr, error = _git(workspace, ["rev-parse", "HEAD"])
+    if returncode != 0:
+        return [], [
+            CheckResult(
+                name="worktree_merge",
+                command="git rev-parse HEAD",
+                passed=False,
+                error=f"parallel implementers need a committed git baseline: {stderr.strip() or error}",
+            )
+        ]
+
+    created: list[Path] = []
+    prepared: list[tuple[str, Path, Path]] = []
+    setup_errors: list[str] = []
+    for index, subtask in enumerate(subtasks, 1):
+        worktree = worktrees_root / f"worker-{index}"
+        patch_path = worktrees_root / f"worker-{index}.patch"
+        _write_text(worktrees_root / f"worker-{index}.prompt.txt", subtask)
+        ref = (baseline or "").strip() or "HEAD"
+        returncode, _stdout, stderr, error = _git(
+            workspace, ["worktree", "add", "--detach", str(worktree), ref]
+        )
+        if returncode != 0:
+            setup_errors.append(f"worker-{index}: {stderr.strip() or error}")
+            continue
+        created.append(worktree)
+        prepared.append((subtask, worktree, patch_path))
+
+    results: list[dict[str, Any]] = []
+    if prepared:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=len(prepared)
+        ) as pool:
+            futures = [
+                pool.submit(
+                    run_agent,
+                    subtask,
+                    workspace=worktree,
+                    model=model,
+                    base_url=base_url,
+                    api_key=api_key,
+                    max_steps=max_steps,
+                    timeout=timeout,
+                    reasoning=reasoning,
+                    reasoning_budget_tokens=reasoning_budget_tokens,
+                    max_tokens=max_tokens,
+                    ctx_limit=ctx_limit,
+                    progress=progress,
+                    use_opencode=use_opencode,
+                    agent_mode="build",
+                    opencode_model=opencode_model,
+                    opencode_cache=opencode_cache,
+                )
+                for subtask, worktree, _patch in prepared
+            ]
+            for (subtask, worktree, patch_path), future in zip(prepared, futures):
+                try:
+                    result = _agent_result_dict(future.result())
+                except Exception as exc:
+                    result = {
+                        "status": "error",
+                        "output": str(exc),
+                        "run_id": "",
+                        "log_path": "",
+                    }
+                results.append(result)
+                progress(
+                    f"[parallel] worker {worktree.name}: {result.get('status')} "
+                    f"run={result.get('run_id')}"
+                )
+                ok, diff, err = _worker_patch(worktree)
+                if not ok:
+                    setup_errors.append(f"patch capture {worktree.name}: {err}")
+                    continue
+                _write_text(patch_path, diff)
+
+    cleanup_errors = _remove_worktrees(workspace, created)
+
+    checks: list[CheckResult] = []
+    merge_errors = list(setup_errors) + list(cleanup_errors)
+    applied = 0
+    for index, result in enumerate(results, 1):
+        status = str(result.get("status") or "unknown")
+        checks.append(
+            CheckResult(
+                name=f"parallel_worker_{index}",
+                command=f"implementer worker-{index}",
+                passed=status == "done",
+                required=True,
+                stdout=f"status={status}; steps={result.get('steps')}",
+                error="" if status == "done" else f"worker-{index} status={status}",
+            )
+        )
+        patch_path = worktrees_root / f"worker-{index}.patch"
+        if patch_path.is_file() and patch_path.read_text(encoding="utf-8").strip():
+            ok, err = _apply_worker_patch(workspace, patch_path)
+            if ok:
+                applied += 1
+            else:
+                merge_errors.append(f"worker-{index} patch conflict: {err}")
+
+    checks.append(
+        CheckResult(
+            name="worktree_merge",
+            command="git apply worker patches",
+            passed=not merge_errors,
+            required=True,
+            stdout=f"applied {applied}/{len(results)} worker patches",
+            error="; ".join(merge_errors),
+        )
+    )
+    return results, checks
+
+
+def merge_parallel_results(
+    results: Sequence[dict[str, Any]],
+    merge_checks: Sequence[CheckResult],
+) -> dict[str, Any]:
+    """Collapse worker results into one implementer-style summary dict."""
+    merge_ok = all(check.passed for check in merge_checks)
+    statuses = [str(result.get("status") or "unknown") for result in results]
+    done = bool(results) and all(status == "done" for status in statuses) and merge_ok
+    steps = sum(int(result.get("steps") or 0) for result in results)
+    output = "\n\n".join(
+        f"worker-{index} ({result.get('status')}): {result.get('output') or ''}"
+        for index, result in enumerate(results, 1)
+    )
+    return {
+        "status": "done" if done else "incomplete",
+        "run_id": ",".join(str(result.get("run_id") or "") for result in results),
+        "steps": steps,
+        "output": output,
+        "log_path": "",
+        "workers": statuses,
+    }
+
+
 def _write_git_artifacts(cycle_dir: Path, git_info: GitInfo) -> None:
     git_dir = cycle_dir / "git"
     git_dir.mkdir(parents=True, exist_ok=True)
@@ -1765,38 +2016,82 @@ def _run_cycle(
 
     implementer: dict[str, Any]
     implementer_changes: tuple[list[str], list[str], list[str]] = ([], [], [])
+    parallel_checks: list[CheckResult] = []
     if run_implementer:
         prompt = original_prompt if cycle == 1 else build_fix_prompt(original_prompt, previous_issues)
         prompt = _with_verification_commands(prompt, args.check_command)
         _write_text(cycle_dir / "implementer" / "prompt.txt", prompt)
         use_opencode = bool(getattr(args, "use_opencode", False))
-        progress(
-            f"[cycle {cycle}] implementer start "
-            f"({'opencode agent=build' if use_opencode else 'native'})"
-        )
         before_implementer = file_manifest(source)
-        try:
-            result = run_agent(
-                prompt,
-                workspace=source,
-                model=args.implementer_model,
-                base_url=args.base_url,
-                api_key=args.api_key,
-                max_steps=args.implementer_max_steps,
-                timeout=args.implementer_timeout,
-                reasoning=args.reasoning,
-                reasoning_budget_tokens=getattr(args, "reasoning_budget_tokens", None),
-                max_tokens=args.max_tokens,
-                ctx_limit=args.ctx_limit,
-                progress=progress,
-                use_opencode=use_opencode,
-                agent_mode="build",
-                opencode_model=_opencode_model(args, "build"),
-                opencode_cache=bool(getattr(args, "opencode_cache", False)),
+        parallel_workers = max(1, int(getattr(args, "parallel_workers", 1) or 1))
+        subtasks = plan_subtasks(prompt, parallel_workers) if parallel_workers > 1 else [prompt]
+        if len(subtasks) > 1:
+            progress(
+                f"[cycle {cycle}] parallel implementers: {len(subtasks)} worktree "
+                f"workers (of max {parallel_workers})"
             )
-            implementer = _agent_result_dict(result)
-        except Exception as exc:
-            implementer = {"status": "error", "output": str(exc), "run_id": "", "log_path": ""}
+            try:
+                worker_results, parallel_checks = run_parallel_implementers(
+                    subtasks,
+                    workspace=source,
+                    artifact_dir=cycle_dir,
+                    baseline=baseline,
+                    model=args.implementer_model,
+                    base_url=args.base_url,
+                    api_key=args.api_key,
+                    max_steps=args.implementer_max_steps,
+                    timeout=args.implementer_timeout,
+                    reasoning=args.reasoning,
+                    max_tokens=args.max_tokens,
+                    ctx_limit=args.ctx_limit,
+                    reasoning_budget_tokens=getattr(args, "reasoning_budget_tokens", None),
+                    progress=progress,
+                    use_opencode=use_opencode,
+                    opencode_model=_opencode_model(args, "build"),
+                    opencode_cache=bool(getattr(args, "opencode_cache", False)),
+                    check_timeout=args.check_timeout,
+                )
+            except Exception as exc:
+                worker_results = []
+                parallel_checks = [
+                    CheckResult(
+                        name="worktree_merge",
+                        command="parallel implementers",
+                        passed=False,
+                        error=f"parallel run failed: {exc}",
+                    )
+                ]
+            implementer = merge_parallel_results(worker_results, parallel_checks)
+            for index, result in enumerate(worker_results, 1):
+                _write_json(cycle_dir / "implementer" / f"worker-{index}.json", result)
+                _copy_run_log(result, cycle_dir / "implementer" / f"worker-{index}-events.jsonl")
+        else:
+            progress(
+                f"[cycle {cycle}] implementer start "
+                f"({'opencode agent=build' if use_opencode else 'native'})"
+            )
+            try:
+                result = run_agent(
+                    prompt,
+                    workspace=source,
+                    model=args.implementer_model,
+                    base_url=args.base_url,
+                    api_key=args.api_key,
+                    max_steps=args.implementer_max_steps,
+                    timeout=args.implementer_timeout,
+                    reasoning=args.reasoning,
+                    reasoning_budget_tokens=getattr(args, "reasoning_budget_tokens", None),
+                    max_tokens=args.max_tokens,
+                    ctx_limit=args.ctx_limit,
+                    progress=progress,
+                    use_opencode=use_opencode,
+                    agent_mode="build",
+                    opencode_model=_opencode_model(args, "build"),
+                    opencode_cache=bool(getattr(args, "opencode_cache", False)),
+                )
+                implementer = _agent_result_dict(result)
+            except Exception as exc:
+                implementer = {"status": "error", "output": str(exc), "run_id": "", "log_path": ""}
         implementer_changes = compare_manifests(before_implementer, file_manifest(source))
         _write_json(cycle_dir / "implementer" / "result.json", implementer)
         _copy_run_log(implementer, cycle_dir / "implementer" / "events.jsonl")
@@ -1842,6 +2137,7 @@ def _run_cycle(
         args.check_timeout,
         args.min_pytest_tests,
     )
+    checks.extend(parallel_checks)
     _save_checks(cycle_dir, checks)
     progress(f"[cycle {cycle}] deterministic checks: {sum(1 for c in checks if not c.passed)} failed")
 
@@ -2287,6 +2583,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Strata thinking budget in tokens (default 256; 0 disables)",
     )
     parser.add_argument("--max-cycles", type=int, default=2)
+    parser.add_argument(
+        "--parallel-workers",
+        type=int,
+        default=1,
+        help="run up to N concurrent git-worktree implementers for multi-mandate "
+        "prompts (default 1 = single implementer, max 4)",
+    )
     parser.add_argument("--check-timeout", type=float, default=DEFAULT_CHECK_TIMEOUT)
     parser.add_argument("--check-command", action="append", default=[], help="custom check command")
     parser.add_argument(
@@ -2345,6 +2648,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         original_prompt = _resolve_prompt(args)
         if args.max_cycles < 1:
             parser.error("--max-cycles must be at least 1")
+        if args.parallel_workers < 1:
+            parser.error("--parallel-workers must be at least 1")
+        if args.parallel_workers > MAX_PARALLEL_WORKERS:
+            parser.error(f"--parallel-workers must be at most {MAX_PARALLEL_WORKERS}")
         if args.dry_run:
             workspace = Path(args.workspace).expanduser().resolve()
             print(
@@ -2368,6 +2675,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "verifier_timeout": args.verifier_timeout,
                         "ctx_limit": args.ctx_limit,
                         "max_cycles": args.max_cycles,
+                        "parallel_workers": args.parallel_workers,
                         "checks": [
                             {"name": name, "command": command}
                             for name, command in default_checks(workspace)

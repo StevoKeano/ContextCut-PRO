@@ -4095,7 +4095,18 @@ tr.cloud-off td{{background:#0a1a2e!important;color:#22c55e!important;border-top
       <button class="clear-btn" id="fsBtn" onclick="toggleFullscreen()" title="Toggle fullscreen (F11)" style="font-size:15px;padding:2px 8px;line-height:1">⛶</button>
       <button class="clear-btn" id="ttsSpeakBtn" onclick="speakLastReply()" title="Read the last assistant reply aloud (BlueTTS)">🔊</button>
       <button class="clear-btn" id="ttsLiveBtn" onclick="toggleTtsLive()" title="Play orchestrator handoff audio live in this browser">🎧 Live</button>
+      <button class="clear-btn" id="inboxBtn" onclick="openInbox()" title="Pending approvals and scheduled job runs awaiting review">📥 Inbox<span id="inboxCount" style="display:none;background:#e5484d;color:#fff;border-radius:8px;padding:0 5px;font-size:9px;margin-left:4px;font-weight:600">0</span></button>
       <button class="clear-btn" id="clearBtn" onclick="clearConversation()" title="Clear conversation (/clear)">Clear</button>
+    </div>
+    <div id="inboxModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999" onclick="if(event.target===this)closeInbox()">
+      <div style="max-width:680px;margin:6vh auto;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:12px;max-height:85vh;overflow:auto;font-family:'JetBrains Mono',monospace;font-size:11px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <strong>📥 Inbox</strong>
+          <button class="clear-btn" onclick="closeInbox()" title="Close">✕</button>
+        </div>
+        <div id="inboxErrors" style="display:none;color:#e5484d;font-size:10px;margin-bottom:6px"></div>
+        <div id="inboxList" style="color:var(--muted)">Loading…</div>
+      </div>
     </div>
     <div class="chat-messages" id="messages" role="log" aria-live="polite" aria-label="Chat messages">
       <div class="msg assistant">
@@ -5222,6 +5233,115 @@ async function confirmUnattended(cb) {{
     }});
   }}
   saveState();
+}}
+
+let _inboxItems = [];
+async function pollInbox() {{
+  try {{
+    const resp = await fetch('/api/inbox');
+    const data = await resp.json();
+    _inboxItems = data.items || [];
+    const badge = document.getElementById('inboxCount');
+    const n = data.unread || 0;
+    if (badge) {{
+      badge.style.display = n > 0 ? 'inline-block' : 'none';
+      badge.textContent = String(n);
+    }}
+    const errBox = document.getElementById('inboxErrors');
+    if (errBox) {{
+      errBox.textContent = (data.errors || []).join('; ');
+      errBox.style.display = (data.errors || []).length ? 'block' : 'none';
+    }}
+    if (document.getElementById('inboxModal').style.display !== 'none') renderInbox();
+  }} catch (e) {{ /* inbox is best-effort */ }}
+}}
+setInterval(pollInbox, 5000);
+setTimeout(pollInbox, 1500);
+function openInbox() {{
+  document.getElementById('inboxModal').style.display = 'block';
+  renderInbox();
+  pollInbox();
+}}
+function closeInbox() {{
+  document.getElementById('inboxModal').style.display = 'none';
+}}
+function renderInbox() {{
+  const list = document.getElementById('inboxList');
+  if (!list) return;
+  if (!_inboxItems.length) {{
+    list.innerHTML = '<div style="color:var(--muted)">Nothing pending. 🎉</div>';
+    return;
+  }}
+  let html = '';
+  _inboxItems.forEach(function(it, idx) {{
+    html += '<div style="border:1px solid var(--border);border-radius:4px;padding:8px;margin-bottom:8px">';
+    if (it.kind === 'agent_approval') {{
+      html += '<strong>🤖 Agent approval</strong> <span style="color:var(--muted)">task ' + esc((it.task_id || '').slice(0, 8)) + ' · ' + (it.age_seconds || 0) + 's ago</span>';
+      (it.actions || []).forEach(function(a) {{
+        html += '<div style="margin:3px 0"><code>' + esc(a.name) + '</code> <span style="color:var(--muted)">' + esc(a.args_preview) + '</span></div>';
+      }});
+      html += '<div style="margin-top:5px"><button class="clear-btn" onclick="inboxAgent(' + idx + ',\\'approve\\')">Allow</button> <button class="clear-btn" onclick="inboxAgent(' + idx + ',\\'reject\\')">Deny</button></div>';
+    }} else if (it.kind === 'experiment_approval') {{
+      html += '<strong>🧪 Experiment: ' + esc(it.action) + '</strong> <span style="color:var(--muted)">' + esc(it.experiment_id) + ' · ' + esc(it.requested_at) + '</span>';
+      html += '<div style="color:var(--muted);margin-top:3px">' + esc(JSON.stringify(it.payload || {{}}).slice(0, 300)) + '</div>';
+      html += '<div style="margin-top:5px"><button class="clear-btn" onclick="inboxExperiment(' + idx + ',\\'approve\\')">Approve</button> <button class="clear-btn" onclick="inboxExperiment(' + idx + ',\\'reject\\')">Reject</button></div>';
+    }} else {{
+      html += '<strong>' + (it.failed ? '⚠️ Job failed:' : '✅ Job finished:') + ' ' + esc(it.name || it.job_id) + '</strong> <span style="color:var(--muted)">' + esc(it.trigger) + ' · exit ' + esc(it.exit_code) + ' · ' + esc(new Date((it.started || 0) * 1000).toLocaleString()) + '</span>';
+      if (it.artifact) {{
+        html += '<div style="margin-top:5px"><button class="clear-btn" onclick="inboxArtifacts(' + it.run_id + ')">🔎 Artifacts (' + (it.artifact.files || []).length + ')</button>';
+        if (it.artifact.audio_url) html += ' <a href="' + esc(it.artifact.audio_url) + '" target="_blank" style="color:var(--accent)">🔊 audio</a>';
+        html += '</div><div id="inboxArt' + it.run_id + '"></div>';
+      }}
+      html += '<div style="margin-top:5px"><button class="clear-btn" onclick="inboxAck(' + it.run_id + ')" title="Mark reviewed and remove from inbox">Done</button></div>';
+    }}
+    html += '</div>';
+  }});
+  list.innerHTML = html;
+}}
+async function inboxAgent(idx, decision) {{
+  const it = _inboxItems[idx];
+  if (!it) return;
+  await fetch('/api/inbox', {{
+    method: 'POST',
+    headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{action: 'agent_decision', task_id: it.task_id, approval_id: it.approval_id, decision: decision}})
+  }});
+  pollInbox();
+}}
+async function inboxExperiment(idx, decision) {{
+  const it = _inboxItems[idx];
+  if (!it) return;
+  await fetch('/api/inbox', {{
+    method: 'POST',
+    headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{action: 'experiment_decision', approval_id: it.id, decision: decision}})
+  }});
+  pollInbox();
+}}
+async function inboxAck(runId) {{
+  await fetch('/api/inbox', {{
+    method: 'POST',
+    headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{action: 'ack_run', run_id: runId}})
+  }});
+  pollInbox();
+}}
+async function inboxArtifacts(runId) {{
+  const el = document.getElementById('inboxArt' + runId);
+  if (!el) return;
+  el.textContent = 'loading…';
+  try {{
+    const resp = await fetch('/api/inbox/artifacts?run_id=' + runId);
+    const data = await resp.json();
+    const a = data.artifact;
+    if (!a) {{ el.textContent = 'no orchestration artifacts found for this run'; return; }}
+    let html = '<div style="border:1px solid var(--border);padding:6px;margin-top:5px"><div><strong>' + esc(a.dir) + '</strong> · ' + (a.files || []).length + ' files</div>';
+    (a.files || []).forEach(function(f) {{
+      html += '<div>' + esc(f.name) + ' <span style="color:var(--muted)">' + f.size + 'B</span></div>';
+    }});
+    if (a.report_preview) html += '<pre style="white-space:pre-wrap;font-size:10px;max-height:320px;overflow:auto;margin:6px 0 0">' + esc(a.report_preview) + '</pre>';
+    el.innerHTML = html;
+  }} catch (e) {{ el.textContent = 'artifact load failed'; }}
 }}
 
 function handleKey(e) {{
@@ -7534,18 +7654,19 @@ async def _resolve_approval_requests(
         return _reject_decisions(count, "Rejected by policy or non-streaming request.")
 
     approval_id = uuid.uuid4().hex
+    actions = []
+    for req in requests:
+        actions.extend(req.get("actions", []))
     gate = {
         "event": threading.Event(),
         "decisions": None,
         "created": time.time(),
         "approval_id": approval_id,
+        "actions": actions,
     }
     with _APPROVALS_LOCK:
         _APPROVALS[task_id] = gate
     try:
-        actions = []
-        for req in requests:
-            actions.extend(req.get("actions", []))
         emit(
             {
                 "type": "approval_required",
@@ -7641,6 +7762,355 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    # ── Unified inbox: agent approvals + experiment approvals + job runs ──
+
+    @staticmethod
+    def _orch_artifact_root() -> Path:
+        env = os.environ.get("CONTEXTCUT_ORCH_ARTIFACTS_DIR", "").strip()
+        if env:
+            return Path(env).expanduser()
+        return Path.home() / ".contextcut" / "orchestrations"
+
+    def _inbox_run_artifact(self, started) -> dict | None:
+        root = self._orch_artifact_root()
+        if started is None or not root.is_dir():
+            return None
+        try:
+            started_f = float(started)
+        except (TypeError, ValueError):
+            return None
+        best = None
+        best_gap = None
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            return None
+        for entry in entries:
+            if not entry.is_dir():
+                continue
+            try:
+                mtime = entry.stat().st_mtime
+            except OSError:
+                continue
+            if mtime < started_f - 300:
+                continue
+            gap = abs(mtime - started_f)
+            if best_gap is None or gap < best_gap:
+                best, best_gap = entry, gap
+        if best is None:
+            return None
+        files = []
+        try:
+            for f in sorted(best.iterdir()):
+                if f.is_file():
+                    files.append({"name": f.name, "size": f.stat().st_size})
+        except OSError:
+            pass
+        audio_url = None
+        try:
+            audio_root = Path(tts_client.OUTPUT_DIR)
+            cand = audio_root / f"handoff-{best.name}.wav"
+            if cand.is_file():
+                audio_url = f"/outputs/audio/handoff-{best.name}.wav"
+        except Exception:
+            pass
+        return {
+            "dir": best.name,
+            "files": files[:50],
+            "audio_url": audio_url,
+            "report_preview": self._inbox_report_preview(best),
+        }
+
+    @staticmethod
+    def _inbox_report_preview(artifact_dir: Path) -> str | None:
+        for candidate in ("report.md", "report.txt"):
+            path = artifact_dir / candidate
+            if path.is_file():
+                try:
+                    if path.stat().st_size > 60000:
+                        return path.read_text(encoding="utf-8", errors="replace")[:60000]
+                    return path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return None
+        return None
+
+    def _inbox_agent_items(self, now: float) -> list[dict]:
+        items: list[dict] = []
+        with _APPROVALS_LOCK:
+            for task_id, gate in list(_APPROVALS.items()):
+                if gate.get("decisions") is not None:
+                    continue
+                preview = []
+                for action in gate.get("actions") or []:
+                    args = action.get("args") or {}
+                    try:
+                        args_text = json.dumps(args, ensure_ascii=False)
+                    except Exception:
+                        args_text = str(args)
+                    preview.append(
+                        {
+                            "name": str(action.get("name", "")),
+                            "args_preview": args_text[:300],
+                        }
+                    )
+                items.append(
+                    {
+                        "kind": "agent_approval",
+                        "task_id": task_id,
+                        "approval_id": str(gate.get("approval_id", "")),
+                        "created": gate.get("created"),
+                        "age_seconds": int(now - float(gate.get("created") or now)),
+                        "actions": preview,
+                    }
+                )
+        return items
+
+    def _handle_inbox_get(self):
+        now = time.time()
+        items: list[dict] = []
+        errors: list[str] = []
+        try:
+            items.extend(self._inbox_agent_items(now))
+        except Exception as exc:
+            errors.append(f"agent approvals: {exc}")
+        try:
+            supervisor = self._experiment_supervisor()
+            for approval in supervisor.approvals.list(status="pending", limit=50):
+                items.append(
+                    {
+                        "kind": "experiment_approval",
+                        "id": approval.get("id"),
+                        "experiment_id": approval.get("experiment_id"),
+                        "action": approval.get("action"),
+                        "requested_at": approval.get("requested_at"),
+                        "payload": approval.get("payload") or {},
+                    }
+                )
+        except Exception as exc:
+            errors.append(f"experiment approvals: {exc}")
+        try:
+            from scheduler import get_scheduler
+
+            for run in get_scheduler().pending_review_runs():
+                run["kind"] = "scheduled_run"
+                run["failed"] = (run.get("exit_code") or 0) != 0
+                run["artifact"] = self._inbox_run_artifact(run.get("started"))
+                items.append(run)
+        except Exception as exc:
+            errors.append(f"scheduled runs: {exc}")
+        counts = {
+            "agent_approvals": sum(1 for i in items if i["kind"] == "agent_approval"),
+            "experiment_approvals": sum(
+                1 for i in items if i["kind"] == "experiment_approval"
+            ),
+            "scheduled_runs": sum(1 for i in items if i["kind"] == "scheduled_run"),
+        }
+        self._send_json(
+            {
+                "ok": True,
+                "items": items,
+                "counts": counts,
+                "unread": len(items),
+                "errors": errors,
+            }
+        )
+
+    def _handle_inbox_artifacts_get(self):
+        try:
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            run_id = int((qs.get("run_id") or [""])[0])
+        except Exception:
+            self._send_json({"ok": False, "error": "run_id is required"}, 400)
+            return
+        try:
+            from scheduler import get_scheduler
+
+            run = get_scheduler().get_run(run_id)
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+        if run is None:
+            self._send_json({"ok": False, "error": f"run not found: {run_id}"}, 404)
+            return
+        self._send_json(
+            {
+                "ok": True,
+                "run": {
+                    "run_id": run.get("run_id"),
+                    "job_id": run.get("job_id"),
+                    "started": run.get("started"),
+                    "finished": run.get("finished"),
+                    "exit_code": run.get("exit_code"),
+                    "log": run.get("log"),
+                },
+                "artifact": self._inbox_run_artifact(run.get("started")),
+            }
+        )
+
+    def _handle_inbox_post(self, raw_body):
+        try:
+            body = json.loads(raw_body or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("JSON body must be an object")
+            action = str(body.get("action", "")).strip()
+            decision = str(body.get("decision", "")).strip().lower()
+            if action == "agent_decision":
+                task_id = str(body.get("task_id", "")).strip()
+                approval_id = str(body.get("approval_id", "")).strip()
+                if task_id and decision not in ("approve", "reject"):
+                    raise ValueError("decision must be approve or reject")
+                decisions = (
+                    [{"type": "approve"}]
+                    if decision == "approve"
+                    else [
+                        {
+                            "type": "reject",
+                            "message": str(body.get("message", "") or "Rejected from inbox."),
+                        }
+                    ]
+                )
+                gate = None
+                stale = False
+                with _APPROVALS_LOCK:
+                    gate = _APPROVALS.get(task_id)
+                    if gate:
+                        gate_id = str(gate.get("approval_id", "") or "")
+                        if approval_id and gate_id and approval_id != gate_id:
+                            stale = True
+                        else:
+                            count = max(1, len(gate.get("actions") or []))
+                            gate["decisions"] = decisions * count
+                            gate["event"].set()
+                if stale:
+                    self._send_json(
+                        {"ok": False, "error": "approval expired or superseded"}, 409
+                    )
+                elif not gate:
+                    self._send_json(
+                        {"ok": False, "error": "no pending approval for task_id"}, 404
+                    )
+                else:
+                    self._send_json({"ok": True})
+                return
+            if action == "experiment_decision":
+                approval_id = str(body.get("approval_id", "")).strip()
+                if not approval_id or decision not in ("approve", "reject"):
+                    raise ValueError("approval_id and decision are required")
+                supervisor = self._experiment_supervisor()
+                approval = supervisor.approvals.resolve(
+                    approval_id,
+                    decision=decision,
+                    message=str(body.get("message", "")),
+                    resolved_by="inbox",
+                )
+                self._send_json({"ok": True, "approval": approval})
+                return
+            if action == "ack_run":
+                run_id = int(body.get("run_id", 0))
+                from scheduler import get_scheduler
+
+                if not run_id or not get_scheduler().mark_run_reviewed(run_id):
+                    self._send_json({"ok": False, "error": "run not found"}, 404)
+                else:
+                    self._send_json({"ok": True})
+                return
+            raise ValueError(f"unknown inbox action: {action!r}")
+        except (ValueError, TypeError) as exc:
+            self._send_json({"ok": False, "error": str(exc)}, 400)
+        except KeyError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, 404)
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)}, 400)
+
+    def _handle_schedules_get(self):
+        from scheduler import get_scheduler
+
+        sched = get_scheduler()
+        self._send_json(
+            {
+                "jobs": sched.list_jobs(),
+                "runs": sched.recent_runs(25),
+                "webhook_secret_configured": bool(
+                    os.environ.get("CONTEXTCUT_WEBHOOK_SECRET", "").strip()
+                ),
+            }
+        )
+
+    def _handle_schedules_post(self, raw_body):
+        from scheduler import get_scheduler
+
+        try:
+            body = json.loads(raw_body or b"{}")
+        except Exception:
+            self._send_json({"error": "invalid JSON body"}, status=400)
+            return
+        sched = get_scheduler()
+        action = str(body.get("action", "create")).strip().lower()
+        job_id = str(body.get("job_id", "")).strip()
+        try:
+            if action == "toggle":
+                enabled = body.get("enabled")
+                job = sched.toggle_job(
+                    job_id, enabled=enabled if isinstance(enabled, bool) else None
+                )
+                if job is None:
+                    self._send_json(
+                        {"error": f"job '{job_id}' not found"}, status=404
+                    )
+                    return
+                self._send_json({"ok": True, "job": job})
+            elif action == "delete":
+                if not sched.delete_job(job_id):
+                    self._send_json(
+                        {"error": f"job '{job_id}' not found"}, status=404
+                    )
+                    return
+                self._send_json({"ok": True})
+            else:
+                job = sched.upsert_job(
+                    job_id=job_id or uuid.uuid4().hex[:8],
+                    name=str(body.get("name", "")),
+                    workspace=str(body.get("workspace", "")),
+                    prompt=str(body.get("prompt", "")),
+                    interval_seconds=body.get("interval_seconds", 0),
+                    enabled=bool(body.get("enabled", True)),
+                    trigger=str(body.get("trigger", "cron")),
+                )
+                self._send_json({"ok": True, "job": job})
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+
+    def _handle_webhook_trigger(self, raw_body):
+        from scheduler import get_scheduler, webhook_secret_ok
+
+        supplied = self.headers.get("X-Webhook-Token", "")
+        if not supplied:
+            try:
+                supplied = str(json.loads(raw_body or b"{}").get("secret", ""))
+            except Exception:
+                supplied = ""
+        if not webhook_secret_ok(supplied):
+            self._send_json({"error": "invalid webhook secret"}, status=401)
+            return
+        try:
+            body = json.loads(raw_body or b"{}")
+        except Exception:
+            self._send_json({"error": "invalid JSON body"}, status=400)
+            return
+        job_id = str(body.get("job_id", "")).strip()
+        if not job_id:
+            self._send_json({"error": "job_id is required"}, status=400)
+            return
+        sched = get_scheduler()
+        result = sched.trigger_run(
+            job_id, event_payload=body.get("event_payload") or None
+        )
+        if result is None:
+            self._send_json({"error": f"job '{job_id}' not found"}, status=404)
+            return
+        self._send_json({"ok": True, "run": result})
 
     def _handle_diffusion_test(self):
         started = time.monotonic()
@@ -8100,6 +8570,15 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             return
         if path == "/api/tts/voices":
             self._handle_tts_voices()
+            return
+        if path == "/api/schedules":
+            self._handle_schedules_get()
+            return
+        if path == "/api/inbox":
+            self._handle_inbox_get()
+            return
+        if path == "/api/inbox/artifacts":
+            self._handle_inbox_artifacts_get()
             return
         if path.startswith("/outputs/audio/"):
             self._serve_output_audio()
@@ -8935,6 +9414,13 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
 
         if self.path.startswith("/api/experiments"):
             self._handle_experiment_post(raw_body)
+            return
+
+        if self.path == "/api/schedules":
+            self._handle_schedules_post(raw_body)
+            return
+        if self.path == "/api/webhooks/trigger":
+            self._handle_webhook_trigger(raw_body)
             return
 
         # ── Settings endpoints ──
@@ -9784,6 +10270,10 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 return
 
         # ── Agent endpoints ──
+        if self.path == "/api/inbox":
+            self._handle_inbox_post(raw_body)
+            return
+
         if self.path == "/api/agent/approve":
             try:
                 body = json.loads(raw_body)
@@ -11273,6 +11763,14 @@ if __name__ == "__main__":
 
     from agent_handler import startup_cleanup as _startup_cleanup
     _startup_cleanup()
+
+    try:
+        from scheduler import get_scheduler as _get_scheduler
+
+        _get_scheduler().start()
+        print("[contextcut] Scheduler   → SQLite job runner (poll every 15s)")
+    except Exception as _sched_exc:
+        print(f"[contextcut] Scheduler: failed to start: {_sched_exc}")
 
     if LICENSE_KEY:
         print("[contextcut] Validating license key...")
