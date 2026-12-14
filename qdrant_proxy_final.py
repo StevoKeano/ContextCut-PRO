@@ -295,6 +295,36 @@ OUTPUTS_DIR = Path(
 ).expanduser().resolve()
 diffusion_client.configure(DIFFUSION_WORKER_URL, DIFFUSION_ENABLED)
 
+# JEPA multimodal front-door (decoder-free latent filter + lazy decode)
+JEPA_ENABLED = os.getenv("JEPA_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+JEPA_EMBED_URL = os.getenv("JEPA_EMBED_URL", "http://192.168.137.1:8190/v1/embed").strip()
+JEPA_QDRANT_COLLECTION = os.getenv("JEPA_QDRANT_COLLECTION", "contextcut_mm_latent").strip() or "contextcut_mm_latent"
+JEPA_VECTOR_DIM = int(os.getenv("JEPA_VECTOR_DIM", "768"))
+JEPA_DELTA_THRESHOLD = float(os.getenv("JEPA_DELTA_THRESHOLD", "0.06"))
+JEPA_DECODE_SCORE_THRESHOLD = float(os.getenv("JEPA_DECODE_SCORE_THRESHOLD", "0.72"))
+JEPA_LAZY_VLM_MODEL = os.getenv("JEPA_LAZY_VLM_MODEL", "qwen3.5:27b").strip() or "qwen3.5:27b"
+_jepa = None
+def _get_jepa():
+    global _jepa
+    if _jepa is False:
+        return None
+    if _jepa is None:
+        try:
+            import jepa_protocol as _jp
+            _jp.JEPA_ENABLED = JEPA_ENABLED
+            _jp.JEPA_EMBED_URL = JEPA_EMBED_URL
+            _jp.JEPA_QDRANT_COLLECTION = JEPA_QDRANT_COLLECTION
+            _jp.JEPA_VECTOR_DIM = JEPA_VECTOR_DIM
+            _jp.JEPA_DELTA_THRESHOLD = JEPA_DELTA_THRESHOLD
+            _jp.JEPA_DECODE_SCORE_THRESHOLD = JEPA_DECODE_SCORE_THRESHOLD
+            _jp.JEPA_LAZY_VLM_MODEL = JEPA_LAZY_VLM_MODEL
+            _jepa = _jp
+        except Exception as _e:
+            _slog(f"[jepa] disabled (import error): {_e}")
+            _jepa = False
+    return _jepa
+
+
 TTS_BASE_URL = os.getenv("TTS_BASE_URL", "http://localhost:8000/v1")
 TTS_API_KEY = os.getenv("TTS_API_KEY", "local")
 TTS_DEFAULT_VOICE = os.getenv("TTS_DEFAULT_VOICE", "noa")
@@ -961,6 +991,12 @@ try:
     _enc = tiktoken.get_encoding("cl100k_base")
 
     def count_tokens(text: str) -> int:
+        if isinstance(text, list):
+            text = ' '.join(p.get('text', '') if isinstance(p, dict) else str(p) for p in text)
+        elif isinstance(text, dict):
+            text = text.get('text', '') or str(text)
+        elif not isinstance(text, str):
+            text = str(text or '')
         return len(_enc.encode(text))
 
     TOKEN_METHOD = "tiktoken (exact)"
@@ -1497,7 +1533,14 @@ def build_messages_with_history(sid: str, new_user_msg: str) -> list[dict]:
     return session["history"] + [{"role": "user", "content": new_user_msg}]
 
 
-def detect_dynamic_action(content: str) -> str | None:
+def detect_dynamic_action(content: str | list) -> str | None:
+    if isinstance(content, list):
+        content = " ".join(
+            part.get("text", "") if isinstance(part, dict) else str(part)
+            for part in content
+        )
+    elif not isinstance(content, str):
+        content = str(content or "")
     lower = content.strip().lower()
     if lower in (
         "stop",
@@ -2866,6 +2909,16 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             route = urllib.parse.urlparse(self.path).path
+            if route == "/api/jepa/stats":
+                jp = _get_jepa()
+                payload = {"ok": True, **jp.get_stats()} if jp else {"ok": True, "enabled": False, "jepa_sidecar_healthy": False}
+                body = json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if route.startswith("/outputs/images/"):
                 self._serve_output_image()
                 return
@@ -3006,6 +3059,16 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             {"role": "assistant", "content": image_followup},
                         )
 
+                # JEPA front-door: strip/replace large image payloads before context build
+                jepa_report = None
+                jp = _get_jepa()
+                if jp is not None and isinstance(body.get("messages"), list):
+                    body["messages"], jepa_report = jp.process_messages_for_jepa(
+                        body["messages"], session_id=session_id or "_default", source="chat"
+                    )
+                    if jepa_report.get("images_seen"):
+                        _slog(f"[jepa] chat intercept: {jepa_report}")
+
                 for msg in reversed(body["messages"]):
                     if msg.get("role") == "user":
                         c = msg.get("content", "")
@@ -3017,6 +3080,26 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                         ctx, hits_meta = "", []
                     else:
                         ctx, hits_meta = _timed_qdrant_context(query, "chat")
+                    # Lazy visual recall (decoder runs only on high-similarity hits)
+                    if jp is not None and ctx is not None:
+                        try:
+                            visual_hits = jp.retrieve_and_lazy_decode(
+                                query,
+                                session_id=session_id,
+                                top_k=3,
+                                score_threshold=JEPA_DECODE_SCORE_THRESHOLD,
+                                upstream=get_current_upstream(),
+                                decode_model=JEPA_LAZY_VLM_MODEL,
+                            )
+                            vctx = jp.format_visual_recall_block(visual_hits)
+                            if vctx:
+                                ctx = (ctx + "\n\n---\n\n" + vctx) if ctx else vctx
+                                hits_meta = list(hits_meta) + [
+                                    {"source": f"jepa:{h.get('artifact_id','?')[:12]}", "score": h.get("score", 0.0), "chars": len(h.get("decoded_text") or ""), "src": "jepa"}
+                                    for h in visual_hits if h.get("decoded_text")
+                                ]
+                        except Exception as _je:
+                            _slog(f"[jepa] recall error: {_je}")
                     session = _sessions.get(session_id)
                     if session:
                         session["_kb_context"] = ctx
@@ -8562,6 +8645,25 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json({"ok": False, "error": str(exc)[:200]}, 200)
 
+    def _handle_jepa_stats(self):
+        jp = _get_jepa()
+        if jp is None:
+            self._send_json({
+                "ok": True,
+                "enabled": False,
+                "reason": "jepa module unavailable",
+                "filtered_duplicates": 0,
+                "indexed_latents": 0,
+                "lazy_decodes_triggered": 0,
+                "cache_hits": 0,
+                "jepa_sidecar_healthy": False,
+            })
+            return
+        try:
+            self._send_json({"ok": True, **jp.get_stats()})
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)[:300]}, 500)
+
     def _handle_tts_status(self):
         if not TTS_ENABLED:
             self._send_json(
@@ -8820,6 +8922,9 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             return
         if path == "/api/context-mode/stats":
             self._handle_context_mode_stats()
+            return
+        if path == "/api/jepa/stats":
+            self._handle_jepa_stats()
             return
         if path == "/api/tts/events":
             self._handle_tts_events()
@@ -11111,6 +11216,28 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     self.end_headers()
                     self.wfile.write(resp)
                     return
+                # JEPA front-door for multimodal content in agent chat history
+                jp = _get_jepa()
+                if jp is not None:
+                    # sanitize image payloads in prior history (dict-shaped messages)
+                    sanitized_hist = []
+                    for m in chat_history:
+                        if isinstance(m, dict):
+                            mm, _jr = jp.process_messages_for_jepa([m], session_id=session_id or "_default", source="agent")
+                            sanitized_hist.extend(mm)
+                        else:
+                            # LangChain message objects: only sanitize dict content payloads
+                            try:
+                                content = getattr(m, "content", None)
+                                if isinstance(content, list):
+                                    mm, _jr = jp.process_messages_for_jepa([{"role": getattr(m, "type", "user"), "content": content}], session_id=session_id or "_default", source="agent")
+                                    if mm and mm[0].get("content") != content:
+                                        m = m.__class__(content=mm[0]["content"])  # preserve type
+                            except Exception:
+                                pass
+                            sanitized_hist.append(m)
+                    chat_history = sanitized_hist
+
                 input_messages = chat_history + [HumanMessage(content=message)]
                 if resume_context:
                     input_messages.insert(0, SystemMessage(content=resume_context))
@@ -11129,6 +11256,26 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                         "KB auto-retrieval skipped (kb=false)",
                         flush=True,
                     )
+                # Lazy visual recall (decoder runs only on high-similarity hits)
+                if jp is not None and not is_image_request(message, chat_history):
+                    try:
+                        visual_hits = jp.retrieve_and_lazy_decode(
+                            message,
+                            session_id=session_id,
+                            top_k=3,
+                            score_threshold=JEPA_DECODE_SCORE_THRESHOLD,
+                            upstream=get_current_upstream(),
+                            decode_model=JEPA_LAZY_VLM_MODEL,
+                        )
+                        vctx = jp.format_visual_recall_block(visual_hits)
+                        if vctx:
+                            ctx = (ctx + "\n\n---\n\n" + vctx) if ctx else vctx
+                            hits_meta = list(hits_meta) + [
+                                {"source": f"jepa:{h.get('artifact_id','?')[:12]}", "score": h.get("score", 0.0), "chars": len(h.get("decoded_text") or ""), "src": "jepa"}
+                                for h in visual_hits if h.get("decoded_text")
+                            ]
+                    except Exception as _je:
+                        _slog(f"[jepa] agent recall error: {_je}")
                 session["_kb_context"] = ctx
                 if ctx:
                     safe_ctx = wrap_untrusted(
