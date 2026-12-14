@@ -241,15 +241,19 @@ def clamp_tool_output(text: str, limit: int) -> str:
     return text[:head] + marker + text[-tail:]
 
 
-def clamp_tool_output_message(tool_name: str | None, text: str) -> str:
+def clamp_tool_output_message(tool_name: str | None, text: str, session_id: str | None = None) -> str:
     """Clamp a ToolMessage string, capping read_file/shell_exec at 2,500 chars."""
     # Context Mode interception: large tool outputs are indexed in full and
     # replaced with a truncation directive + BM25 snippets (see
     # context_mode_sandbox.intercept_tool_output). Small outputs pass through.
-    try:
-        text = context_mode_sandbox.intercept_tool_output(tool_name or "", text)
-    except Exception:
-        pass
+    # Interception only runs when a session_id is provided (or the
+    # CONTEXT_MODE_INTERCEPT env flag is set); otherwise the pure truncation
+    # behaviour is preserved.
+    if session_id or os.environ.get("CONTEXT_MODE_INTERCEPT") == "1":
+        try:
+            text = context_mode_sandbox.intercept_tool_output(tool_name or "", text, session_id=session_id or "default")
+        except Exception:
+            pass
     if tool_name not in MESSAGE_OUTPUT_CLAMPED_TOOLS:
         return clamp_tool_output(text, tool_output_limit(tool_name))
     limit = TOOL_MESSAGE_OUTPUT_MAX_CHARS

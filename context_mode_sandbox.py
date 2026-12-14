@@ -22,6 +22,14 @@ from pathlib import Path
 
 import context_mode_store
 
+__all__ = [
+    "ctx_execute",
+    "ctx_execute_file",
+    "ctx_search",
+    "ctx_resume",
+    "intercept_tool_output",
+]
+
 # Subprocess sandbox limits (overridable via env / monkeypatch in tests).
 SANDBOX_TIMEOUT_S = float(os.environ.get("CONTEXTCUT_SANDBOX_TIMEOUT", "30"))
 SANDBOX_OUTPUT_MAX_CHARS = int(

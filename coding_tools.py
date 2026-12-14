@@ -24,7 +24,6 @@ from datetime import datetime
 from pathlib import Path
 
 from untrusted_content import wrap_untrusted
-from context_mode_sandbox import intercept_tool_output
 
 DEFAULT_MAX_READ_BYTES = 64 * 1024
 DEFAULT_MAX_WRITE_BYTES = 2 * 1024 * 1024
