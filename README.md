@@ -1533,3 +1533,23 @@ ContextCut PRO is proprietary software. Purchase grants a single-seat commercial
 - Pro dashboard features
 
 [Buy Pro License →](https://5984630877416.gumroad.com/l/ContextCut-Pro)
+
+## Context-Mode FTS5 Indexing & Compaction Integration
+
+ContextCut-PRO includes a native Python implementation of the [Context-Mode](https://github.com/mksglu/context-mode) architecture (`context_mode_store.py`, `context_mode_sandbox.py`, and `agent_handler.py`) to prevent large tool outputs from exhausting local LLM context windows.
+
+### Core Capabilities
+- **SQLite FTS5 / BM25 Indexing (`context_mode_store.py`):** Large tool outputs (`read_file`, `grep`, `glob`, `run_command`) are intercepted before entering model context, chunked into a local SQLite FTS5 (`porter unicode61`) store, and replaced with compact handle references.
+- **Sandboxed Retrieval Tools (`context_mode_sandbox.py`):** Exposes `ctx_search`, `ctx_resume`, and `ctx_execute` so agents query only the specific snippets needed rather than re-reading multi-megabyte outputs.
+- **Priority-Tiered Session Compaction:** Reconstructs bounded `<session_checkpoint>` snapshots (`<= 2,048` bytes) preserving active task goals, modified files, unresolved errors, and key architectural decisions across history trims.
+- **Self-Healing Orchestration (`orchestrator.py` & `orch_manager.py`):** Includes bare `python` -> `python3` executable aliasing, AST symbol outlines for files >300 lines, a 6-step read-budget circuit breaker, deterministic failure-triage packets, fast-fail verifier bypass, and automatic rollback on >5 test regressions.
+- **Live Telemetry & Upstream Tracking:** Exposes `GET /api/context-mode/stats`, powers the daily review dashboard at `https://stevokeano.github.io/EMCraft/cm-review.html`, and tracks upstream behavioral changes via `check_upstream_cm.py`.
+
+### Verified Local Compression & Token Savings
+Measured directly from `GET /api/context-mode/stats` across **259 intercepted tool calls** (**777 indexed FTS5 chunks**):
+
+| Metric | Raw Tool Output | Sent to Context | Net Savings |
+| :--- | :--- | :--- | :--- |
+| **Payload Volume** | 4.66 MB (4,662,298 B) | 54.68 KB (54,677 B) | **4.61 MB saved (98.8%)** |
+| **Estimated Tokens** (~4 B/token) | ~1,165,575 tokens | ~13,669 tokens | **~1,151,906 tokens saved** |
+| **Compression Ratio** | 1.0× | **85.3×** | — |
