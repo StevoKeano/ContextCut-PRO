@@ -48,6 +48,7 @@ __all__ = [
     "get_event",
     "get_chunk",
     "get_stats",
+    "get_session_savings",
     "MAX_CHUNK_BYTES",
 ]
 
@@ -400,6 +401,33 @@ class ContextModeStore:
         )
         return len(rows)
 
+    def index_output(self, source: str, text: str) -> int:
+        """Index one raw tool-output block verbatim; returns its chunk_id.
+
+        Unlike :meth:`index_text` this stores the payload as a single chunk
+        and does not journal an ``index_write`` event, so the returned id can
+        be used directly with :meth:`get_chunk` (and ``ctx_resume``) to
+        retrieve the full untruncated payload.
+        """
+        if text is None:
+            text = ""
+        cur = self.conn.execute(
+            "INSERT INTO chunks (session_id, source, title, content, byte_len)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (self.session_id, source, source, text, _blen(text)),
+        )
+        chunk_id = int(cur.lastrowid or 0)
+        self.conn.execute(
+            "INSERT INTO chunks_porter (chunk_id, title, content) VALUES (?, ?, ?)",
+            (chunk_id, source, text),
+        )
+        self.conn.execute(
+            "INSERT INTO chunks_trigram (chunk_id, title, content) VALUES (?, ?, ?)",
+            (chunk_id, source, text),
+        )
+        self.conn.commit()
+        return chunk_id
+
     # -- search -----------------------------------------------------------
 
     def _fts_query(self, table: str, query: str, limit: int, source: Optional[str] = None) -> List[int]:
@@ -578,6 +606,54 @@ class ContextModeStore:
             "per_tool": per_tool,
         }
 
+    def get_session_savings(self) -> Dict[str, Any]:
+        """Aggregated Context Mode savings telemetry for this session.
+
+        Keys: ``raw_bytes_total``, ``sent_bytes_total``, ``bytes_saved``,
+        ``compression_ratio``, ``indexed_chunks`` and
+        ``tool_calls_intercepted`` — all aggregated from the events journal.
+        """
+        cur = self.conn.execute(
+            "SELECT COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(returned_bytes), 0)"
+            " FROM events WHERE session_id = ?",
+            (self.session_id,),
+        )
+        raw_total, sent_total = cur.fetchone()
+        raw_total = int(raw_total or 0)
+        sent_total = int(sent_total or 0)
+
+        # indexed_chunks: total chunks journaled via index_write events.
+        # Each event contributes its parsed count ("indexed N chunk(s)");
+        # events whose summary is unparseable fall back to a count of 1.
+        indexed_chunks = 0
+        cur = self.conn.execute(
+            "SELECT summary FROM events"
+            " WHERE session_id = ? AND event_type = 'index_write'",
+            (self.session_id,),
+        )
+        for (summary,) in cur.fetchall():
+            match = re.search(r"indexed (\d+) chunk", summary or "")
+            if match:
+                indexed_chunks += int(match.group(1))
+            else:
+                indexed_chunks += 1
+
+        cur = self.conn.execute(
+            "SELECT COUNT(*) FROM events"
+            " WHERE session_id = ? AND event_type = 'tool_output_intercepted'",
+            (self.session_id,),
+        )
+        tool_calls_intercepted = int(cur.fetchone()[0] or 0)
+
+        return {
+            "raw_bytes_total": raw_total,
+            "sent_bytes_total": sent_total,
+            "bytes_saved": raw_total - sent_total,
+            "compression_ratio": (raw_total / sent_total) if sent_total else 0.0,
+            "indexed_chunks": indexed_chunks,
+            "tool_calls_intercepted": tool_calls_intercepted,
+        }
+
 
 # ---------------------------------------------------------------------------
 # Module-level convenience API (spec signatures)
@@ -608,6 +684,18 @@ def get_chunk(session_id: str, chunk_id: int, db_path: Optional[str] = None) -> 
 def get_stats(session_id: str, db_path: Optional[str] = None) -> Dict[str, Any]:
     with ContextModeStore(session_id, db_path=db_path) as store:
         return store.get_stats()
+
+
+def get_session_savings(session_id: str = None) -> dict:
+    """Aggregated Context Mode savings telemetry for a session.
+
+    Returns a dict with ``raw_bytes_total``, ``sent_bytes_total``,
+    ``bytes_saved``, ``compression_ratio``, ``indexed_chunks`` and
+    ``tool_calls_intercepted`` aggregated from the events journal.
+    ``session_id=None`` falls back to the ``default`` session.
+    """
+    with ContextModeStore(session_id or "default") as store:
+        return store.get_session_savings()
 
 
 def log_event(session_id: str, event_type: str, db_path: Optional[str] = None, **kwargs: Any) -> int:

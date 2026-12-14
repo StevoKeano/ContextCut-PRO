@@ -267,6 +267,12 @@ def ctx_resume(seq: int, session_id: str = "default") -> str:
         if chunk is None:
             return f"ctx_resume: no event with seq={seq}"
         return json.dumps(chunk, indent=2, default=str)
+    # If an indexed content block shares this id, merge its full untruncated
+    # payload into the journal row so ctx_resume recovers the original output.
+    chunk = context_mode_store.get_chunk(session_id, seq)
+    if chunk is not None and chunk.get("content"):
+        row = dict(row)
+        row["content"] = chunk["content"]
     return json.dumps(row, indent=2, default=str)# ---------------------------------------------------------------------------
 # Tool-output interception (Context Mode)
 # ---------------------------------------------------------------------------

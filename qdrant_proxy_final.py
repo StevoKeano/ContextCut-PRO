@@ -2147,6 +2147,27 @@ def record_kb_lookup(query: str, tokens_before: int, tokens_after: int, hits: li
 
 
 # ── Server base ───────────────────────────────────────────────────────────────
+def cleanup_stale_context_mode_dbs(max_age_hours: float = 24.0) -> int:
+    """Delete stale Context Mode session databases.
+
+    Removes ``/tmp/contextcut_cm_*.db`` files whose last-modified time is
+    older than *max_age_hours* (default 24 hours). Returns the number of
+    files removed. Never raises.
+    """
+    import glob as _glob
+
+    cutoff = time.time() - max_age_hours * 3600.0
+    removed = 0
+    for path in _glob.glob("/tmp/contextcut_cm_*.db"):
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 class ReusableHTTPServer(ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -8329,6 +8350,14 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             return
         self._send_json(result)
 
+    def _handle_context_mode_stats(self):
+        try:
+            import context_mode_store as _cms
+
+            self._send_json(_cms.get_session_savings())
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)[:200]}, 200)
+
     def _handle_tts_status(self):
         if not TTS_ENABLED:
             self._send_json(
@@ -8584,6 +8613,9 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             return
         if path == "/api/strata/metrics":
             self._handle_strata_metrics()
+            return
+        if path == "/api/context-mode/stats":
+            self._handle_context_mode_stats()
             return
         if path == "/api/tts/events":
             self._handle_tts_events()
@@ -11865,6 +11897,16 @@ if __name__ == "__main__":
             )
     else:
         print("[contextcut] WARNING: No license key set. Set CONTEXTCUT_LICENSE_KEY.")
+
+    # Purge stale Context Mode session databases (> 24h old) on startup.
+    try:
+        _removed_cm_dbs = cleanup_stale_context_mode_dbs()
+        if _removed_cm_dbs:
+            print(
+                f"[contextcut] Context Mode: removed {_removed_cm_dbs} stale session db(s)"
+            )
+    except Exception:
+        pass
 
     # Write ready marker so start.sh knows we're initialized
     _READY_FILE = Path(__file__).parent / ".proxy_ready"
