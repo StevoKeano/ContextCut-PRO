@@ -436,6 +436,30 @@ def compact_historical_write_payloads(messages: list) -> list:
     return updated if changed else messages
 
 
+def inject_session_checkpoint(messages: list, session_id: str | None = None) -> list:
+    """Wire ``build_compaction_snapshot`` into the compaction path.
+
+    When historical turns have been compacted, prepend a ``<session_checkpoint>``
+    message (built from the session's Context Mode event journal) so the
+    compacted turns retain the checkpoint block. Returns *messages* unchanged
+    when no session id is active or the snapshot is unavailable.
+    """
+    sid = session_id or get_active_session_id()
+    if not sid:
+        return messages
+    try:
+        import context_mode_store
+
+        snapshot = context_mode_store.build_compaction_snapshot(sid)
+    except Exception:
+        return messages
+    if not snapshot or not snapshot.strip():
+        return messages
+    checkpoint = HumanMessage(content=snapshot, name="session_checkpoint")
+    insert_at = 1 if messages and isinstance(messages[0], SystemMessage) else 0
+    return list(messages[:insert_at]) + [checkpoint] + list(messages[insert_at:])
+
+
 def _tool_call_field(request, field: str, default=None):
     tool_call = getattr(request, "tool_call", None) if request is not None else None
     if tool_call is None:
@@ -4035,6 +4059,9 @@ if AgentMiddleware is not None:
             messages = request.messages or []
             compacted = compact_historical_write_payloads(messages)
             if compacted is not messages:
+                # Compaction path: retain the <session_checkpoint> block so the
+                # compacted turns keep the structured session checkpoint.
+                compacted = inject_session_checkpoint(compacted, get_active_session_id())
                 request = request.override(messages=compacted)
             model = request.model
             if not hasattr(model, "model_copy"):

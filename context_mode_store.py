@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 __all__ = [
     "ContextModeStore",
+    "build_compaction_snapshot",
     "chunk_text",
     "db_path_for",
     "index_document",
@@ -59,6 +60,18 @@ _SNIPPET_CODE_BYTES = 2048
 
 # RRF constant (k = 60).
 _RRF_K = 60.0
+
+# Default byte budget for compaction snapshots (spec: < 2,048 bytes).
+COMPACTION_SNAPSHOT_MAX_BYTES = 2048
+
+# Priority-tier classification sets for compaction snapshots.
+_GOAL_EVENT_KEYS = frozenset({"task_goal", "goal", "user_goal"})
+_FILE_WRITE_EVENT_KEYS = frozenset(
+    {"write_file", "append_file", "edit_file", "create_file", "file_write", "file_edit"}
+)
+_ERROR_EVENT_KEYS = frozenset({"tool_error", "error"})
+_DECISION_EVENT_KEYS = frozenset({"decision", "key_decision"})
+_FINDING_TOOL_KEYS = frozenset({"ctx_search", "ctx_execute", "ctx_execute_file"})
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$", re.MULTILINE)
 _FENCE_RE = re.compile(r"(```[^\n]*\n.*?(?:```|\Z))", re.DOTALL)
@@ -600,3 +613,137 @@ def get_stats(session_id: str, db_path: Optional[str] = None) -> Dict[str, Any]:
 def log_event(session_id: str, event_type: str, db_path: Optional[str] = None, **kwargs: Any) -> int:
     with ContextModeStore(session_id, db_path=db_path) as store:
         return store.log_event(event_type, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# Compaction snapshots (<session_checkpoint>)
+# ---------------------------------------------------------------------------
+
+def _classify_event(event_type: str, tool_name: str) -> str:
+    """Map an events-journal row onto a compaction priority category.
+
+    Returns one of ``goal`` / ``file`` / ``error`` (Priority 1, never dropped),
+    ``decision`` / ``finding`` (Priority 2, dropped first when over budget) or
+    ``routine`` (Priority 3, collapsed into the indexed-events placeholder).
+    """
+    for key in ((event_type or "").lower(), (tool_name or "").lower()):
+        if key in _GOAL_EVENT_KEYS:
+            return "goal"
+        if key in _FILE_WRITE_EVENT_KEYS:
+            return "file"
+        if key in _ERROR_EVENT_KEYS:
+            return "error"
+        if key in _DECISION_EVENT_KEYS:
+            return "decision"
+        if key in _FINDING_TOOL_KEYS:
+            return "finding"
+    return "routine"
+
+
+def _event_label(event_type: str, tool_name: str, target: str, summary: str) -> str:
+    """One-line Markdown label for a journal row."""
+    name = (target or tool_name or event_type or "event").strip()
+    detail = (summary or "").strip()
+    label = f"{name}: {detail}" if detail else name
+    return _truncate_utf8(label, 160)
+
+
+def _render_checkpoint(goal: List[str], files: List[str], errors: List[str],
+                       decisions: List[str], dropped_note: str) -> str:
+    """Render the priority-tiered ``<session_checkpoint>`` Markdown block."""
+    parts = ["<session_checkpoint>"]
+    for title, lines in (
+        ("## Active task goal", goal),
+        ("## Modified/created files", files),
+        ("## Unresolved errors", errors),
+        ("## Key decisions & findings", decisions),
+    ):
+        if lines:
+            parts.append(title)
+            parts.extend("- " + line for line in lines)
+    if dropped_note:
+        parts.append("## Earlier events")
+        parts.append("- " + dropped_note)
+    if len(parts) == 2:
+        parts.append("(empty session journal)")
+    parts.append("</session_checkpoint>")
+    return "\n".join(parts)
+
+
+def build_compaction_snapshot(
+    session_id: str,
+    max_bytes: int = COMPACTION_SNAPSHOT_MAX_BYTES,
+    db_path: Optional[str] = None,
+) -> str:
+    """Build (and journal) a compacted ``<session_checkpoint>`` snapshot.
+
+    Queries the ``events`` journal for *session_id* and renders a structured
+    Markdown checkpoint under *max_bytes* UTF-8 bytes using priority tiers:
+
+      * Priority 1 (never dropped): active task goal, modified/created files,
+        unresolved errors.
+      * Priority 2 (dropped first when over budget): key decisions and
+        ``ctx_search`` / ``ctx_execute`` findings.
+      * Priority 3 (dropped first of all): routine read/list events, collapsed
+        into a single ``N earlier events indexed — call ctx_resume(seq) or
+        ctx_search(...)`` placeholder line.
+
+    The snapshot is stored as a ``compaction`` event row whose ``target``
+    carries the ``seq`` pointer of the last journaled event it covers, so the
+    compacted context can be recovered with ``ctx_resume(seq)``.  Returns the
+    snapshot Markdown string (always strictly under *max_bytes* UTF-8 bytes).
+    """
+    max_bytes = max(1, int(max_bytes))
+    with ContextModeStore(session_id, db_path=db_path) as store:
+        rows = store.conn.execute(
+            "SELECT seq, event_type, tool_name, target, summary FROM events"
+            " WHERE session_id = ? AND COALESCE(event_type, '') != 'compaction'"
+            " ORDER BY seq ASC",
+            (session_id,),
+        ).fetchall()
+
+    goal: List[str] = []
+    files: List[str] = []
+    errors: List[str] = []
+    decisions: List[str] = []
+    routine_count = 0
+    for _seq, event_type, tool_name, target, summary in rows:
+        category = _classify_event(event_type, tool_name)
+        label = _event_label(event_type, tool_name, target, summary)
+        if category == "goal":
+            goal.append(label)
+        elif category == "file":
+            files.append(label)
+        elif category == "error":
+            errors.append(label)
+        elif category in ("decision", "finding"):
+            decisions.append(label)
+        else:
+            routine_count += 1
+
+    dropped_note = (
+        f"{routine_count} earlier events indexed — call ctx_resume(seq) or ctx_search(...)"
+        if routine_count
+        else ""
+    )
+
+    snapshot = _render_checkpoint(goal, files, errors, decisions, dropped_note)
+    # Priority 2 items are dropped first (oldest first) until under the cap.
+    while _blen(snapshot) >= max_bytes and decisions:
+        decisions.pop(0)
+        snapshot = _render_checkpoint(goal, files, errors, decisions, dropped_note)
+    # Priority 1 is never dropped; as a last resort truncate on a whole
+    # UTF-8 character boundary so the hard byte cap always holds.
+    if _blen(snapshot) >= max_bytes:
+        snapshot = _truncate_utf8(snapshot, max(0, max_bytes - 1))
+
+    pointer_seq = int(rows[-1][0]) if rows else 0
+    with ContextModeStore(session_id, db_path=db_path) as store:
+        store.conn.execute(
+            "INSERT INTO events (ts, session_id, event_type, tool_name, target,"
+            " raw_bytes, returned_bytes, exit_code, summary)"
+            " VALUES (?, ?, 'compaction', 'context_mode', ?, 0, ?, NULL, ?)",
+            (time.time(), session_id, f"seq:{pointer_seq}", _blen(snapshot), snapshot),
+        )
+        store.conn.commit()
+    return snapshot

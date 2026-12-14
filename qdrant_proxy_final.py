@@ -1208,7 +1208,7 @@ def add_to_history(sid: str, role: str, content: str):
         return
     session["history"].append({"role": role, "content": content})
     session["msg_count"] += 1
-    _trim_history(session)
+    _trim_history(session, sid)
     try:
         db = _get_db()
         if not session.get("_db_inserted"):
@@ -1262,13 +1262,39 @@ def clear_session(sid: str):
         session["msg_count"] = 0
 
 
-def _trim_history(session: dict):
+def _trim_history(session: dict, sid: str | None = None):
+    trimmed = False
     while len(session["history"]) > MAX_HISTORY_MESSAGES:
         session["history"].pop(0)
+        trimmed = True
     total = sum(count_tokens(m["content"]) for m in session["history"])
     while total > MAX_HISTORY_TOKENS and len(session["history"]) > 2:
         removed = session["history"].pop(0)
         total -= count_tokens(removed["content"])
+        trimmed = True
+    if trimmed and sid:
+        _insert_session_checkpoint(session, sid)
+
+
+def _insert_session_checkpoint(session: dict, sid: str) -> None:
+    """Wire build_compaction_snapshot into the session trim path.
+
+    Replaces the oldest retained history turn with a ``<session_checkpoint>``
+    message so the compacted turns retain the structured checkpoint block.
+    """
+    try:
+        import context_mode_store
+
+        snapshot = context_mode_store.build_compaction_snapshot(sid)
+    except Exception:
+        return
+    if not snapshot or not snapshot.strip():
+        return
+    checkpoint = {"role": "user", "content": snapshot}
+    if session["history"]:
+        session["history"][0] = checkpoint
+    else:
+        session["history"].append(checkpoint)
 
 
 def build_messages_with_history(sid: str, new_user_msg: str) -> list[dict]:

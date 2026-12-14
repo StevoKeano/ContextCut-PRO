@@ -133,3 +133,20 @@ def mock_sessions():
             "_db_inserted": False,
         }
     }
+
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def _reset_context_mode_session():
+    try:
+        from agent_handler import set_active_session_id
+        set_active_session_id(None)
+    except Exception:
+        pass
+    yield
+    try:
+        from agent_handler import set_active_session_id
+        set_active_session_id(None)
+    except Exception:
+        pass
