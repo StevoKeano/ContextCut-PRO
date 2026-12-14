@@ -364,6 +364,23 @@
   </div>
 </div>
 
+<!-- ── Live Context-Mode Compression card (polled by app.js) ── -->
+<div class="container" id="cm-card" style="padding:24px 24px 0;">
+  <div style="max-width:520px;margin:0 auto;background:rgba(99,102,241,0.06);border:1px solid rgba(99,102,241,0.18);border-radius:12px;padding:20px 24px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+      <strong style="font-size:0.95rem;color:#a5b4fc;letter-spacing:0.3px;">Context-Mode Compression</strong>
+      <span id="cm-status" style="font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#64748b;">idle</span>
+    </div>
+    <div style="display:flex;gap:24px;flex-wrap:wrap;">
+      <div><div id="cm-ratio" style="font-size:1.3rem;font-weight:800;color:#22d3ee;">—</div><div style="font-size:0.75rem;color:#64748b;">Compression ratio</div></div>
+      <div><div id="cm-saved" style="font-size:1.3rem;font-weight:800;color:#a5b4fc;">—</div><div style="font-size:0.75rem;color:#64748b;">Bytes saved</div></div>
+      <div><div id="cm-calls" style="font-size:1.3rem;font-weight:800;color:#e2e8f0;">—</div><div style="font-size:0.75rem;color:#64748b;">Tool calls intercepted</div></div>
+      <div><div id="cm-tokens" style="font-size:1.3rem;font-weight:800;color:#e2e8f0;">—</div><div style="font-size:0.75rem;color:#64748b;">Tokens saved</div></div>
+    </div>
+    <div style="margin-top:10px;font-size:0.7rem;color:#475569;">Live from <code>/api/context-mode/stats</code> · updated <span id="cm-updated">—</span></div>
+  </div>
+</div>
+
 <!-- ── Install ── -->
 <section class="install container" id="install">
   <h2>One command. Done.</h2>
@@ -884,6 +901,8 @@ document.querySelectorAll('.os-tab').forEach(tab => {
   anim(performance.now());
 })();
 </script>
+
+<script src="app.js" defer></script>
 
 </body>
 </html>

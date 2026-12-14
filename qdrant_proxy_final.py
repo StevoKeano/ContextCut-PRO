@@ -12000,8 +12000,98 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         self.wfile.write(b'{"error":"Not found"}')
 
 
+# ── Doctor preflight (``--doctor``) ──────────────────────────────────────────
+def _doctor_http_reachable(url: str, timeout: float = 2.0):
+    """Return ``(ok, detail)`` for a quick HTTP reachability probe of *url*."""
+    try:
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return True, f"HTTP {resp.status}"
+    except urllib.error.HTTPError as e:
+        # A 4xx/5xx still proves the endpoint is reachable.
+        return True, f"reachable (HTTP {e.code})"
+    except Exception as e:
+        return False, str(e)[:100] or e.__class__.__name__
+
+
+def _doctor_fts5_support():
+    """Probe SQLite FTS5 tokenizer support.
+
+    Returns ``{"porter": bool, "trigram": bool}`` — both must be True for
+    full ContextCut retrieval (porter for stemmed recall, trigram for exact
+    file-path lookups).
+    """
+    import sqlite3
+    support = {"porter": False, "trigram": False}
+    for name, tokenize in (("porter", "porter unicode61"), ("trigram", "trigram")):
+        try:
+            conn = sqlite3.connect(":memory:")
+            try:
+                conn.execute(
+                    f"CREATE VIRTUAL TABLE t USING fts5(body, tokenize='{tokenize}')"
+                )
+                conn.execute("INSERT INTO t(body) VALUES ('running quickly')")
+                rows = conn.execute(
+                    "SELECT body FROM t WHERE t MATCH 'run'"
+                ).fetchall()
+                support[name] = bool(rows)
+            finally:
+                conn.close()
+        except Exception:
+            support[name] = False
+    return support
+
+
+def run_doctor(http_check=None):
+    """Pre-flight diagnostics for the ``--doctor`` CLI flag.
+
+    Verifies:
+      * upstream LLM URL reachability (``CONTEXTCUT_UPSTREAM``)
+      * Qdrant reachability (``CONTEXTCUT_QDRANT_HOST`` / ``_PORT``)
+      * SQLite FTS5 support (``porter`` + ``trigram`` tokenizers)
+
+    and prints a ready-to-copy OpenAI-compatible client snippet. The exit
+    code is driven by the *local* checks (FTS5); remote reachability is
+    reported informationally. Returns 0 when the local checks pass.
+    """
+    http_check = http_check or _doctor_http_reachable
+
+    print("[doctor] ContextCut-PRO preflight diagnostics")
+
+    upstream_ok, upstream_detail = http_check(UPSTREAM)
+    print(f"[doctor] upstream LLM  : {'OK' if upstream_ok else 'UNREACHABLE'}"
+          f" — {UPSTREAM} ({upstream_detail})")
+
+    qdrant_url = f"http://{QDRANT_HOST}:{QDRANT_PORT}/"
+    qdrant_ok, qdrant_detail = http_check(qdrant_url)
+    print(f"[doctor] qdrant        : {'OK' if qdrant_ok else 'UNREACHABLE'}"
+          f" — {qdrant_url} ({qdrant_detail})")
+
+    fts5 = _doctor_fts5_support()
+    porter_ok = fts5["porter"]
+    trigram_ok = fts5["trigram"]
+    print(f"[doctor] sqlite fts5   : porter={'OK' if porter_ok else 'MISSING'}"
+          f" trigram={'OK' if trigram_ok else 'MISSING'}")
+
+    base_url = f"http://localhost:{DASHBOARD_PORT}/v1"
+    print("[doctor] client snippet (copy-paste):")
+    print(f"  OPENAI_BASE_URL={base_url}")
+    print('  # e.g.  from openai import OpenAI;'
+          f' client = OpenAI(base_url="{base_url}", api_key="sk-local")')
+
+    local_ok = porter_ok and trigram_ok
+    if local_ok:
+        print("[doctor] local checks passed — exit 0")
+        return 0
+    print("[doctor] local checks FAILED (FTS5 porter/trigram unavailable) — exit 1")
+    return 1
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
+    if "--doctor" in sys.argv:
+        raise SystemExit(run_doctor())
+
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
     load_saved_credentials()

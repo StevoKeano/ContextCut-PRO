@@ -1,132 +1,251 @@
-// Value Entry Monitor — config + logic
+// Value Entry Monitor + Context-Mode live card — config + logic
 // best = most attractive (deepest value), better = mid, now = buy-now ceiling.
 // Color: price <= best -> GREEN; <= better -> YELLOW; <= now -> RED; else GRAY.
 const TICKERS = [
   { sym:"XOM",   name:"ExxonMobil",                 best:135,  better:150,  now:163  },
-  { sym:"HD",    name:"Home Depot",                 best:290,  better:320,  now:357  },
-  { sym:"VZ",    name:"Verizon",                    best:41,   better:44,   now:48   },
-  { sym:"MO",    name:"Altria",                     best:62,   better:70,   now:77   },
-  { sym:"PFE",   name:"Pfizer",                     best:24,   better:26,   now:29   },
-  { sym:"KMI",   name:"Kinder Morgan",              best:27,   better:31,   now:34   },
-  { sym:"WMB",   name:"Williams Cos.",              best:58,   better:66,   now:72   },
-  { sym:"TSLA",  name:"Tesla",                      best:340,  better:385,  now:425  },
-  { sym:"VWEAX", name:"Vanguard Wellington (NAV)",  best:4.55, better:4.80, now:5.30 },
+  { sym:"CVX",   name:"Chevron",                    best:150,  better:165,  now:178  },
+  { sym:"COP",   name:"ConocoPhillips",             best:90,   better:100,  now:112  },
+  { sym:"OXY",   name:"Occidental Petroleum",       best:42,   better:50,   now:58   },
+  { sym:"DVN",   name:"Devon Energy",               best:32,   better:40,   now:48   },
+  { sym:"FANG",  name:"Diamondback Energy",         best:155,  better:170,  now:190  },
+  { sym:"APA",   name:"APA Corporation",            best:22,   better:28,   now:34   },
+  { sym:"EOG",   name:"EOG Resources",              best:115,  better:130,  now:145  },
+  { sym:"MTDR",  name:"Matador Resources",          best:38,   better:46,   now:55   },
+  { sym:"PR",    name:"Permian Resources",          best:12,   better:15,   now:19   },
+  { sym:"AR",    name:"Antero Resources",           best:28,   better:34,   now:42   },
+  { sym:"RRC",   name:"Range Resources",            best:28,   better:35,   now:42   },
+  { sym:"CNQ",   name:"Canadian Natural Resources", best:40,   better:48,   now:56   },
+  { sym:"SU",    name:"Suncor Energy",              best:35,   better:42,   now:50   },
+  { sym:"CVE",   name:"Cenovus Energy",             best:16,   better:20,   now:25   },
+  { sym:"IMO",   name:"Imperial Oil",               best:65,   better:75,   now:88   },
+  { sym:"PBR",   name:"Petrobras",                  best:14,   better:17,   now:21   },
+  { sym:"BP",    name:"BP p.l.c.",                  best:32,   better:38,   now:45   },
+  { sym:"SHEL",  name:"Shell plc",                  best:62,   better:72,   now:82   },
+  { sym:"TTE",   name:"TotalEnergies",              best:55,   better:65,   now:75   },
+  { sym:"EQNR",  name:"Equinor",                    best:24,   better:29,   now:35   },
+  { sym:"EC",    name:"Ecopetrol",                  best:12,   better:15,   now:19   },
+  { sym:"PBR-A", name:"Petrobras (ADR-A)",          best:14,   better:17,   now:21   },
+  { sym:"GEL",   name:"Genesis Energy",             best:14,   better:18,   now:23   },
+  { sym:"VET",   name:"Vermilion Energy",           best:14,   better:18,   now:23   },
+  { sym:"MZLLF", name:"Menara Bhd (F-shares)",      best:0.80, better:1.10, now:1.50 },
+  { sym:"MRTZF", name:"MRT Resource (F-shares)",    best:0.50, better:0.70, now:0.95 },
 ];
 
-const state = {}; // sym -> {price, chg, hi52, lo52, source}
-
-function classify(t, price){
-  if (price <= t.best)   return {cls:"green",  label:"Best entry",  badge:"b-green"};
-  if (price <= t.better) return {cls:"yellow", label:"Better entry",badge:"b-yellow"};
-  if (price <= t.now)    return {cls:"red",    label:"Buy now",     badge:"b-red"};
-  return {cls:"over", label:"Above buy-now", badge:"b-over"};
+// ── helpers ──────────────────────────────────────────────────────────────────
+function priceClass(price, t) {
+  if (price <= t.best)   return "green";
+  if (price <= t.better) return "yellow";
+  if (price <= t.now)    return "red";
+  return "gray";
 }
 
-function render(){
+function fmtPrice(p) {
+  return "$" + p.toFixed(2);
+}
+
+function fmtNum(n) {
+  return new Intl.NumberFormat("en-US").format(n);
+}
+
+function fmtBytes(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + " MB";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + " KB";
+  return fmtNum(n) + " B";
+}
+
+function fmtPct(n) {
+  return (n * 100).toFixed(1) + "%";
+}
+
+function render() {
   const grid = document.getElementById("grid");
   grid.innerHTML = "";
-  for (const t of TICKERS){
-    const s = state[t.sym] || {};
-    const price = s.price;
-    const c = price != null ? classify(t, price) : {cls:"over",label:"No price",badge:"b-over"};
+
+  TICKERS.forEach(t => {
     const card = document.createElement("div");
-    card.className = "card " + c.cls;
-    // position bar: where price sits between best (left) and now*1.15 (right)
-    let pct = 0;
-    if (price != null){
-      const lo = t.best, hi = t.now * 1.15;
-      pct = Math.max(0, Math.min(100, ((price - lo) / (hi - lo)) * 100));
-    }
-    let chg = "";
-    if (s.chg != null){
-      const up = s.chg >= 0;
-      chg = ` <span class="chg ${up?'up':'down'}">${up?"▲":"▼"} ${Math.abs(s.chg).toFixed(2)}%</span>`;
-    }
-    const w52 = (s.hi52 != null) ? `52w $${s.lo52} – $${s.hi52} · ` : "";
-    card.innerHTML = `
-      <div class="ticker">${t.sym}
-        <span class="badge ${c.badge}">${c.label}</span></div>
-      <div class="co">${t.name}</div>
-      <div class="price">${price != null ? "$"+price.toFixed(2) : "—"}${chg}</div>
-      <div class="zones">
-        <div class="zone z-best">BEST<b>$${t.best}</b></div>
-        <div class="zone z-better">BETTER<b>$${t.better}</b></div>
-        <div class="zone z-now">NOW<b>$${t.now}</b></div>
-      </div>
-      <div class="bar"><i class="${c.cls}" style="width:${pct}%;background:var(--${c.cls==='over'?'over':c.cls})"></i></div>
-      <div class="row">
-        <input type="number" step="0.01" placeholder="price" id="in-${t.sym}">
-        <button onclick="setPrice('${t.sym}')">Set</button>
-      </div>
-      <div class="status">${w52}${s.source || "manual / live"}</div>`;
+    card.className = "card";
+    card.id = "card-" + t.sym;
+
+    const priceEl = document.createElement("div");
+    priceEl.className = "price gray";
+    priceEl.id = "price-" + t.sym;
+    priceEl.textContent = "—";
+
+    const symEl = document.createElement("div");
+    symEl.className = "sym";
+    symEl.textContent = t.sym;
+
+    const nameEl = document.createElement("div");
+    nameEl.className = "name";
+    nameEl.textContent = t.name;
+
+    const badges = document.createElement("div");
+    badges.className = "badges";
+    badges.innerHTML =
+      `<span class="badge b-best">best ${fmtPrice(t.best)}</span>` +
+      `<span class="badge b-better">better ${fmtPrice(t.better)}</span>` +
+      `<span class="badge b-now">now ${fmtPrice(t.now)}</span>`;
+
+    card.appendChild(priceEl);
+    card.appendChild(symEl);
+    card.appendChild(nameEl);
+    card.appendChild(badges);
     grid.appendChild(card);
-  }
+  });
 }
 
-function setPrice(sym){
-  const v = parseFloat(document.getElementById("in-"+sym).value);
-  if (!isNaN(v)){ state[sym] = {price:v, source:"manual entry"}; render(); }
+function applyPrice(sym, price) {
+  const t = TICKERS.find(x => x.sym === sym);
+  if (!t) return;
+
+  const el = document.getElementById("price-" + sym);
+  const card = document.getElementById("card-" + sym);
+  if (!el || !card) return;
+
+  el.textContent = fmtPrice(price);
+  el.className = "price " + priceClass(price, t);
+  card.className = "card " + priceClass(price, t);
 }
 
-// Live price fetch: direct Yahoo first, then public CORS-proxy fallbacks
-// (Yahoo sends no Access-Control-Allow-Origin, so a browser fetch is blocked without one).
-const QUOTE_URL = sym => "https://query2.finance.yahoo.com/v8/finance/chart/" +
-                          encodeURIComponent(sym) + "?range=1d&interval=1d";
-const CHANNELS = [
-  { label:"live · Yahoo",     make:u=>u,                                    wrapped:false },
-  { label:"live · proxy",     make:u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u), wrapped:false },
-  { label:"live · proxy(get)",make:u=>"https://api.allorigins.win/get?url="+encodeURIComponent(u), wrapped:true  },
-];
-
-async function fetchJson(url, wrapped){
-  const ctl = new AbortController();
-  const timer = setTimeout(()=>ctl.abort(), 9000);
-  try{
-    const r = await fetch(url, {signal:ctl.signal});
-    if (!r.ok) throw new Error("HTTP "+r.status);
-    const j = await r.json();
-    return wrapped ? JSON.parse(j.contents) : j;
-  } finally { clearTimeout(timer); }
+function setStatus(msg) {
+  const el = document.getElementById("status");
+  if (el) el.textContent = msg;
 }
 
-async function fetchQuote(sym){
-  const direct = QUOTE_URL(sym);
-  let lastErr = new Error("no price");
-  for (const ch of CHANNELS){
-    try{
-      const j = await fetchJson(ch.make(direct), ch.wrapped);
-      const m = j && j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta;
-      if (m && m.regularMarketPrice) return {meta:m, label:ch.label};
-      lastErr = new Error("no price in payload");
-    }catch(e){ lastErr = e; }
-  }
-  throw lastErr;
+function fmtTime(iso) {
+  try { return new Date(iso).toLocaleTimeString(); }
+  catch { return iso || "—"; }
 }
 
-const sleep = ms => new Promise(r=>setTimeout(r,ms));
+function setSourceBadge(source) {
+  const el = document.getElementById("source-badge");
+  if (!el) return;
+  el.textContent = source || "unknown";
+  el.className = "source-badge " + (source === "live" ? "src-live" : "src-fallback");
+}
 
-async function fetchLive(){
+// ── Live price fetching via Yahoo Finance ────────────────────────────────────
+async function fetchYahoo(sym) {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=1d`;
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  const meta = data?.chart?.result?.[0]?.meta;
+  const price = meta?.regularMarketPrice;
+  if (typeof price !== "number" || !isFinite(price)) throw new Error("no price in response");
+  return price;
+}
+
+async function fetchLive() {
+  setStatus("Fetching live prices…");
   let ok = 0;
-  for (const t of TICKERS){
-    try{
-      const {meta:m, label} = await fetchQuote(t.sym);
-      state[t.sym] = {
-        price: m.regularMarketPrice,
-        chg:   m.regularMarketChangePercent ?? null,
-        hi52:  m.fiftyTwoWeekHigh ?? null,
-        lo52:  m.fiftyTwoWeekLow  ?? null,
-        source:label,
-      };
-      ok++;
-      await sleep(300); // be gentle with the API/proxy
-    }catch(e){ /* keep last good price / manual fallback */ }
+
+  await Promise.allSettled(
+    TICKERS.map(async t => {
+      try {
+        const price = await fetchYahoo(t.sym);
+        applyPrice(t.sym, price);
+        ok++;
+      } catch {
+        // leave card gray on failure
+      }
+    })
+  );
+
+  const ts = new Date().toLocaleTimeString();
+  if (ok === TICKERS.length) {
+    setStatus(`Live · ${ok}/${TICKERS.length} · ${ts}`);
+    setSourceBadge("live");
+  } else if (ok > 0) {
+    setStatus(`Partial · ${ok}/${TICKERS.length} live · ${ts}`);
+    setSourceBadge("partial");
+  } else {
+    setStatus(`Live unavailable · showing config · ${ts}`);
+    setSourceBadge("fallback");
   }
-  const st = document.getElementById("status");
-  st.textContent = ok ? `Live prices updated (${ok}/${TICKERS.length}) · ${new Date().toLocaleTimeString()}`
-                      : "Live feed blocked (CORS/network). Use the price boxes to set values manually.";
-  render();
 }
 
-render();
-fetchLive();
-setInterval(fetchLive, 60000);
+// ── Context-Mode Compression live card ───────────────────────────────────────
+// Polls GET /api/context-mode/stats (alongside the dashboard's /api/strata/metrics
+// poll) and renders compression ratio, bytes saved, and intercepted tool-call
+// count into the #cm-card badge in index.html.
+const CM_POLL_INTERVAL_MS = 5000;
+
+function cmSet(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function cmSetOffline() {
+  cmSet("cm-status", "offline");
+  cmSet("cm-ratio", "—");
+  cmSet("cm-saved", "—");
+  cmSet("cm-calls", "—");
+}
+
+function renderContextModeStats(data) {
+  const s = data && data.savings ? data.savings : {};
+  const ratio = typeof s.ratio === "number" ? s.ratio : 0;
+  const saved = typeof s.bytes_saved === "number" ? s.bytes_saved : 0;
+  const calls = typeof s.intercepted_calls === "number" ? s.intercepted_calls : 0;
+
+  cmSet("cm-status", data && data.enabled ? "active" : "idle");
+  cmSet("cm-ratio", fmtPct(ratio));
+  cmSet("cm-saved", fmtBytes(saved));
+  cmSet("cm-calls", fmtNum(calls));
+  cmSet("cm-tokens", fmtNum(typeof s.tokens_saved === "number" ? s.tokens_saved : 0));
+  cmSet("cm-updated", fmtTime(new Date().toISOString()));
+}
+
+async function fetchContextModeStats() {
+  const card = document.getElementById("cm-card");
+  if (!card) return; // card not present on this page
+  try {
+    const res = await fetch("/api/context-mode/stats", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderContextModeStats(data);
+  } catch {
+    cmSetOffline();
+  }
+}
+
+// Strata metrics are polled alongside the context-mode card on the proxy
+// dashboard; render them here too when the dashboard elements exist.
+async function fetchStrataMetrics() {
+  const el = document.getElementById("strata-metrics");
+  if (!el) return;
+  try {
+    const res = await fetch("/api/strata/metrics", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    el.textContent = data && data.ok !== false
+      ? JSON.stringify(data.metrics || data)
+      : "unavailable";
+  } catch {
+    el.textContent = "unavailable";
+  }
+}
+
+// ── init ──────────────────────────────────────────────────────────────────────
+function initApp() {
+  if (document.getElementById("grid")) {
+    render();
+    fetchLive();
+    setInterval(fetchLive, 5 * 60 * 1000);
+  }
+  if (document.getElementById("cm-card")) {
+    fetchContextModeStats();
+    setInterval(fetchContextModeStats, CM_POLL_INTERVAL_MS);
+  }
+  if (document.getElementById("strata-metrics")) {
+    fetchStrataMetrics();
+    setInterval(fetchStrataMetrics, CM_POLL_INTERVAL_MS);
+  }
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initApp);
+} else {
+  initApp();
+}
