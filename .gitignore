@@ -23,3 +23,4 @@ __pycache__/
 .ingest.pid
 *.sessions.json
 >>>>>>> deep-agent-integration
+.orchestrator/

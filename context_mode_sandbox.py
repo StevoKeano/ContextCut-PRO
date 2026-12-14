@@ -27,6 +27,8 @@ __all__ = [
     "ctx_execute_file",
     "ctx_search",
     "ctx_resume",
+    "ctx_batch",
+    "CONTEXT_MODE_TOOLS",
     "intercept_tool_output",
 ]
 
@@ -273,7 +275,59 @@ def ctx_resume(seq: int, session_id: str = "default") -> str:
     if chunk is not None and chunk.get("content"):
         row = dict(row)
         row["content"] = chunk["content"]
-    return json.dumps(row, indent=2, default=str)# ---------------------------------------------------------------------------
+    return json.dumps(row, indent=2, default=str)
+
+
+def ctx_batch(
+    commands: list[str] | None = None,
+    queries: list[str] | None = None,
+    session_id: str = "default",
+) -> str:
+    """
+    Execute multiple safe inspection commands and FTS5 queries in one round-trip.
+
+    * ``commands`` — each entry is run through ``ctx_execute`` (bash runtime)
+      as a short inspection command.
+    * ``queries`` — each entry is passed to ``ctx_search`` (single-query form)
+      against the Context Mode knowledge store.
+
+    Returns a single combined report; returns an error string when neither
+    ``commands`` nor ``queries`` is provided.
+    """
+    commands = [str(c) for c in (commands or []) if str(c).strip()]
+    queries = [str(q) for q in (queries or []) if str(q).strip()]
+    if not commands and not queries:
+        return "ctx_batch error: no commands or queries provided"
+
+    parts: list[str] = []
+    for cmd in commands:
+        out = ctx_execute(cmd, runtime="bash", intent="ctx_batch", session_id=session_id)
+        parts.append(f"### command: {cmd}\n{out}")
+    for q in queries:
+        out = ctx_search([q], session_id=session_id)
+        parts.append(f"### query: {q}\n{out}")
+
+    result = "\n\n".join(parts)
+    context_mode_store.log_event(
+        session_id,
+        "tool_exec",
+        tool_name="ctx_batch",
+        target=None,
+        summary=f"batch: {len(commands)} command(s), {len(queries)} query(ies)",
+        raw_bytes=sum(len(c) for c in commands) + sum(len(q) for q in queries),
+        returned_bytes=len(result),
+    )
+    return result
+
+
+# Registry of Context Mode agent tools (name -> callable) used by tool dispatch.
+CONTEXT_MODE_TOOLS = {
+    "ctx_execute": ctx_execute,
+    "ctx_execute_file": ctx_execute_file,
+    "ctx_search": ctx_search,
+    "ctx_resume": ctx_resume,
+    "ctx_batch": ctx_batch,
+}# ---------------------------------------------------------------------------
 # Tool-output interception (Context Mode)
 # ---------------------------------------------------------------------------
 

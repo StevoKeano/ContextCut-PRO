@@ -40,6 +40,7 @@ from typing import Any, Dict, List, Optional, Tuple
 __all__ = [
     "ContextModeStore",
     "build_compaction_snapshot",
+    "build_prompt_recall",
     "chunk_text",
     "db_path_for",
     "index_document",
@@ -108,7 +109,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_porter USING fts5(
     content,
     tokenize='porter unicode61'
 );
+"""
 
+# Trigram DDL is kept separate so older SQLite builds without the ``trigram``
+# tokenizer can degrade gracefully (see ``_ensure_trigram_table``).
+_SCHEMA_TRIGRAM = """
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_trigram USING fts5(
     chunk_id UNINDEXED,
     title,
@@ -116,6 +121,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_trigram USING fts5(
     tokenize='trigram'
 );
 """
+
+
+def _ensure_trigram_table(conn: sqlite3.Connection) -> bool:
+    """Create the trigram FTS5 virtual table if the build supports it.
+
+    Returns True when ``chunks_trigram`` is available for querying, False when
+    the SQLite build rejects the trigram tokenizer (older builds) — callers
+    must then fall back to porter-only retrieval without crashing.
+    """
+    try:
+        conn.execute(_SCHEMA_TRIGRAM)
+        conn.commit()
+        return True
+    except sqlite3.OperationalError:
+        return False
 
 
 def _blen(text: str) -> int:
@@ -315,6 +335,9 @@ class ContextModeStore:
             os.makedirs(directory, exist_ok=True)
         self.conn = sqlite3.connect(self.db_path)
         self.conn.executescript(_SCHEMA)
+        # Dual FTS5: the trigram table is best-effort; older SQLite builds
+        # without the trigram tokenizer degrade to porter-only retrieval.
+        self.trigram_supported = _ensure_trigram_table(self.conn)
         self.conn.commit()
 
     def close(self) -> None:
@@ -386,10 +409,11 @@ class ContextModeStore:
             "INSERT INTO chunks_porter (chunk_id, title, content) VALUES (?, ?, ?)",
             [(cid, rows[i][2], rows[i][3]) for i, cid in enumerate(chunk_ids)],
         )
-        self.conn.executemany(
-            "INSERT INTO chunks_trigram (chunk_id, title, content) VALUES (?, ?, ?)",
-            [(cid, rows[i][2], rows[i][3]) for i, cid in enumerate(chunk_ids)],
-        )
+        if self.trigram_supported:
+            self.conn.executemany(
+                "INSERT INTO chunks_trigram (chunk_id, title, content) VALUES (?, ?, ?)",
+                [(cid, rows[i][2], rows[i][3]) for i, cid in enumerate(chunk_ids)],
+            )
         self.conn.commit()
         self.log_event(
             event_type="index_write",
@@ -421,10 +445,11 @@ class ContextModeStore:
             "INSERT INTO chunks_porter (chunk_id, title, content) VALUES (?, ?, ?)",
             (chunk_id, source, text),
         )
-        self.conn.execute(
-            "INSERT INTO chunks_trigram (chunk_id, title, content) VALUES (?, ?, ?)",
-            (chunk_id, source, text),
-        )
+        if self.trigram_supported:
+            self.conn.execute(
+                "INSERT INTO chunks_trigram (chunk_id, title, content) VALUES (?, ?, ?)",
+                (chunk_id, source, text),
+            )
         self.conn.commit()
         return chunk_id
 
@@ -500,7 +525,11 @@ class ContextModeStore:
             if not query or not query.strip():
                 continue
             porter_hits = self._fts_query("chunks_porter", query, top_k, source=source)
-            trigram_hits = self._fts_query("chunks_trigram", query, top_k, source=source)
+            trigram_hits = (
+                self._fts_query("chunks_trigram", query, top_k, source=source)
+                if self.trigram_supported
+                else []
+            )
             for rank, chunk_id in enumerate(porter_hits, start=1):
                 scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (_RRF_K + rank)
                 ranks.setdefault(chunk_id, {})["rank_porter"] = rank
@@ -835,3 +864,104 @@ def build_compaction_snapshot(
         )
         store.conn.commit()
     return snapshot
+
+# ---------------------------------------------------------------------------
+# Per-turn BM25 <session_recall> injection
+# ---------------------------------------------------------------------------
+
+# Event types eligible for per-turn recall (spec: error, decision,
+# edit_file, write_file, task_goal).
+_RECALL_EVENT_TYPES = ("error", "decision", "edit_file", "write_file", "task_goal")
+
+# Minimum keyword length when extracting search terms from a user prompt.
+_RECALL_MIN_KEYWORD_LEN = 3
+
+# Maximum number of distinct keywords probed per recall build.
+_RECALL_MAX_KEYWORDS = 8
+
+
+def build_prompt_recall(
+    session_id: str,
+    user_prompt: str,
+    max_bytes: int = 1536,
+    db_path: Optional[str] = None,
+) -> str:
+    """Build a per-turn ``<session_recall>`` block for the current user prompt.
+
+    Searches the session's journaled events (``error``, ``decision``,
+    ``edit_file``, ``write_file``, ``task_goal``) for entries matching
+    keywords extracted from *user_prompt* and returns a bounded
+    ``<session_recall>...</session_recall>`` block of at most *max_bytes*
+    UTF-8 bytes. Returns ``""`` when no events match (or the session has no
+    journal yet).
+    """
+    if not session_id or max_bytes <= 0:
+        return ""
+    keywords = [
+        tok
+        for tok in re.findall(r"[A-Za-z0-9_]+", user_prompt or "")
+        if len(tok) >= _RECALL_MIN_KEYWORD_LEN
+    ]
+    if not keywords:
+        return ""
+
+    path = db_path or db_path_for(session_id)
+    if not os.path.exists(path):
+        return ""
+
+    placeholders = ",".join("?" for _ in _RECALL_EVENT_TYPES)
+    seen: set = set()
+    rows: List[Tuple[int, str, str, str]] = []
+    try:
+        conn = sqlite3.connect(path)
+        try:
+            for kw in keywords[:_RECALL_MAX_KEYWORDS]:
+                like = f"%{kw}%"
+                cur = conn.execute(
+                    "SELECT seq, event_type, COALESCE(summary, ''), COALESCE(target, '')"
+                    " FROM events"
+                    f" WHERE session_id = ? AND event_type IN ({placeholders})"
+                    " AND (summary LIKE ? OR target LIKE ?)"
+                    " ORDER BY seq DESC LIMIT 5",
+                    [session_id, *_RECALL_EVENT_TYPES, like, like],
+                )
+                for seq, event_type, summary, target in cur.fetchall():
+                    if seq in seen:
+                        continue
+                    seen.add(seq)
+                    rows.append((int(seq), event_type, summary, target))
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return ""
+
+    if not rows:
+        return ""
+
+    # Most recent first, then cap the body to the byte budget.
+    rows.sort(key=lambda r: r[0], reverse=True)
+
+    open_tag = "<session_recall>\n"
+    close_tag = "\n</session_recall>"
+    budget = max_bytes - _blen(open_tag) - _blen(close_tag)
+    if budget <= 0:
+        return ""
+
+    lines: List[str] = []
+    used = 0
+    for seq, event_type, summary, target in rows:
+        detail = summary if summary else target
+        line = f"[seq:{seq}] {event_type}: {detail}"
+        line = _truncate_utf8(line, max(0, budget - used - 1))
+        if not line.strip() or _blen(line) == 0:
+            break
+        candidate = used + _blen(line) + (1 if lines else 0)
+        if candidate > budget:
+            break
+        lines.append(line)
+        used = candidate
+
+    if not lines:
+        return ""
+
+    return open_tag + "\n".join(lines) + close_tag

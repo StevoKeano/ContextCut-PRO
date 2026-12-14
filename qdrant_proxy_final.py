@@ -1297,6 +1297,199 @@ def _insert_session_checkpoint(session: dict, sid: str) -> None:
         session["history"].append(checkpoint)
 
 
+# ---------------------------------------------------------------------------
+# Stage B: Universal Proxy Tool Firewall
+# ---------------------------------------------------------------------------
+
+# Inbound role="tool" messages larger than this are compressed.
+INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES = 4096
+
+# Hard cap for the replacement digest (spec: <= 1,500 bytes).
+INBOUND_TOOL_DIGEST_MAX_BYTES = 1500
+
+
+def _derive_cm_session_id(messages) -> str:
+    """Derive a Context Mode session id from the first system/user message.
+
+    Falls back to ``"default"`` when no system/user message is present.
+    """
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        if m.get("role") in ("system", "user"):
+            content = m.get("content")
+            if isinstance(content, str) and content.strip():
+                return "cm_" + hashlib.sha1(content.encode("utf-8")).hexdigest()[:16]
+    return "default"
+
+
+def _compress_tool_content(content: str, session_id: str) -> str:
+    """Index *content* in full and return a <= 1,500-byte BM25 digest.
+
+    The digest contains the top BM25 snippets for the head of the content
+    plus a retrieval handle (``ctx_search`` / ``ctx_resume``).
+    """
+    raw_bytes = len(content.encode("utf-8"))
+    source = f"inbound_tool:{int(time.time() * 1_000_000)}"
+
+    try:
+        import context_mode_store
+
+        context_mode_store.index_document(session_id, source, content)
+    except Exception:
+        pass
+
+    directive = (
+        f"[Context Mode firewall: {raw_bytes}B tool output indexed as "
+        f'source="{source}". Use ctx_search(queries=[...], source="{source}") '
+        f"or ctx_resume(seq) to retrieve details.]"
+    )
+
+    # Snippet budget: whatever room remains under the 1,500-byte digest cap.
+    budget = INBOUND_TOOL_DIGEST_MAX_BYTES - len(directive.encode("utf-8")) - 2
+
+    snippets: list[str] = []
+    total = 0
+    try:
+        import context_mode_store
+
+        results = context_mode_store.search(
+            session_id, [content[:200]], top_k=3, source=source
+        )
+    except Exception:
+        results = []
+    for r in results:
+        snippet = str(r.get("snippet", "") or "")
+        if not snippet:
+            continue
+        remaining = budget - total
+        if remaining <= 0:
+            break
+        snippet = snippet.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
+        if not snippet:
+            continue
+        snippets.append(snippet)
+        total += len(snippet.encode("utf-8"))
+
+    if snippets:
+        digest = "\n\n".join(snippets) + "\n\n" + directive
+    else:
+        digest = directive
+
+    # Hard byte cap on the whole digest.
+    data = digest.encode("utf-8")
+    if len(data) > INBOUND_TOOL_DIGEST_MAX_BYTES:
+        digest = data[:INBOUND_TOOL_DIGEST_MAX_BYTES].decode("utf-8", errors="ignore")
+    return digest
+
+
+def compress_inbound_chat_messages(
+    messages: list[dict], session_id: str | None = None
+) -> tuple[list[dict], dict]:
+    """Universal Proxy Tool Firewall — compress oversized inbound tool messages.
+
+    Any inbound message with ``role == "tool"`` whose content exceeds 4,096
+    UTF-8 bytes has its full content indexed into ``ContextModeStore``
+    (keyed by *session_id*, or derived from a hash of the first
+    system/user message) and its content replaced with a <= 1,500-byte
+    digest containing top BM25 snippets plus a ``ctx_search`` / ``ctx_resume``
+    retrieval handle. Telemetry (``raw_bytes`` / ``returned_bytes``) is
+    journaled.
+
+    Returns ``(new_messages, stats)`` where ``stats`` reports
+    ``compressed``, ``raw_bytes``, ``returned_bytes`` and the resolved
+    ``session_id``.
+    """
+    stats = {
+        "compressed": 0,
+        "raw_bytes": 0,
+        "returned_bytes": 0,
+        "session_id": session_id,
+    }
+    if not messages:
+        return list(messages or []), stats
+
+    if not session_id:
+        session_id = _derive_cm_session_id(messages)
+    stats["session_id"] = session_id
+
+    out: list[dict] = []
+    for m in messages:
+        if isinstance(m, dict) and m.get("role") == "tool":
+            content = m.get("content")
+            if isinstance(content, str):
+                raw_bytes = len(content.encode("utf-8"))
+                if raw_bytes > INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES:
+                    digest = _compress_tool_content(content, session_id)
+                    m = dict(m)
+                    m["content"] = digest
+                    stats["compressed"] += 1
+                    stats["raw_bytes"] += raw_bytes
+                    stats["returned_bytes"] += len(digest.encode("utf-8"))
+        out.append(m)
+
+    # Journal the interception with raw/returned byte accounting.
+    if stats["compressed"]:
+        try:
+            import context_mode_store
+
+            context_mode_store.log_event(
+                session_id,
+                "tool_output_intercepted",
+                tool_name="inbound_tool_firewall",
+                target=None,
+                raw_bytes=stats["raw_bytes"],
+                returned_bytes=stats["returned_bytes"],
+                summary=(
+                    f"compressed {stats['compressed']} inbound tool message(s); "
+                    f"saved {stats['raw_bytes'] - stats['returned_bytes']}B"
+                ),
+            )
+        except Exception:
+            pass
+
+    return out, stats
+
+
+def apply_inbound_tool_firewall(body: dict, headers) -> tuple[dict, dict]:
+    """Apply the Universal Proxy Tool Firewall to an inbound chat body.
+
+    Honors the ``X-ContextCut-Bypass-CM: 1`` opt-out header: when set, the
+    body is returned unchanged.  Otherwise oversized ``role="tool"`` messages
+    are compressed via :func:`compress_inbound_chat_messages` (session keyed
+    by the body ``session_id`` or a hash of the first system/user message).
+
+    Returns ``(new_body, stats)`` where *stats* carries the
+    ``raw_bytes`` / ``returned_bytes`` telemetry.
+    """
+    stats = {
+        "compressed": 0,
+        "raw_bytes": 0,
+        "returned_bytes": 0,
+        "session_id": None,
+    }
+    if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
+        return body, stats
+    try:
+        bypass = headers.get("X-ContextCut-Bypass-CM", "")
+    except Exception:
+        bypass = ""
+    if isinstance(bypass, str) and bypass.strip() == "1":
+        return body, stats
+    session_id = body.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        session_id = None
+    try:
+        messages, stats = compress_inbound_chat_messages(
+            body["messages"], session_id=session_id
+        )
+    except Exception:
+        return body, stats
+    new_body = dict(body)
+    new_body["messages"] = messages
+    return new_body, stats
+
+
 def build_messages_with_history(sid: str, new_user_msg: str) -> list[dict]:
     session = _sessions.get(sid)
     if not session or not session["history"]:
@@ -2735,6 +2928,17 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 body = _clamp_generation_params(body)
                 if "messages" in body:
                     body = _apply_strata_reasoning_defaults(body)
+                raw_body = json.dumps(body).encode()
+
+            # Stage B: Universal Proxy Tool Firewall — compress oversized
+            # inbound role="tool" messages before forwarding upstream.
+            # Opt out with the X-ContextCut-Bypass-CM: 1 header.
+            if (
+                isinstance(body, dict)
+                and "messages" in body
+                and urllib.parse.urlparse(self.path).path == "/v1/chat/completions"
+            ):
+                body, _fw_stats = apply_inbound_tool_firewall(body, self.headers)
                 raw_body = json.dumps(body).encode()
 
             query = ""
