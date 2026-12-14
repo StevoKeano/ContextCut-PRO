@@ -44,6 +44,7 @@ __all__ = [
     "index_document",
     "log_event",
     "search",
+    "get_event",
     "get_stats",
     "MAX_CHUNK_BYTES",
 ]
@@ -387,31 +388,42 @@ class ContextModeStore:
 
     # -- search -----------------------------------------------------------
 
-    def _fts_query(self, table: str, query: str, limit: int) -> List[int]:
+    def _fts_query(self, table: str, query: str, limit: int, source: Optional[str] = None) -> List[int]:
         escaped = '"' + query.replace('"', '""') + '"'
-        try:
-            cur = self.conn.execute(
-                f"SELECT chunk_id FROM {table} WHERE {table} MATCH ? ORDER BY rank LIMIT ?",
-                (escaped, limit),
+        sql = f"SELECT chunk_id FROM {table} WHERE {table} MATCH ? ORDER BY rank LIMIT ?"
+        params: List[Any] = [escaped, limit]
+        if source:
+            sql = (
+                f"SELECT chunk_id FROM {table} WHERE {table} MATCH ?"
+                " AND chunk_id IN (SELECT chunk_id FROM chunks WHERE session_id = ? AND source = ?)"
+                " ORDER BY rank LIMIT ?"
             )
+            params = [escaped, self.session_id, source, limit]
+        try:
+            cur = self.conn.execute(sql, params)
             return [int(r[0]) for r in cur.fetchall()]
         except sqlite3.Error:
             return []
 
-    def _fuzzy_fallback(self, queries: List[str], top_k: int) -> List[Dict[str, Any]]:
+    def _fuzzy_fallback(self, queries: List[str], top_k: int, source: Optional[str] = None) -> List[Dict[str, Any]]:
         """Simple fuzzy/prefix (substring) fallback over indexed content."""
         seen: set = set()
         results: List[Dict[str, Any]] = []
         for query in queries:
             for token in re.findall(r"[A-Za-z0-9_./-]{2,}", query):
                 pattern = f"%{token}%"
+                sql = (
+                    "SELECT chunk_id, source, title, content FROM chunks"
+                    " WHERE session_id = ? AND (content LIKE ? OR title LIKE ?)"
+                )
+                params: List[Any] = [self.session_id, pattern, pattern]
+                if source:
+                    sql += " AND source = ?"
+                    params.append(source)
+                params.append(top_k)
+                sql += " LIMIT ?"
                 try:
-                    cur = self.conn.execute(
-                        "SELECT chunk_id, source, title, content FROM chunks"
-                        " WHERE session_id = ? AND (content LIKE ? OR title LIKE ?)"
-                        " LIMIT ?",
-                        (self.session_id, pattern, pattern, top_k),
-                    )
+                    cur = self.conn.execute(sql, params)
                 except sqlite3.Error:
                     cur = []
                 for chunk_id, source, title, content in cur.fetchall():
@@ -432,8 +444,12 @@ class ContextModeStore:
                         return results
         return results
 
-    def search(self, queries: List[str], top_k: int = 5) -> List[Dict[str, Any]]:
-        """Hybrid search: BM25 over chunks_porter + chunks_trigram, merged via RRF."""
+    def search(self, queries: List[str], top_k: int = 5, source: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Hybrid search: BM25 over chunks_porter + chunks_trigram, merged via RRF.
+
+        When *source* is given, results are restricted to chunks whose ``source``
+        matches exactly (e.g. a specific file path).
+        """
         if top_k <= 0:
             return []
         scores: Dict[int, float] = {}
@@ -441,8 +457,8 @@ class ContextModeStore:
         for query in queries or []:
             if not query or not query.strip():
                 continue
-            porter_hits = self._fts_query("chunks_porter", query, top_k)
-            trigram_hits = self._fts_query("chunks_trigram", query, top_k)
+            porter_hits = self._fts_query("chunks_porter", query, top_k, source=source)
+            trigram_hits = self._fts_query("chunks_trigram", query, top_k, source=source)
             for rank, chunk_id in enumerate(porter_hits, start=1):
                 scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (_RRF_K + rank)
                 ranks.setdefault(chunk_id, {})["rank_porter"] = rank
@@ -451,7 +467,7 @@ class ContextModeStore:
                 ranks.setdefault(chunk_id, {})["rank_trigram"] = rank
 
         if not scores:
-            return self._fuzzy_fallback(queries or [], top_k)
+            return self._fuzzy_fallback(queries or [], top_k, source=source)
 
         ordered = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:top_k]
         results: List[Dict[str, Any]] = []
@@ -475,6 +491,25 @@ class ContextModeStore:
             entry.update(ranks.get(chunk_id, {}))
             results.append(entry)
         return results
+
+    def get_event(self, seq: int) -> Optional[Dict[str, Any]]:
+        """Return the full journal row with sequence number *seq*, or None."""
+        cur = self.conn.execute(
+            "SELECT seq, ts, session_id, event_type, tool_name, target,"
+            " raw_bytes, returned_bytes, exit_code, summary"
+            " FROM events WHERE seq = ? AND session_id = ?",
+            (int(seq), self.session_id),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        return dict(
+            zip(
+                ("seq", "ts", "session_id", "event_type", "tool_name", "target",
+                 "raw_bytes", "returned_bytes", "exit_code", "summary"),
+                row,
+            )
+        )
 
     # -- telemetry ----------------------------------------------------------
 
@@ -522,9 +557,15 @@ def index_document(session_id: str, source: str, text: str, db_path: Optional[st
         return store.index_text(source, text)
 
 
-def search(session_id: str, queries: List[str], top_k: int = 5, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+def search(session_id: str, queries: List[str], top_k: int = 5, db_path: Optional[str] = None, source: Optional[str] = None) -> List[Dict[str, Any]]:
     with ContextModeStore(session_id, db_path=db_path) as store:
-        return store.search(queries, top_k=top_k)
+        return store.search(queries, top_k=top_k, source=source)
+
+
+def get_event(session_id: str, seq: int, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Return the full untruncated journal row by sequence number, or None."""
+    with ContextModeStore(session_id, db_path=db_path) as store:
+        return store.get_event(seq)
 
 
 def get_stats(session_id: str, db_path: Optional[str] = None) -> Dict[str, Any]:

@@ -3497,6 +3497,14 @@ def gh_create_pr(title: str, body: str, base: str = "main") -> str:
         return f"gh_create_pr error: {e}"
 
 
+# ── Context-mode sandbox tools ────────────────────────────────────────────────
+import context_mode_sandbox
+
+ctx_execute = tool(context_mode_sandbox.ctx_execute)
+ctx_execute_file = tool(context_mode_sandbox.ctx_execute_file)
+ctx_search = tool(context_mode_sandbox.ctx_search)
+ctx_resume = tool(context_mode_sandbox.ctx_resume)
+
 ALL_TOOLS = [
     shell_exec,
     read_file,
@@ -3527,6 +3535,10 @@ ALL_TOOLS = [
     git_create_branch,
     git_commit_verified,
     gh_create_pr,
+    ctx_execute,
+    ctx_execute_file,
+    ctx_search,
+    ctx_resume,
 ]
 
 TOOL_DESCRIPTIONS = {
@@ -3561,6 +3573,10 @@ TOOL_DESCRIPTIONS = {
     "gh_create_pr": "Open a GitHub PR with gh pr create and return the PR URL. Requires approval unless unattended.",
     "speak": "Read text aloud with the local BlueTTS voice service; supports [voice] markers for multi-speaker lines.",
     "audio_briefing": "Read a multi-agent briefing aloud with distinct voices per role (orchestrator=david, researcher=noa, coder/reviewer=adam).",
+    "ctx_execute": "Run short filtering/analysis code (python3 -c or bash -c) in a sandboxed workspace subprocess; preload env vars stripped, call journaled to Context Mode.",
+    "ctx_execute_file": "Execute Python code with TARGET_FILE=<path> set in the sandbox env, so the snippet can process that file.",
+    "ctx_search": "Batch-query the Context Mode knowledge store and return matching snippets with scores.",
+    "ctx_resume": "Retrieve the full untruncated Context Mode journal row by sequence number (seq).",
 }
 
 # ── Agent builder ─────────────────────────────────────────────────────────────

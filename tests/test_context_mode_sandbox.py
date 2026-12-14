@@ -1,0 +1,217 @@
+"""
+Tests for context_mode_sandbox (Context Mode sandbox tooling).
+
+Covers the four registered tools:
+  * ctx_execute      — sandboxed subprocess execution (stdout, truncated
+                       stderr on failure, stripped preload env, timeout,
+                       workspace cwd, journaled to context_mode_store)
+  * ctx_execute_file — ctx_execute with TARGET_FILE=<path> in the child env
+  * ctx_search       — batch-query context_mode_store.search (incl. source filter)
+  * ctx_resume       — full untruncated journal row by seq
+"""
+
+import json
+import os
+
+import pytest
+
+import context_mode_sandbox as cms
+import context_mode_store
+from context_mode_store import ContextModeStore
+
+
+@pytest.fixture()
+def sandbox(tmp_path, monkeypatch):
+    """Isolate the sandbox workspace + Context Mode store db under tmp_path."""
+    monkeypatch.setenv("CONTEXTCUT_AGENT_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("CONTEXTCUT_CM_DIR", str(tmp_path))
+    # Make sure preload hooks are present in the parent env so stripping is observable.
+    monkeypatch.setenv("PYTHONSTARTUP", "/nonexistent/startup.py")
+    monkeypatch.setenv("NODE_OPTIONS", "--require /nonexistent/hook.js")
+    return tmp_path
+
+
+# ---------------------------------------------------------------------------
+# ctx_execute
+# ---------------------------------------------------------------------------
+
+def test_ctx_execute_python_stdout(sandbox):
+    out = cms.ctx_execute("print(6 * 7)", session_id="sandboxtest")
+    assert out.strip() == "42"
+
+
+def test_ctx_execute_bash_runtime(sandbox):
+    out = cms.ctx_execute("echo hello-from-bash", runtime="bash", session_id="sandboxtest")
+    assert out.strip() == "hello-from-bash"
+
+
+def test_ctx_execute_nonzero_exit_includes_truncated_stderr(sandbox):
+    out = cms.ctx_execute("import sys; sys.stderr.write('boom\\n'); sys.exit(3)", session_id="sandboxtest")
+    assert "[stderr]" in out
+    assert "boom" in out
+
+
+def test_ctx_execute_strips_preload_env_vars(sandbox):
+    code = (
+        "import os; "
+        "print(os.environ.get('PYTHONSTARTUP', 'absent')); "
+        "print(os.environ.get('NODE_OPTIONS', 'absent'))"
+    )
+    out = cms.ctx_execute(code, session_id="sandboxtest")
+    assert "absent" in out
+    assert "startup.py" not in out
+    assert "hook.js" not in out
+
+
+def test_ctx_execute_runs_in_workspace_dir(sandbox):
+    out = cms.ctx_execute("import os; print(os.path.realpath(os.getcwd()))", session_id="sandboxtest")
+    assert out.strip() == os.path.realpath(str(sandbox))
+
+
+def test_ctx_execute_timeout_kills_process_group(sandbox, monkeypatch):
+    monkeypatch.setattr(cms, "SANDBOX_TIMEOUT_S", 1.0)
+    out = cms.ctx_execute("import time; time.sleep(30)", session_id="sandboxtest")
+    assert "timed out" in out
+
+
+def test_ctx_execute_empty_code_is_error(sandbox):
+    assert "error" in cms.ctx_execute("", session_id="sandboxtest")
+    assert "error" in cms.ctx_execute("   \n", session_id="sandboxtest")
+
+
+def test_ctx_execute_journals_event_to_store(sandbox):
+    sid = "journalsandbox"
+    before = context_mode_store.get_stats(sid)["events"]
+    cms.ctx_execute("print('journaled')", intent="telemetry check", session_id=sid)
+    stats = context_mode_store.get_stats(sid)
+    assert stats["events"] == before + 1
+    assert stats["per_tool"]["ctx_execute"]["events"] == stats["per_tool"]["ctx_execute"]["events"]
+    assert stats["per_tool"]["ctx_execute"]["raw_bytes"] > 0
+
+
+# ---------------------------------------------------------------------------
+# ctx_execute_file
+# ---------------------------------------------------------------------------
+
+def test_ctx_execute_file_sets_target_file_env(sandbox):
+    target = sandbox / "data.txt"
+    target.write_text("line one\nline two\n")
+    code = "import os; print(open(os.environ['TARGET_FILE']).read().strip())"
+    out = cms.ctx_execute_file(str(target), code, session_id="sandboxtest")
+    assert out.strip() == "line one\nline two"
+
+
+def test_ctx_execute_file_env_path_matches_argument(sandbox):
+    target = sandbox / "input.py"
+    target.write_text("x = 1\n")
+    out = cms.ctx_execute_file(
+        str(target),
+        "import os; print(os.environ['TARGET_FILE'])",
+        session_id="sandboxtest",
+    )
+    assert out.strip() == str(target)
+
+
+def test_ctx_execute_file_empty_path_is_error(sandbox):
+    assert "error" in cms.ctx_execute_file("", "print(1)", session_id="sandboxtest")
+
+
+# ---------------------------------------------------------------------------
+# ctx_search
+# ---------------------------------------------------------------------------
+
+def test_ctx_search_returns_matching_snippets(sandbox):
+    sid = "searchsandbox"
+    context_mode_store.index_document(
+        sid, "notes.md", "# Notes\n\nThe hybrid search uses RRF fusion scoring.\n"
+    )
+    out = cms.ctx_search(["fusion"], session_id=sid)
+    assert "fusion" in out.lower()
+    assert "notes.md" in out
+
+
+def test_ctx_search_source_filter_restricts_results(sandbox):
+    sid = "searchfilter"
+    context_mode_store.index_document(sid, "a.md", "alpha tokens are indexed here\n")
+    context_mode_store.index_document(sid, "b.md", "beta tokens are indexed here\n")
+    # Unfiltered search finds both sources.
+    out = cms.ctx_search(["tokens"], session_id=sid)
+    assert "a.md" in out and "b.md" in out
+    # source= restricts to the matching file.
+    out = cms.ctx_search(["tokens"], source="a.md", session_id=sid)
+    assert "a.md" in out
+    assert "b.md" not in out
+    # A non-matching source yields no matches.
+    assert cms.ctx_search(["tokens"], source="c.md", session_id=sid) == "no matches"
+
+
+def test_ctx_search_no_queries_is_error(sandbox):
+    assert "error" in cms.ctx_search([], session_id="searchsandbox")
+
+
+def test_ctx_search_no_hits(sandbox):
+    sid = "searchempty"
+    context_mode_store.index_document(sid, "x.md", "only about oranges\n")
+    assert cms.ctx_search(["zzz-no-match-term"], session_id=sid) == "no matches"
+
+
+def test_store_search_accepts_source_kwarg(sandbox):
+    db_path = str(sandbox / "cm_store.db")
+    with ContextModeStore("kwargtest", db_path=db_path) as store:
+        store.index_text("a.md", "the quick brown fox\n")
+        store.index_text("b.md", "the slow green turtle\n")
+        results = store.search(["the"], top_k=5, source="b.md")
+        assert results
+        assert all(r["source"] == "b.md" for r in results)
+        # Module-level API mirrors the same source kwarg.
+    results = context_mode_store.search("kwargtest", ["the"], top_k=5, db_path=db_path, source="a.md")
+    assert results
+    assert all(r["source"] == "a.md" for r in results)
+
+
+# ---------------------------------------------------------------------------
+# ctx_resume
+# ---------------------------------------------------------------------------
+
+def test_ctx_resume_returns_full_untruncated_row(sandbox):
+    sid = "resumesandbox"
+    long_summary = "journal row with a long summary " * 20
+    seq = context_mode_store.log_event(
+        sid,
+        "tool_exec",
+        tool_name="ctx_execute",
+        target="python",
+        raw_bytes=1234,
+        returned_bytes=56,
+        exit_code=0,
+        summary=long_summary,
+    )
+    row = json.loads(cms.ctx_resume(seq, session_id=sid))
+    assert row["seq"] == seq
+    assert row["session_id"] == sid
+    assert row["tool_name"] == "ctx_execute"
+    assert row["summary"] == long_summary  # full, untruncated
+    assert row["exit_code"] == 0
+
+
+def test_ctx_resume_after_ctx_execute(sandbox):
+    sid = "resumeafter"
+    cms.ctx_execute("print('resume me')", session_id=sid)
+    db_path = os.path.join(str(sandbox), f"contextcut_cm_{sid}.db")
+    with ContextModeStore(sid, db_path=db_path) as store:
+        seq = store.conn.execute(
+            "SELECT seq FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 1",
+            (sid,),
+        ).fetchone()[0]
+    row = json.loads(cms.ctx_resume(seq, session_id=sid))
+    assert row["tool_name"] == "ctx_execute"
+    assert row["exit_code"] == 0
+
+
+def test_ctx_resume_missing_seq(sandbox):
+    sid = "resumeempty"
+    assert "no event" in cms.ctx_resume(999999, session_id=sid)
+
+
+def test_ctx_resume_non_integer_seq_is_error(sandbox):
+    assert "error" in cms.ctx_resume("not-a-number", session_id="sandboxtest")

@@ -1,0 +1,251 @@
+"""
+context_mode_sandbox.py — sandboxed execution + search tools for Context Mode.
+
+Built on top of ``context_mode_store.py`` (the local Context Mode store).
+Exposes four plain functions that ``agent_handler`` registers as LangChain tools:
+
+  * ``ctx_execute``      — run short filtering/analysis code (python3 -c /
+                           bash -c) in a subprocess inside the workspace,
+                           journaling the call to the Context Mode store.
+  * ``ctx_execute_file`` — ``ctx_execute`` with ``TARGET_FILE=<path>`` set in
+                           the child process environment.
+  * ``ctx_search``       — batch-query ``context_mode_store.search()`` and
+                           format the matching snippets.
+  * ``ctx_resume``       — retrieve the full untruncated journal row by ``seq``.
+"""
+
+import os
+import signal
+import subprocess
+import json
+from pathlib import Path
+
+import context_mode_store
+
+# Subprocess sandbox limits (overridable via env / monkeypatch in tests).
+SANDBOX_TIMEOUT_S = float(os.environ.get("CONTEXTCUT_SANDBOX_TIMEOUT", "30"))
+SANDBOX_OUTPUT_MAX_CHARS = int(
+    os.environ.get("CONTEXTCUT_SANDBOX_OUTPUT_MAX", "64000")
+)
+SANDBOX_STDERR_MAX_CHARS = int(
+    os.environ.get("CONTEXTCUT_SANDBOX_STDERR_MAX", "4000")
+)
+
+# Preload-related env vars stripped from the sandboxed child process so that
+# interactive/user-level interpreter hooks never leak into tool executions.
+_STRIPPED_ENV_KEYS = ("PYTHONSTARTUP", "NODE_OPTIONS")
+
+
+def _workspace_dir() -> Path:
+    """Return the directory sandboxed code executes in."""
+    raw = (
+        os.environ.get("CONTEXTCUT_AGENT_WORKSPACE")
+        or os.environ.get("CONTEXTCUT_OPENCODE_WORKSPACE")
+    )
+    if raw:
+        candidate = Path(raw).expanduser()
+        if candidate.is_dir():
+            return candidate.resolve()
+    return Path(__file__).resolve().parent
+
+
+def _sandbox_env(extra_env: dict | None = None) -> dict:
+    """Copy os.environ minus preload hooks, plus any caller-supplied overrides."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in _STRIPPED_ENV_KEYS
+    }
+    if extra_env:
+        env.update({str(k): str(v) for k, v in extra_env.items()})
+    return env
+
+
+def _truncate(text: str, limit: int) -> str:
+    if limit > 0 and len(text) > limit:
+        return text[:limit] + f"\n… [truncated at {limit:,} chars]"
+    return text
+
+
+def _kill_process_group(proc: subprocess.Popen) -> None:
+    """SIGKILL the child's whole process group (start_new_session => pgid=pid)."""
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _run_sandbox(argv: list, env: dict, timeout: float) -> tuple:
+    """Run *argv* in the workspace; returns ``(returncode, stdout, stderr)``.
+
+    Raises ``subprocess.TimeoutExpired`` after killing the process group.
+    """
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=str(_workspace_dir()),
+        env=env,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return proc.returncode, stdout or "", stderr or ""
+    except subprocess.TimeoutExpired:
+        _kill_process_group(proc)
+        try:
+            proc.communicate(timeout=5)
+        except Exception:
+            pass
+        raise
+
+
+def _execute(
+    code: str,
+    runtime: str,
+    intent: str,
+    session_id: str,
+    extra_env: dict | None = None,
+) -> str:
+    """Shared implementation behind ctx_execute / ctx_execute_file."""
+    if not code or not code.strip():
+        return "ctx_execute error: empty code"
+
+    runtime = str(runtime or "python").strip().lower()
+    if runtime in {"python", "python3"}:
+        argv = ["python3", "-c", code]
+    else:
+        # Anything else (bash, sh, node, …) runs through the shell interpreter.
+        argv = ["bash", "-c", code]
+
+    timeout = SANDBOX_TIMEOUT_S if SANDBOX_TIMEOUT_S > 0 else 30.0
+    env = _sandbox_env(extra_env)
+
+    try:
+        returncode, stdout, stderr = _run_sandbox(argv, env, timeout)
+    except subprocess.TimeoutExpired:
+        result = f"ctx_execute timed out after {timeout:g}s"
+        context_mode_store.log_event(
+            session_id,
+            "tool_exec",
+            tool_name="ctx_execute",
+            target=runtime,
+            summary=intent or result,
+            raw_bytes=len(code),
+            returned_bytes=len(result),
+            exit_code=None,
+        )
+        return result
+    except Exception as e:
+        return f"ctx_execute error: {e}"
+
+    out = _truncate((stdout or "").strip(), SANDBOX_OUTPUT_MAX_CHARS)
+    if returncode != 0:
+        err = _truncate((stderr or "").strip(), SANDBOX_STDERR_MAX_CHARS)
+        result = f"{out}\n[stderr]\n{err}" if out else f"[stderr]\n{err}"
+    else:
+        result = out or "(no output)"
+
+    context_mode_store.log_event(
+        session_id,
+        "tool_exec",
+        tool_name="ctx_execute",
+        target=runtime,
+        summary=intent or None,
+        raw_bytes=len(code),
+        returned_bytes=len(result),
+        exit_code=returncode,
+    )
+    return result
+
+
+def ctx_execute(
+    code: str,
+    runtime: str = "python",
+    intent: str = "",
+    session_id: str = "default",
+    env: dict | None = None,
+) -> str:
+    """
+    Run short filtering/analysis code in a sandboxed workspace subprocess.
+
+    `runtime` selects the interpreter: "python" (default) uses `python3 -c`,
+    anything else uses `bash -c`. Preload env vars (PYTHONSTARTUP,
+    NODE_OPTIONS) are stripped; the call is journaled to context_mode_store.
+    Optional `env` dict is merged into the sandboxed child environment.
+    """
+    return _execute(code, runtime, intent, session_id, extra_env=env)
+
+
+def ctx_execute_file(
+    path: str,
+    code: str,
+    intent: str = "",
+    session_id: str = "default",
+) -> str:
+    """
+    Execute `code` (python3) with `TARGET_FILE=<path>` set in the child env.
+    """
+    if not path or not str(path).strip():
+        return "ctx_execute_file error: empty path"
+    return ctx_execute(
+        code,
+        runtime="python",
+        intent=intent,
+        session_id=session_id,
+        env={"TARGET_FILE": str(path)},
+    )
+
+
+def ctx_search(
+    queries: list[str],
+    source: str = None,
+    session_id: str = "default",
+) -> str:
+    """
+    Batch-query the Context Mode knowledge store and format matching snippets.
+    """
+    if not queries:
+        return "ctx_search error: no queries provided"
+    try:
+        results = context_mode_store.search(session_id, queries, top_k=5, source=source)
+    except Exception as e:
+        return f"ctx_search error: {e}"
+
+    context_mode_store.log_event(
+        session_id,
+        "search",
+        tool_name="ctx_search",
+        target=source or None,
+        summary="; ".join(str(q) for q in queries)[:400],
+        raw_bytes=sum(len(str(q)) for q in queries),
+        returned_bytes=sum(len(r.get("snippet", "")) for r in results),
+    )
+
+    if not results:
+        return "no matches"
+    lines = []
+    for r in results:
+        lines.append(
+            f"[{r.get('score', 0):.4f}] {r.get('source', '')} — {r.get('title', '')}\n"
+            f"{r.get('snippet', '')}"
+        )
+    return "\n\n".join(lines)
+
+
+def ctx_resume(seq: int, session_id: str = "default") -> str:
+    """
+    Retrieve the full untruncated Context Mode journal row by sequence number.
+    """
+    try:
+        seq = int(seq)
+    except (TypeError, ValueError):
+        return "ctx_resume error: seq must be an integer"
+    row = context_mode_store.get_event(session_id, seq)
+    if row is None:
+        return f"ctx_resume: no event with seq={seq}"
+    return json.dumps(row, indent=2, default=str)
