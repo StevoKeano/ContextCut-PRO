@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blue-Sky New App Guide — ContextCut orchestrator.py</title>
+  <style>
+    :root {
+      --bg: #0c120f;
+      --surface: #131d18;
+      --surface-2: #192620;
+      --text: #e6efe9;
+      --muted: #9eb3a7;
+      --accent: #4ad295;
+      --accent-amber: #f2b84b;
+      --border: #26382f;
+      --code-bg: #080c0a;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 2rem 1.25rem 4rem;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.25rem;
+      margin-bottom: 2rem;
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: rgba(74, 210, 149, 0.12);
+      border: 1px solid rgba(74, 210, 149, 0.3);
+      padding: 0.25rem 0.6rem;
+      border-radius: 999px;
+      margin-bottom: 0.6rem;
+    }
+
+    h1 {
+      margin: 0 0 0.4rem;
+      font-size: 1.85rem;
+      line-height: 1.25;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.4rem 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+
+    h2 {
+      margin: 0 0 0.75rem;
+      font-size: 1.25rem;
+      color: var(--accent);
+    }
+
+    h3 {
+      margin: 1.1rem 0 0.45rem;
+      font-size: 1.02rem;
+      color: var(--accent-amber);
+    }
+
+    p {
+      margin: 0.45rem 0 0.85rem;
+    }
+
+    ul, ol {
+      margin: 0.4rem 0 0.9rem;
+      padding-left: 1.4rem;
+    }
+
+    li {
+      margin-bottom: 0.4rem;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+      background: var(--surface-2);
+      color: #bcebd6;
+      padding: 0.12rem 0.35rem;
+      border-radius: 4px;
+    }
+
+    pre {
+      margin: 0.6rem 0 1rem;
+      padding: 0.95rem 1.1rem;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.86rem;
+      line-height: 1.5;
+      color: #d9efe4;
+    }
+
+    .callout {
+      border-left: 3px solid var(--accent-amber);
+      background: rgba(242, 184, 75, 0.08);
+      padding: 0.75rem 1rem;
+      border-radius: 0 6px 6px 0;
+      color: var(--text);
+      margin-top: 0.75rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="badge">ContextCut PRO · Workflow Playbook</div>
+      <h1>Blue-Sky a New App with <code>orchestrator.py</code></h1>
+      <p class="subtitle">
+        How to structure input files, milestone specs, and bounded step runs on <code>openclaw</code> against
+        <code>qwen3.8-flash-next-iq3_s</code> via <code>http://127.0.0.1:18788/v1</code>, and how to restart cleanly after hitting <code>max_steps</code>.
+      </p>
+    </header>
+
+    <section>
+      <h2>1. Prepare a Clean Git Repo &amp; <code>spec.md</code></h2>
+      <p>
+        Break blue-sky work into <strong>3 to 5 small, self-contained milestones</strong> rather than one monolithic prompt, and start from a clean Git commit so working progress can be checkpointed or bad edits reverted cleanly.
+      </p>
+      <pre><code>mkdir -p ~/dev/&lt;new-app&gt; &amp;&amp; cd ~/dev/&lt;new-app&gt;
+git init
+# Create initial package.json, README, or scaffold files, then commit baseline:
+git add -A &amp;&amp; git commit -m "chore: initial blue-sky baseline"</code></pre>
+
+      <h3>Structure of <code>~/dev/&lt;new-app&gt;/spec.md</code></h3>
+      <ul>
+        <li><strong>Architecture &amp; Invariants:</strong> Target directory, runtime/test command (such as <code>npm test</code> or <code>pytest -q</code>), dependency rules, and explicit non-goals.</li>
+        <li><strong>Numbered Milestones:</strong> Focused slices (data/core logic + unit tests, integration/API/relay + tests, UI/CLI + smoke tests).</li>
+        <li><strong>Verification Bar:</strong> Exact test command and requirement for zero failures and no leftover <code>.bak</code> files.</li>
+      </ul>
+
+      <pre><code>cat &lt;&lt; 'EOF' &gt; ~/dev/&lt;new-app&gt;/spec.md
+# &lt;App Name&gt; Specification
+
+## 1. Architecture &amp; Invariants
+- Target directory: `~/dev/&lt;new-app&gt;`
+- Runtime &amp; test command: `&lt;npm test or pytest -q&gt;`
+- Keep modules modular, write tests first where practical, and leave no `.bak` files.
+
+## 2. Milestones
+### Milestone 1: Core Model &amp; Logic + Unit Tests
+- Write unit tests first, then implement core logic.
+
+### Milestone 2: Integration / Relay / CLI + Tests
+- Connect core logic to interfaces/endpoints and add tests.
+
+### Milestone 3: UI / Entrypoint + Smoke Tests
+- Build user-facing layer and verify full suite passes.
+
+## 3. Verification Bar
+- Run `&lt;npm test or pytest -q&gt;` and confirm 100% pass rate with 0 failures.
+EOF</code></pre>
+    </section>
+
+    <section>
+      <h2>2. Launch the Initial Blue-Sky Run</h2>
+      <p>
+        Use bounded step budgets (<code>--implementer-max-steps 40</code>, <code>--verifier-max-steps 8</code>) and <code>--ctx-limit 24576</code> so turns stay responsive and avoid runaway loops.
+      </p>
+      <pre><code>cd ~/dev/&lt;new-app&gt; &amp;&amp; ~/contextcut/venv/bin/python ~/dev/ContextCut-PRO/orchestrator.py \
+  --workspace ~/dev/&lt;new-app&gt; \
+  --prompt-file ~/dev/&lt;new-app&gt;/spec.md \
+  --base-url http://127.0.0.1:18788/v1 \
+  --api-key local \
+  --implementer-model qwen3.8-flash-next-iq3_s \
+  --verifier-model qwen3.8-flash-next-iq3_s \
+  --check-command "&lt;npm test or pytest -q&gt;" \
+  --implementer-max-steps 40 \
+  --verifier-max-steps 8 \
+  --ctx-limit 24576 \
+  --no-tts-live \
+  --no-tts-announce \
+  --allow-dirty \
+  --allow-running</code></pre>
+    </section>
+
+    <section>
+      <h2>3. Precise Restart Sequence After <code>max_steps</code> or Failure</h2>
+      <ol>
+        <li>
+          <strong>Scrub backup files and inspect working tree changes:</strong>
+          <pre><code>cd ~/dev/&lt;new-app&gt;
+find . -maxdepth 3 -name "*.bak*" -delete
+git status -s
+git diff --stat</code></pre>
+        </li>
+        <li>
+          <strong>Run the test suite to check passing vs. failing tests:</strong>
+          <pre><code>&lt;npm test or pytest -q&gt;</code></pre>
+        </li>
+        <li>
+          <strong>Checkpoint green work in Git (or discard broken edits):</strong>
+          <pre><code># If a milestone or test batch is green, commit it as the new baseline:
+git add -A &amp;&amp; git commit -m "feat: complete milestone N"
+
+# Or, if edits are broken and you want a clean slate from HEAD:
+git checkout -- . &amp;&amp; git clean -fd</code></pre>
+        </li>
+        <li>
+          <strong>Scope the next prompt strictly to remaining work:</strong>
+          <p>
+            Update <code>spec.md</code> (marking finished milestones as <code>DONE — do not modify</code>) or pass a scoped <code>--prompt</code> naming only the remaining files or failing tests so the implementer does not waste turns re-reading completed code.
+          </p>
+        </li>
+        <li>
+          <strong>Re-run <code>orchestrator.py</code> from the clean baseline:</strong>
+          <pre><code>cd ~/dev/&lt;new-app&gt; &amp;&amp; ~/contextcut/venv/bin/python ~/dev/ContextCut-PRO/orchestrator.py \
+  --workspace ~/dev/&lt;new-app&gt; \
+  --prompt "Complete only the remaining milestone(s) in spec.md (do not modify completed milestones) and make &lt;npm test or pytest -q&gt; pass with 0 failures. Do not leave .bak files." \
+  --base-url http://127.0.0.1:18788/v1 \
+  --api-key local \
+  --implementer-model qwen3.8-flash-next-iq3_s \
+  --verifier-model qwen3.8-flash-next-iq3_s \
+  --check-command "&lt;npm test or pytest -q&gt;" \
+  --implementer-max-steps 35 \
+  --verifier-max-steps 8 \
+  --ctx-limit 24576 \
+  --no-tts-live \
+  --no-tts-announce \
+  --allow-dirty \
+  --allow-running</code></pre>
+        </li>
+      </ol>
+      <div class="callout">
+        <strong>Rule of thumb:</strong> Commit every green milestone in Git before starting the next run. If a run stalls or hits <code>max_steps</code>, committing finished work preserves progress and keeps each subsequent run focused.
+      </div>
+    </section>
+  </div>
+</body>
+</html>
