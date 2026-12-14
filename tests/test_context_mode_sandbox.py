@@ -257,4 +257,76 @@ def test_ctx_resume_falls_back_to_content_block(sandbox):
     out = cms.ctx_resume(chunk_id, session_id=sid)
     row = json.loads(out)
     assert row["chunk_id"] == chunk_id
-    assert row["content"].strip() == "recoverable chunk content"
+    assert row["content"].strip() == "recoverable chunk content"# ---------------------------------------------------------------------------
+# intercept_tool_output — Stage 2b required tests (M3)
+# ---------------------------------------------------------------------------
+
+def test_intercept_50kb_pytest_log(sandbox):
+    """A 50 KB simulated pytest failure output is indexed via intercept_tool_output.
+
+    The returned text must be under 2,500 bytes, contain ``indexed as source=``,
+    and ``ctx_search`` must retrieve the exact failing assertion.
+    """
+    failing_line = "E   AssertionError: assert 1 == 2"
+    filler_line = "DEBUG filler line to pad the pytest output toward fifty kilobytes"
+    header_lines = [
+        "============================= test session starts ==============================",
+        "platform linux -- Python 3.12.0, pytest-8.0.0",
+        "collected 1 item",
+        "",
+        "=================================== FAILURES ===================================",
+        "________________________________ test_example __________________________________",
+        "",
+        "    def test_example():",
+        "        assert 1 == 2",
+        failing_line,
+        "",
+    ]
+    filler = [f"{filler_line} {i}" for i in range(1200)]
+    footer = [
+        "",
+        "=========================== short test summary info ============================",
+        "FAILED test_example.py::test_example - AssertionError: assert 1 == 2",
+        "========================= 1 failed in 0.05s =========================",
+    ]
+    raw_output = "\n".join(header_lines + filler + footer)
+    # Sanity: the simulated pytest log really is over 50 KB.
+    assert len(raw_output.encode("utf-8")) > 50 * 1024
+
+    session_id = "test_50k"
+    result = cms.intercept_tool_output(
+        "shell_exec", raw_output, session_id=session_id
+    )
+    # The returned text is under the 2,500-byte snippet budget.
+    assert len(result.encode("utf-8")) < 2500
+    # The truncation directive references the indexed source.
+    assert "indexed as source=" in result
+
+    # ctx_search retrieves the exact failing assertion from the indexed output.
+    search_result = cms.ctx_search(["assert 1 == 2"], session_id=session_id)
+    assert "assert 1 == 2" in search_result
+
+
+def test_intercept_read_file_output_cap(sandbox):
+    """A >16,384-byte read_file output returns the OUTPUT_CAP directive.
+
+    The cap is bypassed when line_range=True.
+    """
+    line = "x" * 100
+    raw_output = "\n".join([line] * 200)  # ~20,200 bytes
+    assert len(raw_output.encode("utf-8")) > 16384
+
+    # line_range=False: the OUTPUT_CAP directive is returned.
+    result = cms.intercept_tool_output(
+        "read_file", raw_output, line_range=False
+    )
+    assert "OUTPUT_CAP" in result
+    assert str(cms.OUTPUT_CAP) in result
+
+    # line_range=True: the OUTPUT_CAP guard is bypassed; the full text is
+    # returned (still under the 4 KB replace trigger? no—over it, so it is
+    # indexed), but the directive itself must not appear.
+    result_range = cms.intercept_tool_output(
+        "read_file", raw_output, line_range=True
+    )
+    assert "OUTPUT_CAP" not in result_range

@@ -10606,8 +10606,14 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     _shell_is_safe,
                     CheckpointManager,
                     SystemMessage,
+                    set_active_session_id,
                 )
                 from langchain_core.messages import AIMessage, HumanMessage
+
+                # Live agent tool execution loop: record the session id so
+                # clamp_tool_output_message routes large tool outputs through
+                # context_mode_sandbox.intercept_tool_output.
+                set_active_session_id(sid)
 
                 # ── Task ID & Resume ────────────────────────────────────────────
                 ckpt_mgr = CheckpointManager()

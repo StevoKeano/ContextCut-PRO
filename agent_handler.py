@@ -241,6 +241,25 @@ def clamp_tool_output(text: str, limit: int) -> str:
     return text[:head] + marker + text[-tail:]
 
 
+_ACTIVE_SESSION_ID: str | None = None
+
+
+def set_active_session_id(session_id: str | None) -> None:
+    """Record the live agent session id for tool-output interception.
+
+    The live agent tool execution loop calls this before running an agent so
+    that ``clamp_tool_output_message`` can route large tool outputs through
+    ``context_mode_sandbox.intercept_tool_output``. Passing ``None`` clears it.
+    """
+    global _ACTIVE_SESSION_ID
+    _ACTIVE_SESSION_ID = session_id
+
+
+def get_active_session_id() -> str | None:
+    """Return the session id recorded by :func:`set_active_session_id`."""
+    return _ACTIVE_SESSION_ID
+
+
 def clamp_tool_output_message(tool_name: str | None, text: str, session_id: str | None = None) -> str:
     """Clamp a ToolMessage string, capping read_file/shell_exec at 2,500 chars."""
     # Context Mode interception: large tool outputs are indexed in full and
@@ -4088,7 +4107,9 @@ if AgentMiddleware is not None:
         @staticmethod
         def _clamp_result(result):
             if isinstance(result, ToolMessage) and isinstance(result.content, str):
-                clamped = clamp_tool_output_message(result.name, result.content)
+                clamped = clamp_tool_output_message(
+                    result.name, result.content, get_active_session_id()
+                )
                 if clamped != result.content:
                     result = result.model_copy(update={"content": clamped})
             return result
