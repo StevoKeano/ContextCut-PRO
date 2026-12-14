@@ -87,6 +87,7 @@ Rules:
 9. When finished, give a concise summary: what changed, which commands passed/failed, and any follow-ups.
 10. Do not ask the user for permission; the harness runs non-interactively.
 11. For web/UI deliverables, make initialization run on DOMContentLoaded (or at the end of the script) and wire every interactive control (addEventListener, onclick, or data-command) before finishing.
+12. For files >300 lines, prefer read_file(start_line=..., end_line=...) over multi-step python3 -c line-slicing loops; use the symbol outline to locate targets.
 """
 
 
@@ -435,6 +436,16 @@ def _trim_messages(messages: list[dict], ctx_limit: int) -> None:
                 break
 
 
+def _compact_tool_history(messages: list[dict], max_chars: int = 400) -> None:
+    """Shrink older tool outputs to reduce context bloat before an empty-response retry."""
+    for index, item in enumerate(messages[:-4]):
+        if item.get("role") != "tool":
+            continue
+        content = item.get("content")
+        if isinstance(content, str) and len(content) > max_chars:
+            item["content"] = content[:max_chars] + f"\n… [compacted {len(content) - max_chars} chars]"
+
+
 def _create_with_retry(
     client: Any,
     *,
@@ -667,6 +678,8 @@ def run_task(
     empty_retry_pending = False
     textual_tool_retries = 0
     previous_effort = ""
+    read_only_streak = 0
+    budget_warning_sent = False
 
     while True:
         if steps >= max_steps:
@@ -780,12 +793,12 @@ def run_task(
                 and not messages[-1].get("tool_calls")
             ):
                 messages.pop()
+            _compact_tool_history(messages, max_chars=400)
             messages.append(
                 {
                     "role": "user",
                     "content": (
-                        "Your previous response was empty. Continue the task now: "
-                        "call a tool or provide the final summary."
+                        "Your previous response was empty. Output a single tool call now to apply the next edit or run pytest."
                     ),
                 }
             )
@@ -794,6 +807,8 @@ def run_task(
             log.save_messages(messages)
             continue
 
+        step_mutated = False
+        step_read_only = 0
         for call in tool_calls:
             name = call.function.name
             raw_arguments = call.function.arguments or "{}"
@@ -810,11 +825,25 @@ def run_task(
             failed = _tool_result_failed(name, result)
             if failed:
                 failure_seen = True
-            elif name in {"write_file", "edit_file", "append_file"}:
+            mutation = name in {"write_file", "edit_file", "append_file", "copy_file", "move_file", "delete_file"}
+            if mutation and not failed:
                 last_mutation_step = steps
                 verified_since_mutation = False
+                step_mutated = True
             elif name == "run_command":
+                cmd = str((arguments or {}).get("command") or "")
+                is_inspection = bool(re.match(
+                    r"^\s*(ls|pwd|stat|file|wc|du|diff|jq|sha256sum|git\s+(?:status|diff|log|show|branch|rev-parse|ls-files|blame)|python3?\s+-c|python3?\s+-m\s+py_compile)\b",
+                    cmd,
+                ))
+                if is_inspection:
+                    step_read_only += 1
+                else:
+                    # tests/checks are active work; reset streak so we don't nag during verification
+                    step_mutated = True
                 verified_since_mutation = True
+            elif name in {"read_file", "list_dir", "glob", "grep", "git_status", "git_diff"}:
+                step_read_only += 1
             result = _clip(result)
             messages.append(
                 {"role": "tool", "tool_call_id": call.id, "content": result}
@@ -830,6 +859,25 @@ def run_task(
                 result=result[:3000],
                 failed=failed,
             )
+
+        if step_mutated:
+            read_only_streak = 0
+            budget_warning_sent = False
+        else:
+            read_only_streak += step_read_only
+
+        if read_only_streak >= 6 and not budget_warning_sent:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "BUDGET WARNING: You have used 6 consecutive inspection steps. "
+                        "Immediately apply your code changes using edit_file/write_file before running further reads."
+                    ),
+                }
+            )
+            budget_warning_sent = True
+            log.event(type="budget_warning", step=steps, read_only_streak=read_only_streak)
 
         if (
             last_mutation_step

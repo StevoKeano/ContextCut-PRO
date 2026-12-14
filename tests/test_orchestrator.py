@@ -725,9 +725,10 @@ def test_run_cycle_gate_fails_when_implementer_errors_and_citations_invalid(tmp_
     checks = {check["name"]: check for check in report["checks"]}
     assert checks["implementer_done"]["passed"] is False
     assert checks["implementer_changed_workspace"]["passed"] is False
-    assert checks["verifier_evidence_valid"]["passed"] is False
+    # deterministic fast-fail skips expensive LLM verifier
+    assert report["verifier"]["status"] == "skipped-fast-fail"
     assert report["gate"]["passed"] is False
-    assert any("implementer" in failure for failure in report["gate"]["failures"])
+    assert any("implementer" in failure.lower() or "check " in failure.lower() for failure in report["gate"]["failures"])
 
 
 def test_web_app_check_flags_uninvoked_init_and_unwired_buttons(tmp_path):

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -41,6 +43,170 @@ def run_check_command(check_cmd: str, workspace: Path) -> tuple[bool, str]:
     return proc.returncode == 0, combined
 
 
+_FAILED_RE = re.compile(r"^FAILED\s+(\S+)\s+-\s+(\w+(?:::\w+)*):\s*(.+)$", re.MULTILINE)
+_TRACE_FILE_RE = re.compile(r'^(?:>?\s*)File "([^"]+)", line (\d+), in .+$', re.MULTILINE)
+_ERR_LINE_RE = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception)):\s*(.+)$", re.MULTILINE)
+_SIG_RE = re.compile(r"^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)", re.MULTILINE)
+
+
+def parse_failed_tests(output: str) -> list[dict[str, str]]:
+    failures: list[dict[str, str]] = []
+    for m in _FAILED_RE.finditer(output or ""):
+        nodeid, exc_type, msg = m.group(1), m.group(2), m.group(3).strip()
+        test_file = nodeid.split("::", 1)[0]
+        # find nearest traceback frame in same test file
+        frame_file, frame_line = "", ""
+        for fm in _TRACE_FILE_RE.finditer(output):
+            fpath, ln = fm.group(1), fm.group(2)
+            if test_file and (fpath.endswith(test_file) or test_file.endswith(Path(fpath).name)):
+                frame_file, frame_line = fpath, ln
+        if not frame_file:
+            frames = list(_TRACE_FILE_RE.finditer(output))
+            if frames:
+                frame_file, frame_line = frames[-1].group(1), frames[-1].group(2)
+        failures.append({
+            "nodeid": nodeid,
+            "exception": exc_type,
+            "message": msg,
+            "test_file": test_file,
+            "file": frame_file,
+            "line": frame_line,
+        })
+    return failures
+
+
+def parse_error_locations(output: str) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for m in _ERR_LINE_RE.finditer(output or ""):
+        exc, msg = m.group(1), m.group(2).strip()
+        if exc not in {"UnboundLocalError", "ImportError", "NameError", "ModuleNotFoundError"}:
+            continue
+        # find the traceback frame closest before this error
+        err_pos = m.start()
+        frame_file, frame_line = "", ""
+        for fm in _TRACE_FILE_RE.finditer(output[:err_pos]):
+            frame_file, frame_line = fm.group(1), fm.group(2)
+        out.append({"exception": exc, "message": msg, "file": frame_file, "line": frame_line})
+    # dedupe preserving order
+    seen: set[tuple[str, str, str]] = set()
+    uniq = []
+    for item in out:
+        key = (item["exception"], item["file"], item["line"])
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(item)
+    return uniq
+
+
+def extract_signature_drifts(workspace: Path, failures: list[dict[str, str]]) -> list[str]:
+    diff_proc = run_cmd(["git", "diff", "--unified=3", "--", "*.py"], workspace)
+    diff = diff_proc.stdout or ""
+    if not diff:
+        return []
+    changed_funcs: list[tuple[str, str, str]] = []  # (name, old_sig, new_sig)
+    # collect removed/added defs
+    removed: dict[str, str] = {}
+    added: dict[str, str] = {}
+    for line in diff.splitlines():
+        if line.startswith("---") or line.startswith("+++"):
+            continue
+        if line.startswith("-"):
+            m = _SIG_RE.match(line[1:])
+            if m:
+                removed[m.group(1)] = m.group(2).strip()
+        elif line.startswith("+"):
+            m = _SIG_RE.match(line[1:])
+            if m:
+                added[m.group(1)] = m.group(2).strip()
+    for name, new_sig in added.items():
+        old_sig = removed.get(name)
+        if old_sig is not None and old_sig != new_sig:
+            changed_funcs.append((name, old_sig, new_sig))
+    if not changed_funcs:
+        return []
+
+    warnings: list[str] = []
+    failing_test_files = {f["test_file"] for f in failures if f.get("test_file", "").startswith("tests/")}
+    for name, old_sig, new_sig in changed_funcs:
+        call_sites: list[str] = []
+        for tf in sorted(failing_test_files):
+            tp = workspace / tf
+            if not tp.is_file():
+                continue
+            try:
+                text = tp.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for i, line in enumerate(text.splitlines(), 1):
+                if re.search(rf"\b{name}\s*\(", line):
+                    call_sites.append(f"{tf}:{i}")
+                    if len(call_sites) >= 5:
+                        break
+            if len(call_sites) >= 5:
+                break
+        target = ", ".join(call_sites) if call_sites else "failing tests"
+        warnings.append(
+            f"SIGNATURE MISMATCH RISK: {name}({old_sig}) -> {name}({new_sig}) changed in git diff; "
+            f"preserve existing positional parameter order for callers in {target}."
+        )
+    return warnings
+
+
+def build_failure_triage_packet(
+    inspection: dict[str, Any],
+    check_output: str,
+    workspace: Path,
+) -> str:
+    failures = parse_failed_tests(check_output)
+    errors = parse_error_locations(check_output)
+    lines: list[str] = ["## Failure Triage Packet (deterministic)"]
+
+    if failures:
+        lines.append("### Exact Pytest Failures")
+        for f in failures[:12]:
+            loc = f"{f['file']}:{f['line']}" if f.get("file") and f.get("line") else (f.get("file") or "unknown-location")
+            lines.append(f"- FAILED {f['nodeid']} - {f['exception']}: {f['message']} (top frame: {loc})")
+    else:
+        lines.append("### Exact Pytest Failures")
+        lines.append("- (none parsed from check output)")
+
+    root_causes = [e for e in errors if e["exception"] in {"UnboundLocalError", "ImportError", "NameError", "ModuleNotFoundError"}]
+    if root_causes:
+        lines.append("### Root Cause Hints")
+        for e in root_causes[:8]:
+            loc = f"{e['file']}:{e['line']}" if e.get("file") and e.get("line") else "unknown-location"
+            if e["exception"] in {"UnboundLocalError", "NameError"}:
+                lines.append(
+                    f"- ROOT CAUSE DETECTED: {loc} raises {e['exception']}: {e['message']}. "
+                    f"Move the import/definition above line {e['line'] or 'the failing line'} or fix scope ordering."
+                )
+            else:
+                lines.append(f"- ROOT CAUSE DETECTED: {loc} raises {e['exception']}: {e['message']}. Fix import path/order or missing dependency.")
+
+    sig_warnings = extract_signature_drifts(workspace, failures)
+    if sig_warnings:
+        lines.append("### Signature Drift")
+        for w in sig_warnings[:8]:
+            lines.append(f"- {w}")
+
+    # zero-change escalation
+    insp_failures = inspection.get("failures") or []
+    zero_change = any("implementer_changed_workspace" in str(f) or "changed 0 files" in str(f).lower() for f in insp_failures)
+    if not zero_change:
+        # also detect from changed_files
+        changed = inspection.get("changed_files") or []
+        overall = str(inspection.get("overall") or "")
+        if not changed and overall in {"fail", "incomplete", "error"}:
+            # heuristic: no changed files reported
+            zero_change = True
+    if zero_change:
+        lines.append("### Zero-Change Escalation")
+        lines.append("- ZERO-CHANGE DETECTED: previous attempt modified 0 files. Skip exploratory preamble and edit the target file within your first 3 steps.")
+
+    return "\n".join(lines)
+
+
 def current_branch(workspace: Path) -> str:
     proc = run_cmd(["git", "rev-parse", "--abbrev-ref", "HEAD"], workspace)
     branch = (proc.stdout or "").strip()
@@ -50,6 +216,152 @@ def current_branch(workspace: Path) -> str:
 def has_uncommitted_changes(workspace: Path) -> bool:
     proc = run_cmd(["git", "status", "--porcelain"], workspace)
     return proc.returncode == 0 and bool((proc.stdout or "").strip())
+
+
+def ensure_workspace_hygiene(workspace: Path) -> None:
+    git_dir = workspace / ".git"
+    if not git_dir.exists():
+        return
+    # Ensure .orchestrator is ignored
+    gi = workspace / ".gitignore"
+    try:
+        content = gi.read_text(encoding="utf-8") if gi.is_file() else ""
+    except OSError:
+        content = ""
+    if ".orchestrator/" not in content.splitlines() and ".orchestrator" not in content.splitlines():
+        with gi.open("a", encoding="utf-8") as fh:
+            if content and not content.endswith("\n"):
+                fh.write("\n")
+            fh.write(".orchestrator/\n")
+    # Remove stale scratch artifacts but preserve other .orchestrator tracking
+    scratch = workspace / ".orchestrator" / "scratch"
+    if scratch.exists():
+        shutil.rmtree(scratch, ignore_errors=True)
+    ensure_conftest_isolation(workspace)
+
+
+def ensure_conftest_isolation(workspace: Path) -> str | None:
+    """Ensure tests/conftest.py resets process-wide session state between tests."""
+    conftest = workspace / "tests" / "conftest.py"
+    if not conftest.is_file():
+        return None
+    try:
+        text = conftest.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if "set_active_session_id" not in text:
+        return None
+    if "set_active_session_id(None)" in text:
+        return None
+    # Add a safe autouse fixture reset if missing.
+    addition = (
+        "\n\nimport pytest\n\n"
+        "@pytest.fixture(autouse=True)\n"
+        "def _reset_active_session_id():\n"
+        "    try:\n"
+        "        from app import set_active_session_id\n"
+        "    except Exception:\n"
+        "        yield\n"
+        "        return\n"
+        "    set_active_session_id(None)\n"
+        "    yield\n"
+        "    set_active_session_id(None)\n"
+    )
+    # avoid duplicate pytest import issues crudely
+    if "import pytest" in text:
+        addition = (
+            "\n\n@pytest.fixture(autouse=True)\n"
+            "def _reset_active_session_id():\n"
+            "    try:\n"
+            "        from app import set_active_session_id\n"
+            "    except Exception:\n"
+            "        yield\n"
+            "        return\n"
+            "    set_active_session_id(None)\n"
+            "    yield\n"
+            "    set_active_session_id(None)\n"
+        )
+    conftest.write_text(text.rstrip() + addition, encoding="utf-8")
+    return "patched tests/conftest.py to reset set_active_session_id(None) between tests"
+
+
+def clean_untracked_temp_artifacts(workspace: Path) -> list[str]:
+    proc = run_cmd(["git", "status", "--porcelain"], workspace)
+    removed: list[str] = []
+    if proc.returncode != 0:
+        return removed
+    for line in (proc.stdout or "").splitlines():
+        if not line.startswith("?? "):
+            continue
+        rel = line[3:].strip()
+        if not rel or "/" in rel.rstrip("/"):
+            continue
+        p = workspace / rel
+        if not p.is_file():
+            continue
+        name = p.name
+        # root-level suspicious binary/temp artifacts (no extension, or common junk) but never source files
+        if name in {".orchestrator"}:
+            continue
+        suspicious = (
+            (("." not in name) and name not in {"Makefile", "Dockerfile", "LICENSE", "README"})
+            or name.endswith((".db", ".sqlite", ".sqlite3", ".tmp", ".bak"))
+        )
+        if not suspicious:
+            continue
+        # avoid deleting obvious project files
+        if name.endswith((".py", ".md", ".txt", ".toml", ".json", ".yaml", ".yml", ".cfg", ".ini", ".sh")):
+            continue
+        try:
+            # small heuristic: binary or sqlite header
+            data = p.read_bytes()[:32]
+            is_binary = b"\x00" in data or data.startswith(b"SQLite format 3")
+            is_nameless = "." not in name
+            if is_binary or is_nameless or name.endswith((".db", ".sqlite", ".sqlite3", ".tmp")):
+                p.unlink(missing_ok=True)
+                removed.append(rel)
+        except OSError:
+            continue
+    return removed
+
+
+def pytest_failure_count(output: str) -> int:
+    # count FAILED lines; fallback to summary "N failed"
+    fails = len(re.findall(r"^FAILED\s+\S+", output or "", re.MULTILINE))
+    if fails:
+        return fails
+    m = re.search(r"(\d+)\s+failed", output or "")
+    return int(m.group(1)) if m else 0
+
+
+def maybe_rollback_regression(workspace: Path, baseline_failures: int | None, current_output: str) -> str | None:
+    if baseline_failures is None:
+        return None
+    current = pytest_failure_count(current_output)
+    if current > baseline_failures + 5:
+        run_cmd(["git", "checkout", "--", "."], workspace)
+        # remove untracked python cruft from broken attempt but keep untracked tests? safest: remove only non-test untracked py files
+        proc = run_cmd(["git", "status", "--porcelain"], workspace)
+        for line in (proc.stdout or "").splitlines():
+            if not line.startswith("?? "):
+                continue
+            rel = line[3:].strip()
+            if rel.startswith("tests/"):
+                continue
+            p = workspace / rel
+            if p.is_file() and p.suffix in {".py", ".pyc"}:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+        return f"Rolled back workspace (pytest failures {baseline_failures} -> {current}, regression > 5)."
+    return None
+
+
+def run_on_all_pass(cmd: str, workspace: Path) -> tuple[bool, str]:
+    proc = subprocess.run(cmd, cwd=str(workspace), shell=True, text=True, capture_output=True)
+    out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+    return proc.returncode == 0, out[-3000:]
 
 
 def commit_and_push(
@@ -188,10 +500,18 @@ def write_retry_prompt(
 
     clipped_check = check_output[-3000:] if len(check_output) > 3000 else check_output
     safe_check = (clipped_check or "(no check output)").replace("```", "'''")
+    triage = build_failure_triage_packet(inspection, check_output, workspace)
+    zero_change = "ZERO-CHANGE DETECTED" in triage
+    preamble = (
+        "ZERO-CHANGE ESCALATION: Skip exploratory preamble. Edit the target file within your first 3 steps.\n\n"
+        if zero_change else ""
+    )
 
     retry_text = (
         f"# Retry Pass {attempt} (Previous Run: {inspection.get('run_id') or 'unknown'})\n\n"
+        f"{preamble}"
         "Address the unresolved failures below while preserving all working code and keeping tests intact.\n\n"
+        f"{triage}\n\n"
         f"## Unresolved Gate / Orchestration Issues\n{failure_lines}\n\n"
         f"## Current Git Status\n{git_status_summary}\n\n"
         f"## Latest Check Output\n{safe_check}\n\n"
@@ -267,6 +587,7 @@ def main() -> int:
     parser.add_argument("--no-push", action="store_true", help="Commit locally without pushing to origin")
     parser.add_argument("--branch", default=None, help="Target git branch for push (defaults to current branch)")
     parser.add_argument("--commit-prefix", default="chore(orch)", help="Commit message prefix")
+    parser.add_argument("--on-all-pass-cmd", default=None, help="Shell command to run after a verified pass+push (e.g. sync/restart)")
     args = parser.parse_args()
 
     workspace = Path(args.workspace).resolve()
@@ -278,9 +599,17 @@ def main() -> int:
 
     active_prompt_path = original_prompt_path
     last_check_output = ""
+    baseline_failures: int | None = None
+
+    # baseline pytest failure count (best-effort)
+    base_ok, base_out = run_check_command(args.check_command, workspace)
+    if not base_ok:
+        baseline_failures = pytest_failure_count(base_out)
 
     for attempt in range(1, args.max_runs + 1):
         print(f"\n=== orch_manager attempt {attempt}/{args.max_runs} ({workspace.name}) ===")
+        if attempt == 1:
+            ensure_workspace_hygiene(workspace)
         clean_backups(workspace, keep_files={retry_prompt_path})
 
         started_ts = datetime.now().timestamp()
@@ -302,6 +631,9 @@ def main() -> int:
         print(f"[check] `{args.check_command}` -> {'PASS' if checks_ok else 'FAIL'}")
 
         if info["passed"] and checks_ok:
+            removed = clean_untracked_temp_artifacts(workspace)
+            if removed:
+                print(f"[hygiene] removed temp artifacts before commit: {', '.join(removed)}")
             msg = f"{args.commit_prefix}: {workspace.name} run {info['run_id'] or f'attempt-{attempt}'}"
             git_ok, git_msg = commit_and_push(
                 workspace,
@@ -311,9 +643,22 @@ def main() -> int:
             )
             print(f"[git] {git_msg}")
             if git_ok:
+                if args.on_all_pass_cmd:
+                    ok, out = run_on_all_pass(args.on_all_pass_cmd, workspace)
+                    print(f"[on-all-pass] {'OK' if ok else 'FAIL'}")
+                    if out:
+                        print(out)
+                    if not ok:
+                        return 1
                 return 0
             print("[git] Commit/push failed; preparing retry with git diagnostic.")
             info["failures"] = [*info["failures"], git_msg]
+
+        # auto-rollback on large regression
+        rollback_msg = maybe_rollback_regression(workspace, baseline_failures, check_output)
+        if rollback_msg:
+            print(f"[rollback] {rollback_msg}")
+            info["failures"] = [*info.get("failures", []), rollback_msg]
 
         if attempt < args.max_runs:
             active_prompt_path = write_retry_prompt(

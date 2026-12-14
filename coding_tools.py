@@ -19,6 +19,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -298,22 +299,109 @@ class Workspace:
 
     # ── file tools ───────────────────────────────────────────────────────────
 
-    def read_file(self, path: str) -> str:
+    def read_file(self, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
         target = self.resolve(path)
         if not target.exists():
             return f"Error: file not found: {path}"
         if not target.is_file():
             return f"Error: not a file: {path}"
         raw = target.read_bytes()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            chunk = raw[: min(self.max_read_bytes, len(raw))]
+            return f"[binary file — first 256 bytes hex]\n{chunk[:256].hex()}"
+        lines = text.splitlines()
+        total = len(lines)
+        if start_line is not None or end_line is not None:
+            start = max(1, int(start_line or 1))
+            end = min(total, int(end_line or total))
+            if start > end:
+                return f"Error: start_line {start} is after end_line {end} (file has {total} lines)"
+            selected = []
+            for i in range(start - 1, end):
+                selected.append(f"{i + 1:>6}\t{lines[i]}")
+            out = "\n".join(selected)
+            header = f"[lines {start}-{end} of {total}]"
+            if len(out.encode("utf-8")) > self.max_read_bytes:
+                out = out.encode("utf-8")[: self.max_read_bytes].decode("utf-8", "replace")
+                out += f"\n\n… [truncated at {self.max_read_bytes} bytes]"
+            return f"{header}\n{out}"
+
+        if total > 300:
+            outline = self._symbol_outline(lines)
+            head_n = min(80, total)
+            tail_n = min(60, max(0, total - head_n))
+            parts = [f"[file has {total} lines; showing outline + head/tail. Use read_file(start_line=..., end_line=...) for targeted reads]"]
+            if outline:
+                parts.append("[symbol outline]")
+                parts.extend(outline)
+            parts.append(f"[head 1-{head_n}]")
+            for i in range(head_n):
+                parts.append(f"{i + 1:>6}\t{lines[i]}")
+            if tail_n > 0:
+                tail_start = total - tail_n + 1
+                parts.append(f"[tail {tail_start}-{total}]")
+                for i in range(total - tail_n, total):
+                    parts.append(f"{i + 1:>6}\t{lines[i]}")
+            out = "\n".join(parts)
+            if len(out.encode("utf-8")) > self.max_read_bytes:
+                out = out.encode("utf-8")[: self.max_read_bytes].decode("utf-8", "replace")
+                out += f"\n\n… [truncated at {self.max_read_bytes} bytes]"
+            return out
+
         truncated = len(raw) > self.max_read_bytes
         chunk = raw[: self.max_read_bytes]
-        try:
-            text = chunk.decode("utf-8")
-        except UnicodeDecodeError:
-            return f"[binary file — first 256 bytes hex]\n{chunk[:256].hex()}"
+        out = chunk.decode("utf-8", "replace")
         if truncated:
-            text += f"\n\n… [truncated at {self.max_read_bytes} bytes]"
-        return text
+            out += f"\n\n… [truncated at {self.max_read_bytes} bytes]"
+        return out
+
+    def _symbol_outline(self, lines: list[str]) -> list[str]:
+        """Compact AST-like outline with start/end line numbers for large files."""
+        import ast as _ast
+
+        source = "\n".join(lines)
+        try:
+            tree = _ast.parse(source)
+        except SyntaxError:
+            return self._regex_outline(lines)
+        entries: list[str] = []
+        for node in tree.body:
+            if isinstance(node, ( _ast.FunctionDef, _ast.AsyncFunctionDef)):
+                end = getattr(node, "end_lineno", node.lineno)
+                prefix = "async def" if isinstance(node, _ast.AsyncFunctionDef) else "def"
+                args = _ast.unparse(node.args) if hasattr(_ast, "unparse") else ""
+                entries.append(f"  {node.lineno}-{end}: {prefix} {node.name}({args})")
+            elif isinstance(node, _ast.ClassDef):
+                end = getattr(node, "end_lineno", node.lineno)
+                entries.append(f"  {node.lineno}-{end}: class {node.name}")
+                for item in node.body:
+                    if isinstance(item, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                        iend = getattr(item, "end_lineno", item.lineno)
+                        iprefix = "async def" if isinstance(item, _ast.AsyncFunctionDef) else "def"
+                        iargs = _ast.unparse(item.args) if hasattr(_ast, "unparse") else ""
+                        entries.append(f"    {item.lineno}-{iend}: {iprefix} {item.name}({iargs})")
+                    elif isinstance(item, _ast.Assign):
+                        for target in item.targets:
+                            if isinstance(target, _ast.Name):
+                                entries.append(f"    {item.lineno}: {target.id} = ...")
+            elif isinstance(node, _ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, _ast.Name):
+                        entries.append(f"  {node.lineno}: {target.id} = ...")
+            elif isinstance(node, _ast.AnnAssign) and isinstance(node.target, _ast.Name):
+                entries.append(f"  {node.lineno}: {node.target.id}: ...")
+        return entries[:200]
+
+    def _regex_outline(self, lines: list[str]) -> list[str]:
+        entries: list[str] = []
+        for i, line in enumerate(lines, 1):
+            if re.match(r"^(?:async\s+def|def|class)\s+\w+", line):
+                entries.append(f"  {i}: {line.rstrip()[:140]}")
+            elif re.match(r"^[A-Z_][A-Z0-9_]*\s*[:=]", line):
+                entries.append(f"  {i}: {line.rstrip()[:120]}")
+        return entries[:200]
 
     def write_file(self, path: str, content: str, backup: bool = True) -> str:
         self._guard_write_size(content)
@@ -538,6 +626,10 @@ class Workspace:
             return f"Error: could not parse command: {exc}"
         if not argv:
             return "Error: empty command"
+        rewritten_note = ""
+        if argv[0] == "python" and shutil.which("python") is None:
+            argv = [sys.executable, *argv[1:]]
+            rewritten_note = f"[note: rewrote `python` -> `{sys.executable}` because `python` is not on PATH]\n"
         try:
             self._check_command(argv)
         except ToolError as exc:
@@ -562,6 +654,8 @@ class Workspace:
             return f"Error: {exc}"
 
         parts = []
+        if rewritten_note:
+            parts.append(rewritten_note.rstrip())
         out = result.stdout or ""
         err = result.stderr or ""
         if out:
@@ -593,10 +687,14 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read a text file inside the workspace (truncated at 64 KB).",
+            "description": "Read a text file inside the workspace. For files >300 lines returns an AST symbol outline plus head/tail; use start_line/end_line for targeted reads (preferred over shell slicing).",
             "parameters": {
                 "type": "object",
-                "properties": {"path": {"type": "string"}},
+                "properties": {
+                    "path": {"type": "string"},
+                    "start_line": {"type": "integer"},
+                    "end_line": {"type": "integer"},
+                },
                 "required": ["path"],
             },
         },
@@ -812,7 +910,15 @@ def dispatch(workspace: Workspace, name: str, arguments: dict) -> str:
     try:
         if name == "read_file":
             path = arguments.get("path", "")
-            return _wrap_tool_result(name, workspace.read_file(path), path)
+            return _wrap_tool_result(
+                name,
+                workspace.read_file(
+                    path,
+                    arguments.get("start_line"),
+                    arguments.get("end_line"),
+                ),
+                path,
+            )
         if name == "write_file":
             return workspace.write_file(
                 arguments.get("path", ""),

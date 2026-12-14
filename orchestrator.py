@@ -45,7 +45,7 @@ DEFAULT_ARTIFACT_ROOT = Path.home() / ".contextcut" / "orchestrations"
 DEFAULT_RUN_ROOT = Path.home() / ".contextcut" / "coding_runs"
 DEFAULT_CTX_LIMIT = 32768
 DEFAULT_IMPLEMENTER_STEPS = 60
-DEFAULT_VERIFIER_STEPS = 24
+DEFAULT_VERIFIER_STEPS = 40
 DEFAULT_IMPLEMENTER_TIMEOUT = 1800.0
 DEFAULT_VERIFIER_TIMEOUT = 900.0
 DEFAULT_MAX_TOKENS = 16384
@@ -1342,7 +1342,8 @@ VERIFICATION RULES
    mandate, mark it PASS even if you did not re-run the command yourself.
    Use the embedded current file evidence to verify source-level mandates; only
    mark UNKNOWN when neither the checks nor the evidence establish the result.
-9. Return JSON only. Do not use markdown fences or add prose outside the JSON.
+9. Reserve your final 3 steps to emit the required JSON verdict so the run never ends at max_steps without a report.
+10. Return JSON only. Do not use markdown fences or add prose outside the JSON.
 
 REQUIRED JSON SCHEMA
 {{
@@ -1961,6 +1962,7 @@ Before you finish, run these commands from the workspace and fix every failure:
 {listing}
 If the workspace is a single-file web app, also make sure initialization runs on load and
 every button is wired to a handler.
+For large files (>300 lines), use read_file(start_line=..., end_line=...) instead of python3 -c line-slicing loops.
 """
 
 
@@ -2195,6 +2197,60 @@ def _run_cycle(
     verifier_read_only = True
     verifier_status = "not-run"
     gate: GateResult
+
+    deterministic_blockers = [
+        check for check in checks
+        if check.required and not check.passed and check.name in {"implementer_changed_workspace", "pytest", "compileall", "pytest_test_count"}
+    ]
+    # also fast-fail when implementer itself didn't finish or any required deterministic check failed
+    hard_fail = any(
+        check.required and not check.passed and check.name in {
+            "implementer_changed_workspace", "implementer_done", "pytest", "compileall",
+            "pytest_test_count", "node_test", "node_check", "web_app_wiring", "worktree_merge",
+        }
+        for check in checks
+    )
+
+    if run_verifier and hard_fail:
+        progress(f"[cycle {cycle}] fast-fail: skipping LLM verifier because deterministic gates failed")
+        verifier_status = "skipped-fast-fail"
+        verifier = {
+            "status": verifier_status,
+            "run_id": "",
+            "output": "Verifier skipped: deterministic gate failures present; fix those first.",
+            "log_path": "",
+        }
+        _write_json(cycle_dir / "verifier" / "result.json", verifier)
+        gate = gate_checks(checks)
+        gate_data = gate.to_dict()
+        _narrate_handoff(
+            args,
+            artifact_dir,
+            "gate",
+            f"Cycle {cycle}: gate {'passed' if gate_data.get('passed') else 'failed'} (fast-fail). "
+            f"{_brief_text('; '.join(gate_data.get('failures') or []))}",
+            f"cycle-{cycle:02d}",
+            progress,
+        )
+        cycle_report = {
+            "cycle": cycle,
+            "implementer": implementer,
+            "git": git_info.to_dict(),
+            "checks": [check.to_dict() for check in checks],
+            "verifier": {
+                "status": verifier_status,
+                "run_id": verifier.get("run_id"),
+                "read_only": verifier_read_only,
+                "report": verifier_report,
+            },
+            "gate": gate.to_dict(),
+            "artifacts": str(cycle_dir),
+            "fast_fail": True,
+        }
+        _write_json(cycle_dir / "cycle-report.json", cycle_report)
+        if not args.keep_workspaces:
+            shutil.rmtree(check_workspace, ignore_errors=True)
+        return cycle_report
 
     if run_verifier:
         verifier_dir = copy_workspace(source, cycle_dir / "verifier-workspace")
