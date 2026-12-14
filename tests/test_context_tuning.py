@@ -399,6 +399,20 @@ class TestInspectionBudget:
 
 
 class TestMessageOutputClamp:
+    @pytest.fixture(autouse=True)
+    def _disable_interception(self, monkeypatch):
+        """Isolate the pure clamp behaviour from Context Mode interception.
+
+        ``clamp_tool_output_message`` first runs outputs through
+        ``context_mode_sandbox.intercept_tool_output``, which appends an index
+        directive for anything over ``REPLACE_TRIGGER_BYTES``. These tests
+        target the clamping logic itself, so raise the threshold past any
+        realistic test payload.
+        """
+        import context_mode_sandbox
+
+        monkeypatch.setattr(context_mode_sandbox, "REPLACE_TRIGGER_BYTES", 10**9)
+
     def test_read_file_and_shell_exec_capped_at_2500(self):
         from agent_handler import clamp_tool_output_message
 

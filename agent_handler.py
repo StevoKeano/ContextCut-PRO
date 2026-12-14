@@ -38,6 +38,7 @@ from untrusted_content import (
     wrap_untrusted,
 )
 from capabilities import CAPABILITIES_BLURB, capabilities_text
+import context_mode_sandbox
 from agent_policy import (
     CommandNeedsApproval,
     CommandPolicyError,
@@ -242,6 +243,13 @@ def clamp_tool_output(text: str, limit: int) -> str:
 
 def clamp_tool_output_message(tool_name: str | None, text: str) -> str:
     """Clamp a ToolMessage string, capping read_file/shell_exec at 2,500 chars."""
+    # Context Mode interception: large tool outputs are indexed in full and
+    # replaced with a truncation directive + BM25 snippets (see
+    # context_mode_sandbox.intercept_tool_output). Small outputs pass through.
+    try:
+        text = context_mode_sandbox.intercept_tool_output(tool_name or "", text)
+    except Exception:
+        pass
     if tool_name not in MESSAGE_OUTPUT_CLAMPED_TOOLS:
         return clamp_tool_output(text, tool_output_limit(tool_name))
     limit = TOOL_MESSAGE_OUTPUT_MAX_CHARS

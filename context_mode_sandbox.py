@@ -31,6 +31,13 @@ SANDBOX_STDERR_MAX_CHARS = int(
     os.environ.get("CONTEXTCUT_SANDBOX_STDERR_MAX", "4000")
 )
 
+# Tool-output interception thresholds (see intercept_tool_output).
+REPLACE_TRIGGER_BYTES = 4096
+OUTPUT_CAP = 16384
+MAX_SNIPPET_BYTES = 2500
+
+_tool_output_seq = 0
+
 # Preload-related env vars stripped from the sandboxed child process so that
 # interactive/user-level interpreter hooks never leak into tool executions.
 _STRIPPED_ENV_KEYS = ("PYTHONSTARTUP", "NODE_OPTIONS")
@@ -252,4 +259,114 @@ def ctx_resume(seq: int, session_id: str = "default") -> str:
         if chunk is None:
             return f"ctx_resume: no event with seq={seq}"
         return json.dumps(chunk, indent=2, default=str)
-    return json.dumps(row, indent=2, default=str)
+    return json.dumps(row, indent=2, default=str)# ---------------------------------------------------------------------------
+# Tool-output interception (Context Mode)
+# ---------------------------------------------------------------------------
+
+def _next_tool_output_seq() -> int:
+    """Monotonic sequence number for indexed tool-output sources."""
+    global _tool_output_seq
+    _tool_output_seq += 1
+    return _tool_output_seq
+
+
+def _utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def _truncate_utf8_bytes(text: str, max_bytes: int) -> str:
+    """Truncate *text* to at most *max_bytes* UTF-8 bytes on a char boundary."""
+    data = text.encode("utf-8")
+    if len(data) <= max_bytes:
+        return text
+    return data[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def intercept_tool_output(
+    tool_name: str,
+    output: str,
+    session_id: str = "default",
+    query: str = "",
+    line_range: bool = False,
+) -> str:
+    """
+    Intercept a raw tool output for Context Mode.
+
+    * ``read_file`` results over ``OUTPUT_CAP`` (16 KB) are replaced with a
+      directive to use a line-range read or ``ctx_execute_file``/``ctx_search``
+      (unless *line_range* is True).
+    * Outputs over ``REPLACE_TRIGGER_BYTES`` (4 KB) are indexed in full into
+      the Context Mode store under ``source=f"{tool_name}:{seq}"``, the byte
+      savings is journaled, and the top BM25 snippets (under 2,500 bytes
+      total) are returned ahead of a truncation directive.
+    * Everything else is returned unchanged.
+    """
+    raw = output if output is not None else ""
+    raw_bytes = _utf8_len(raw)
+
+    # OUTPUT_CAP guard: unbounded read_file dumps must be narrowed.
+    if tool_name == "read_file" and raw_bytes > OUTPUT_CAP and not line_range:
+        return (
+            f"[read_file output is {raw_bytes} bytes, over the OUTPUT_CAP "
+            f"({OUTPUT_CAP} bytes). Use a line-range read "
+            "(start_line/end_line) or ctx_execute_file / ctx_search to fetch "
+            "only the relevant portion.]"
+        )
+
+    # Small outputs pass through untouched.
+    if raw_bytes <= REPLACE_TRIGGER_BYTES:
+        return raw
+
+    seq = _next_tool_output_seq()
+    source = f"{tool_name}:{seq}"
+
+    # Index the full raw output into the Context Mode store.
+    indexed = 0
+    try:
+        indexed = context_mode_store.index_document(session_id, source, raw)
+    except Exception:
+        pass
+
+    # Retrieve the top BM25 snippets for the query (<= MAX_SNIPPET_BYTES total).
+    query_text = query or raw[:200]
+    snippets = []
+    total = 0
+    try:
+        results = context_mode_store.search(
+            session_id, [query_text], top_k=3, source=source
+        )
+    except Exception:
+        results = []
+    for r in results:
+        snippet = str(r.get("snippet", "") or "")
+        if not snippet:
+            continue
+        remaining = MAX_SNIPPET_BYTES - total
+        if remaining <= 0:
+            break
+        snippet = _truncate_utf8_bytes(snippet, remaining)
+        snippets.append(snippet)
+        total += _utf8_len(snippet)
+
+    directive = (
+        f'[Output truncated: {raw_bytes}B indexed as source="{source}". '
+        f'Call ctx_search(queries=[...], source="{source}") for specific details.]'
+    )
+
+    # Journal the interception with raw/returned byte accounting (savings).
+    try:
+        context_mode_store.log_event(
+            session_id,
+            "tool_output_intercepted",
+            tool_name=str(tool_name or ""),
+            target=source,
+            raw_bytes=raw_bytes,
+            returned_bytes=_utf8_len(directive),
+            summary=f"indexed {indexed} chunk(s); saved {raw_bytes - _utf8_len(directive)}B",
+        )
+    except Exception:
+        pass
+
+    if snippets:
+        return "\n\n".join(snippets) + "\n\n" + directive
+    return directive
