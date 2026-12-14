@@ -247,5 +247,9 @@ def ctx_resume(seq: int, session_id: str = "default") -> str:
         return "ctx_resume error: seq must be an integer"
     row = context_mode_store.get_event(session_id, seq)
     if row is None:
-        return f"ctx_resume: no event with seq={seq}"
+        # Fall back to an indexed content block (spec: "journal row or content block").
+        chunk = context_mode_store.get_chunk(session_id, seq)
+        if chunk is None:
+            return f"ctx_resume: no event with seq={seq}"
+        return json.dumps(chunk, indent=2, default=str)
     return json.dumps(row, indent=2, default=str)

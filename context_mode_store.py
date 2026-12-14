@@ -45,6 +45,7 @@ __all__ = [
     "log_event",
     "search",
     "get_event",
+    "get_chunk",
     "get_stats",
     "MAX_CHUNK_BYTES",
 ]
@@ -511,6 +512,23 @@ class ContextModeStore:
             )
         )
 
+    def get_chunk(self, chunk_id: int) -> Optional[Dict[str, Any]]:
+        """Return the full indexed chunk content block by chunk_id, or None."""
+        cur = self.conn.execute(
+            "SELECT chunk_id, session_id, source, title, content, byte_len"
+            " FROM chunks WHERE chunk_id = ? AND session_id = ?",
+            (int(chunk_id), self.session_id),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        return dict(
+            zip(
+                ("chunk_id", "session_id", "source", "title", "content", "byte_len"),
+                row,
+            )
+        )
+
     # -- telemetry ----------------------------------------------------------
 
     def get_stats(self) -> Dict[str, Any]:
@@ -566,6 +584,12 @@ def get_event(session_id: str, seq: int, db_path: Optional[str] = None) -> Optio
     """Return the full untruncated journal row by sequence number, or None."""
     with ContextModeStore(session_id, db_path=db_path) as store:
         return store.get_event(seq)
+
+
+def get_chunk(session_id: str, chunk_id: int, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Return the full untruncated indexed content block by chunk_id, or None."""
+    with ContextModeStore(session_id, db_path=db_path) as store:
+        return store.get_chunk(chunk_id)
 
 
 def get_stats(session_id: str, db_path: Optional[str] = None) -> Dict[str, Any]:

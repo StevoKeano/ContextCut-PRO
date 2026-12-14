@@ -214,4 +214,47 @@ def test_ctx_resume_missing_seq(sandbox):
 
 
 def test_ctx_resume_non_integer_seq_is_error(sandbox):
-    assert "error" in cms.ctx_resume("not-a-number", session_id="sandboxtest")
+    assert "error" in cms.ctx_resume("not-a-number", session_id="sandboxtest")# ---------------------------------------------------------------------------
+# get_chunk (content-block retrieval, exposed via __all__)
+# ---------------------------------------------------------------------------
+
+def test_get_chunk_returns_full_content_block(sandbox):
+    sid = "getchunksandbox"
+    long_content = "structured chunk body line " * 50
+    context_mode_store.index_document(sid, "big.md", long_content)
+    db_path = os.path.join(str(sandbox), f"contextcut_cm_{sid}.db")
+    with ContextModeStore(sid, db_path=db_path) as store:
+        chunk_id = store.conn.execute(
+            "SELECT chunk_id FROM chunks WHERE session_id = ? ORDER BY chunk_id LIMIT 1",
+            (sid,),
+        ).fetchone()[0]
+    row = context_mode_store.get_chunk(sid, chunk_id)
+    assert row is not None
+    assert row["chunk_id"] == chunk_id
+    assert row["source"] == "big.md"
+    # Full, untruncated content (search snippets would cap at 800 bytes).
+    assert row["content"].strip() == long_content.strip()
+
+
+def test_get_chunk_missing_id_returns_none(sandbox):
+    assert context_mode_store.get_chunk("getchunkempty", 999999) is None
+
+
+def test_ctx_resume_falls_back_to_content_block(sandbox):
+    sid = "resumechunk"
+    context_mode_store.index_document(sid, "note.md", "recoverable chunk content\n")
+    db_path = os.path.join(str(sandbox), f"contextcut_cm_{sid}.db")
+    with ContextModeStore(sid, db_path=db_path) as store:
+        chunk_id = store.conn.execute(
+            "SELECT chunk_id FROM chunks WHERE session_id = ? ORDER BY chunk_id LIMIT 1",
+            (sid,),
+        ).fetchone()[0]
+        # index_document also journals an index_write event (seq=1) which would
+        # shadow chunk_id=1; clear the journal so the block fallback is exercised.
+        store.conn.execute("DELETE FROM events WHERE session_id = ?", (sid,))
+        store.conn.commit()
+    # A seq that is not a journal row but is an indexed chunk id resolves to the block.
+    out = cms.ctx_resume(chunk_id, session_id=sid)
+    row = json.loads(out)
+    assert row["chunk_id"] == chunk_id
+    assert row["content"].strip() == "recoverable chunk content"
