@@ -50,6 +50,7 @@ from typing import Any, Callable
 from openai import OpenAI
 
 from coding_tools import TOOL_SCHEMAS, Workspace, dispatch
+from orchestrator import _normalize_tool_call, check_tool_loop_guard
 
 DEFAULT_RUN_ROOT = Path.home() / ".contextcut" / "coding_runs"
 MAX_TOOL_RESULT_CHARS = 32 * 1024
@@ -673,6 +674,8 @@ def run_task(
     last_mutation_step = 0
     verified_since_mutation = False
     fingerprints: dict[str, int] = {}
+    # Per-cycle tool-call history for the runtime loop circuit breaker.
+    tool_history: list[tuple[str, str]] = []
     failure_seen = False
     empty_retries = 0
     empty_retry_pending = False
@@ -821,7 +824,15 @@ def run_task(
                 arguments = {}
                 result = f"Error: invalid JSON arguments: {exc}"
             else:
-                result = dispatch(ws, name, arguments)
+                guard = check_tool_loop_guard(
+                    tool_history, name, arguments if isinstance(arguments, dict) else {}
+                )
+                if guard is not None:
+                    result = guard
+                    log.event(type="loop_breaker", step=steps, name=name, message=guard)
+                else:
+                    result = dispatch(ws, name, arguments)
+            tool_history.append(_normalize_tool_call(name, arguments))
             failed = _tool_result_failed(name, result)
             if failed:
                 failure_seen = True

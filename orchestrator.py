@@ -53,6 +53,84 @@ DEFAULT_VERIFIER_MAX_TOKENS = 8192
 DEFAULT_CHECK_TIMEOUT = 300
 MAX_REPORT_CHARS = 12000
 
+# ---------------------------------------------------------------------------
+# Runtime tool-loop circuit breaker
+# ---------------------------------------------------------------------------
+
+# Emitted when the exact same (tool_name, normalized_args) call happens a 3rd
+# time within a single agent cycle.
+LOOP_BREAKER_DUPLICATE_MESSAGE = (
+    "LOOP BREAKER: Identical tool call repeated 3 times. "
+    "Use what you already read and proceed to edit_file/write_file or run_command."
+)
+
+# Emitted on the 5th+ read_file call against the same resolved path in a cycle.
+LOOP_BREAKER_READ_CAP_MESSAGE = (
+    "LOOP BREAKER: File already read 4 times in this cycle. "
+    "Stop reading and apply your edits now."
+)
+
+# Number of identical (tool_name, normalized_args) calls allowed before the
+# circuit breaker trips (the 3rd occurrence is blocked).
+LOOP_BREAKER_DUPLICATE_LIMIT = 3
+
+# Number of read_file calls allowed against the same resolved path before the
+# per-file thrash cap trips (the 5th occurrence is blocked).
+LOOP_BREAKER_READ_LIMIT = 5
+
+
+def _normalize_tool_args(args: dict | None) -> str:
+    """Deterministic string form of tool arguments for duplicate detection."""
+    try:
+        return json.dumps(args or {}, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return repr(args)
+
+
+def _normalize_tool_call(tool_name: str, args: dict | None) -> tuple[str, str]:
+    return (str(tool_name), _normalize_tool_args(args))
+
+
+def _read_file_path_key(args: dict | None) -> str:
+    """Resolved absolute path used to bucket per-file read_file thrash."""
+    path = str((args or {}).get("path") or "")
+    return os.path.normpath(os.path.abspath(path))
+
+
+def check_tool_loop_guard(
+    history: list[tuple[str, str]], tool_name: str, args: dict | None
+) -> str | None:
+    """Return a LOOP BREAKER message if the tool call must be blocked.
+
+    ``history`` contains the normalized ``(tool_name, normalized_args)`` pairs
+    for tool calls already made in the current agent cycle. The guard blocks:
+
+    * the 3rd exact duplicate call (same tool name and same arguments), and
+    * the 5th+ ``read_file`` call against the same resolved path.
+
+    Returns ``None`` when the call is allowed to proceed.
+    """
+    normalized = _normalize_tool_call(tool_name, args)
+    duplicates = sum(1 for entry in history if tuple(entry) == normalized)
+    # history holds the previous occurrences; a new duplicate would be #3.
+    if duplicates + 1 >= LOOP_BREAKER_DUPLICATE_LIMIT:
+        return LOOP_BREAKER_DUPLICATE_MESSAGE
+    if str(tool_name) == "read_file":
+        path_key = _read_file_path_key(args)
+        reads = 0
+        for name, norm_args in history:
+            if str(name) != "read_file":
+                continue
+            try:
+                hist_args = json.loads(norm_args)
+            except (TypeError, ValueError):
+                continue
+            if _read_file_path_key(hist_args) == path_key:
+                reads += 1
+        if reads + 1 >= LOOP_BREAKER_READ_LIMIT:
+            return LOOP_BREAKER_READ_CAP_MESSAGE
+    return None
+
 
 def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")

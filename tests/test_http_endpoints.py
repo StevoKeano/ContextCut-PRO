@@ -512,6 +512,7 @@ class TestProxyHandler:
     @patch("qdrant_proxy_final.qdrant_context", return_value=("", []))
     @patch("qdrant_proxy_final.add_to_history")
     @patch("qdrant_proxy_final.time.sleep")
+    @patch("jepa_protocol.JEPA_ENABLED", False)
     def test_post_5xx_retries_then_passthrough(self, mock_sleep, mock_history, mock_qd, make_handler):
         """Three 5xx responses — retries then returns the last 5xx code."""
         from qdrant_proxy_final import ProxyHandler
@@ -535,6 +536,7 @@ class TestProxyHandler:
     @patch("qdrant_proxy_final.qdrant_context", return_value=("", []))
     @patch("qdrant_proxy_final.add_to_history")
     @patch("qdrant_proxy_final.time.sleep")
+    @patch("jepa_protocol.JEPA_ENABLED", False)
     def test_post_4xx_no_retry(self, mock_sleep, mock_history, mock_qd, make_handler):
         """400 — client error, no retry, single call."""
         from qdrant_proxy_final import ProxyHandler

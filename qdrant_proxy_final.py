@@ -1338,7 +1338,10 @@ def _insert_session_checkpoint(session: dict, sid: str) -> None:
 # ---------------------------------------------------------------------------
 
 # Inbound role="tool" messages larger than this are compressed.
-INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES = 4096
+# Raised from 4096 to 12288 so standard 150-250 line code slices pass through
+# intact without triggering re-read loops, while large logs/tracebacks (> 12 KB)
+# still compress cleanly.
+INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES = 12288
 
 # Hard cap for the replacement digest (spec: <= 1,500 bytes).
 INBOUND_TOOL_DIGEST_MAX_BYTES = 1500
