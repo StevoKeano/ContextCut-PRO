@@ -119,7 +119,7 @@ class TestGetSessionStats:
 class TestRunSql:
     @pytest.fixture(autouse=True)
     def _mock_db_exists(self):
-        with patch("os.path.exists", return_value=True):
+        with patch("os.path.exists", return_value=True), patch("pathlib.Path.exists", return_value=True):
             yield
 
     def test_select_returns_rows(self, mock_sqlite):
