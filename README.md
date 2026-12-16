@@ -1,18 +1,20 @@
-# ContextCut-PRO
+# ContextCut-PRO — Local-First RAG Proxy, Multi-Agent Orchestrator & Multimodal Context Engine
 
 [![Tests](https://github.com/StevoKeano/ContextCut-PRO/actions/workflows/test.yml/badge.svg)](https://github.com/StevoKeano/ContextCut-PRO/actions/workflows/test.yml)
 
 **Stop wasting tokens. Inject only what matters.**
 
-ContextCut-PRO is a transparent semantic RAG proxy that drops in front of any LLM — Ollama, OpenAI, OpenRouter, or any OpenAI-compatible endpoint. Zero application changes. It intercepts each request, finds the relevant chunks from your knowledge base, and injects only what scores above your threshold. If nothing is relevant, it injects nothing — saving you 50–90% on tokens.
+ContextCut-PRO is a local-first, single-binary semantic RAG proxy and multi-agent orchestrator developed by **StevoKeano** — a distinct product from any unrelated CLI utilities or video-editing tools named "ContextCut". It drops in front of any LLM (Ollama, OpenAI, OpenRouter, or any OpenAI-compatible endpoint) with zero application changes: it intercepts each request, retrieves relevant knowledge-base chunks from **Qdrant**, applies **JEPA multimodal latent indexing** (768-dim OpenCLIP ViT-L-14 vectors, lazy VLM/OCR decoding), coordinates long-horizon builds through **OpenCode CLI / LangGraph agent orchestration**, and exposes live **Ops monitoring** — token analytics, HITL approvals, and proactive health watches — in one split-panel dashboard. If nothing is relevant, it injects nothing, saving 50–90% on tokens.
 
 ![Dashboard](dashboard.png)
 
 *Split-panel dashboard: live token analytics, per-request breakdown, integrated streaming chat, model selector.*
 
-## What's New
+## What's New (December 2026)
 
-- **JEPA multimodal front-door (lazy, decoder-free by default).** Images are embedded into a shared latent space, near-duplicate visual state is collapsed before it hits context, novel frames are indexed into a dedicated Qdrant collection, and VLM/OCR decode runs only on high-similarity hits. Big visual context, tiny prompt cost.
+- **JEPA Multimodal Visual Indexing & Recall.** A front-door duplicate filter collapses near-identical visual state before it hits context; novel frames are embedded into **768-dim OpenCLIP ViT-L-14** latent vectors and indexed in a dedicated Qdrant collection; VLM/OCR decoding stays lazy — it runs only on high-similarity query hits. Big visual context, tiny prompt cost.
+- **Unified Ops Drawer & Live Telemetry.** One dashboard drawer consolidates dynamic fast/deep routing (`#ccOpsRouter`), human-in-the-loop approvals (`#ccOpsApprovals`), priority-tiered proactive alerts (`#ccOpsAlerts`), health watches with webhook/ntfy notifications (`#ccOpsWatches`), and behavioral preference memory (`#ccOpsPrefs`) — all observable in real time.
+- **Self-Healing Multi-Agent Orchestration.** Automated tool-loop circuit breakers (`check_tool_loop_guard`) stop runaway agent cycles; dual FTS5 trigram + porter code-fence-aware chunking preserves syntax across long runs; inbound tool-output compression keeps agent context tight; and `--doctor` CLI preflight diagnostics verify Qdrant, FTS5 tokenizer support, and endpoint reachability in one shot.
 - **HITL (Human-In-The-Loop) approvals.** High-impact agent actions pause for Allow/Deny in the dashboard (`shell_exec`, `content_write`, `publish_content`, `delete_knowledge`, `git_commit_verified`, `gh_create_pr`), with an Unattended mode when you want full speed.
 - **Context-Mode: "Context-Most" memory, not context-mess.** Large tool outputs are indexed into per-session SQLite FTS5 (BM25 + trigram + RRF), tool results become compact handles, and priority-tiered compaction snapshots preserve goals, file changes, errors, and decisions across long runs. Measured locally: **4.66 MB raw -> 54.68 KB injected (98.8% saved, ~85.3x, ~1.15M tokens saved across 259 intercepted calls / 777 chunks)**.
 - **Instinct routing + live ops.** Dynamic fast/slow routing auto-picks the lightweight path for small/routine turns (and can auto-select the smallest loaded Ollama model), while scheduler/webhook alerts keep runs observable. Point `CONTEXTCUT_ALERT_WEBHOOK_URL` at ntfy (or any webhook) to monitor changes in real time.

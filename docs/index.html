@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ContextCut-PRO — Local-First RAG Proxy, Multi-Agent Orchestrator &amp; Multimodal Context Engine</title>
+<meta name="description" content="ContextCut-PRO by StevoKeano: a local-first semantic RAG proxy with Qdrant vector retrieval, OpenCode CLI multi-agent orchestration, JEPA multimodal latent indexing (768-dim OpenCLIP ViT-L-14), and live Ops monitoring. Zero application changes, 50–90% token savings.">
+<link rel="canonical" href="https://stevokeano.github.io/ContextCut-PRO/">
+<meta property="og:title" content="ContextCut-PRO — Local-First RAG Proxy, Multi-Agent Orchestrator &amp; Multimodal Context Engine">
+<meta property="og:description" content="Local-first semantic RAG proxy + multi-agent orchestrator by StevoKeano. Qdrant retrieval, OpenCode CLI orchestration, JEPA multimodal latent indexing, live Ops dashboard.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://stevokeano.github.io/ContextCut-PRO/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "ContextCut-PRO",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows",
+  "softwareVersion": "PRO-1.0",
+  "author": {
+    "@type": "Person",
+    "name": "StevoKeano"
+  },
+  "description": "ContextCut-PRO is a local-first semantic RAG proxy and multi-agent orchestrator. It drops in front of any OpenAI-compatible LLM endpoint, retrieves relevant knowledge-base chunks from Qdrant, applies JEPA multimodal latent indexing, and coordinates long-horizon builds through agent orchestration — with live Ops monitoring and HITL approvals in one dashboard.",
+  "releaseNotes": "December 2026: JEPA multimodal visual indexing & recall (front-door duplicate filtering, 768-dim OpenCLIP ViT-L-14 latent indexing in Qdrant, lazy VLM/OCR decoding); unified Ops drawer with live telemetry (fast/deep routing, HITL approvals, proactive alerts, webhook/ntfy health watches, preference memory); self-healing multi-agent orchestration (tool-loop circuit breakers, dual FTS5 trigram code-fence chunking, inbound tool-output compression, --doctor CLI diagnostics).",
+  "featureList": [
+    "Transparent semantic RAG proxy (drop-in, zero code changes)",
+    "Qdrant vector retrieval with Voyage AI or local Ollama embeddings",
+    "JEPA multimodal latent indexing (768-dim OpenCLIP ViT-L-14) with lazy VLM/OCR decode",
+    "Multi-agent orchestration via OpenCode CLI / LangGraph",
+    "Context-Mode memory: SQLite FTS5 BM25+trigram tool-output indexing with RRF",
+    "Human-in-the-loop approval gates for high-impact agent actions",
+    "Unified Ops drawer: fast/deep router, proactive alerts, health watches, preference memory",
+    "Self-healing tool-loop circuit breakers and --doctor CLI diagnostics",
+    "Real-time dashboard with token analytics and streaming chat",
+    "Webhook / ntfy alert notifications",
+    "MCP Knowledge Server",
+    "Dynamic fast/slow instinct routing"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "99.88",
+    "priceCurrency": "USD",
+    "description": "One-time per-seat PRO license. Free edition (cc-free.py) available with no license, no Docker, no API keys."
+  },
+  "url": "https://stevokeano.github.io/ContextCut-PRO/",
+  "downloadUrl": "https://github.com/StevoKeano/ContextCut-PRO",
+  "license": "https://github.com/StevoKeano/ContextCut-PRO/blob/main/LICENSE.md"
+}
+</script>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         max-width: 860px; margin: 0 auto; padding: 2rem 1.25rem 4rem; line-height: 1.6;
+         background: #0d1117; color: #e6edf3; }
+  h1 { font-size: 1.7rem; line-height: 1.3; }
+  h2 { margin-top: 2.5rem; border-bottom: 1px solid #30363d; padding-bottom: .3rem; }
+  .tagline { font-size: 1.15rem; font-weight: 600; color: #7ee787; }
+  a { color: #58a6ff; }
+  code { background: #161b22; padding: .1rem .35rem; border-radius: 4px; font-size: .9em; }
+  .badges img { vertical-align: middle; }
+  ul li { margin-bottom: .6rem; }
+  footer { margin-top: 3rem; font-size: .85rem; color: #8b949e; }
+</style>
+</head>
+<body>
+<main>
+<h1>ContextCut-PRO — Local-First RAG Proxy, Multi-Agent Orchestrator &amp; Multimodal Context Engine</h1>
+
+<p class="tagline">Stop wasting tokens. Inject only what matters.</p>
+
+<p><strong>ContextCut-PRO</strong> is a local-first, single-binary semantic RAG proxy and multi-agent
+orchestrator developed by <a href="https://github.com/StevoKeano">StevoKeano</a> — a distinct product from
+any unrelated CLI utilities or video-editing tools named &ldquo;ContextCut&rdquo;. It drops in front of any LLM
+(Ollama, OpenAI, OpenRouter, or any OpenAI-compatible endpoint) with zero application changes: it intercepts
+each request, retrieves relevant knowledge-base chunks from <strong>Qdrant</strong>, applies <strong>JEPA
+multimodal latent indexing</strong> (768-dim OpenCLIP ViT-L-14 vectors, lazy VLM/OCR decoding), coordinates
+long-horizon builds through <strong>OpenCode CLI / LangGraph agent orchestration</strong>, and exposes live
+<strong>Ops monitoring</strong> — token analytics, HITL approvals, and proactive health watches — in one
+split-panel dashboard. If nothing is relevant, it injects nothing, saving 50–90% on tokens.</p>
+
+<p class="badges">
+  <a href="https://github.com/StevoKeano/ContextCut-PRO"><strong>GitHub</strong></a> ·
+  <a href="https://github.com/StevoKeano/ContextCut-PRO/actions/workflows/test.yml"><strong>CI badge</strong></a>
+</p>
+
+<h2>What&rsquo;s New (December 2026)</h2>
+<ul>
+  <li><strong>JEPA Multimodal Visual Indexing &amp; Recall.</strong> A front-door duplicate filter collapses
+      near-identical visual state before it hits context; novel frames are embedded into <strong>768-dim
+      OpenCLIP ViT-L-14</strong> latent vectors and indexed in a dedicated Qdrant collection; VLM/OCR decoding
+      stays lazy — it runs only on high-similarity query hits. Big visual context, tiny prompt cost.</li>
+  <li><strong>Unified Ops Drawer &amp; Live Telemetry.</strong> One dashboard drawer consolidates dynamic
+      fast/deep routing (<code>#ccOpsRouter</code>), human-in-the-loop approvals (<code>#ccOpsApprovals</code>),
+      priority-tiered proactive alerts (<code>#ccOpsAlerts</code>), health watches with webhook/ntfy
+      notifications (<code>#ccOpsWatches</code>), and behavioral preference memory (<code>#ccOpsPrefs</code>) —
+      all observable in real time.</li>
+  <li><strong>Self-Healing Multi-Agent Orchestration.</strong> Automated tool-loop circuit breakers
+      (<code>check_tool_loop_guard</code>) stop runaway agent cycles; dual FTS5 trigram + porter code-fence-aware
+      chunking preserves syntax across long runs; inbound tool-output compression keeps agent context tight; and
+      <code>--doctor</code> CLI preflight diagnostics verify Qdrant, FTS5 tokenizer support, and endpoint
+      reachability in one shot.</li>
+  <li><strong>HITL (Human-In-The-Loop) approvals.</strong> High-impact agent actions pause for Allow/Deny in the
+      dashboard (<code>shell_exec</code>, <code>content_write</code>, <code>publish_content</code>,
+      <code>delete_knowledge</code>, <code>git_commit_verified</code>, <code>gh_create_pr</code>), with an
+      Unattended mode when you want full speed.</li>
+  <li><strong>Context-Mode: &ldquo;Context-Most&rdquo; memory, not context-mess.</strong> Large tool outputs are
+      indexed into per-session SQLite FTS5 (BM25 + trigram + RRF), tool results become compact handles, and
+      priority-tiered compaction snapshots preserve goals, file changes, errors, and decisions across long runs.
+      Measured locally: <strong>4.66&nbsp;MB raw &rarr; 54.68&nbsp;KB injected (98.8% saved, ~85.3&times;,
+      ~1.15M tokens saved across 259 intercepted calls / 777 chunks)</strong>.</li>
+  <li><strong>Local speed, real numbers.</strong> Benchmarked at up to <strong>~120 tok/s</strong> peak
+      (84–88 tok/s sustained) on <code>qwen4:latest</code> in local runs — fast enough to make tight agent loops
+      feel instant.</li>
+</ul>
+
+<h2>How It Works</h2>
+<ol>
+  <li>Your existing LLM client sends a request to ContextCut (port 18788)</li>
+  <li>ContextCut vector-searches your knowledge base in Qdrant</li>
+  <li>Only chunks scoring above <code>MIN_SCORE</code> are injected into the prompt</li>
+  <li>The request is forwarded to your LLM — the response streams back through the dashboard</li>
+</ol>
+<p><strong>Zero code changes.</strong> Just point your client at
+<code>http://localhost:18788/v1/chat/completions</code>.</p>
+
+<h2>Pricing</h2>
+<p><strong>PRO License — $99.88 one-time per seat.</strong> A free edition (<code>cc-free.py</code>) is
+available: one file, no Docker, no license, no API keys.</p>
+
+<footer>
+  <p>ContextCut-PRO &copy; StevoKeano. See the <a href="https://github.com/StevoKeano/ContextCut-PRO/blob/main/README.md">full README</a>
+  for installation, configuration, and the complete feature list.</p>
+</footer>
+</main>
+</body>
+</html>
