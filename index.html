@@ -298,6 +298,14 @@
   .cc-ops-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
   .cc-ops-head h2 { font-size: 16px; color: #a5b4fc; }
   .cc-ops-close, .cc-ops-actions button, .cc-ops-add button { background: #111827; border: 1px solid #334155; color: #e2e8f0; border-radius: 4px; padding: 4px 9px; font: 11px ui-monospace, monospace; cursor: pointer; }
+  .cc-ops-kv { color:#94a3b8; font-size:11px; margin-top:4px; line-height:1.45; }
+  .cc-ops-badge { display:inline-block; padding:1px 6px; border-radius:999px; font-size:10px; margin-left:6px; border:1px solid #334155; }
+  .cc-ops-badge.high { background:#7f1d1d; color:#fecaca; border-color:#ef4444; }
+  .cc-ops-badge.normal { background:#1e293b; color:#cbd5e1; }
+  .cc-ops-badge.unread { background:#1d4ed8; color:#dbeafe; border-color:#60a5fa; }
+  .cc-ops-note { width:100%; margin-top:6px; padding:5px; background:#0f172a; color:#e2e8f0; border:1px solid #334155; border-radius:6px; font:inherit; }
+  .cc-ops-popover { position: fixed; z-index: 10000; max-width: 320px; background:#111827; color:#e5e7eb; border:1px solid #475569; border-radius:8px; padding:8px 10px; font: 11px/1.45 ui-monospace, monospace; box-shadow:0 8px 24px rgba(0,0,0,.45); display:none; pointer-events:none; white-space:pre-wrap; }
+  .cc-ops-popover.open { display:block; }
   .cc-ops-section { border: 1px solid #1e293b; border-radius: 6px; padding: 10px; margin-bottom: 12px; background: #111827; }
   .cc-ops-section h3 { margin: 0 0 8px; font-size: 12px; color: #a5b4fc; }
   .cc-ops-row { border-top: 1px solid #1e293b; padding: 8px 0; font-size: 11px; line-height: 1.5; }
@@ -919,21 +927,28 @@ document.querySelectorAll('.os-tab').forEach(tab => {
 })();
 </script>
 
-<button id="ccOpsFab" class="cc-ops-fab" onclick="ccOpsToggle()" title="Approvals, alerts, watches, preferences">Ops <span id="ccOpsCount" class="cc-ops-count">0</span></button>
-<div id="ccOpsDrawer" class="cc-ops-drawer">
+<button id="ccOpsFab" class="cc-ops-fab" onclick="ccOpsToggle()" title="Approvals, alerts, watches, preferences" aria-haspopup="dialog">Ops <span id="ccOpsCount" class="cc-ops-count">0</span></button>
+<div id="ccOpsDrawer" class="cc-ops-drawer" aria-label="Operations drawer">
   <div class="cc-ops-head"><h2>Operations</h2><button class="cc-ops-close" onclick="ccOpsToggle()">Close ✕</button></div>
-  <div class="cc-ops-section"><h3>⏳ Pending approvals</h3><div id="ccOpsApprovals" class="cc-ops-empty">Loading…</div></div>
-  <div class="cc-ops-section"><h3>🔔 Proactive alerts</h3><div id="ccOpsAlerts" class="cc-ops-empty">Loading…</div></div>
-  <div class="cc-ops-section"><h3>👁 Watches</h3><div id="ccOpsWatches" class="cc-ops-empty">Loading…</div>
+  <div class="cc-ops-section"><h3 id="ccOpsRouterTitle">🧭 Fast / Deep Router</h3><div id="ccOpsRouter" class="cc-ops-empty">Loading…</div></div>
+  <div class="cc-ops-section"><h3 id="ccOpsApprovalsTitle">⏳ HITL Tool &amp; Experiment Approvals</h3><div id="ccOpsApprovals" class="cc-ops-empty">Loading…</div></div>
+  <div class="cc-ops-section"><h3 id="ccOpsAlertsTitle">🔔 Proactive Alerts</h3><div id="ccOpsAlerts" class="cc-ops-empty">Loading…</div></div>
+  <div class="cc-ops-section"><h3 id="ccOpsWatchesTitle">👁 Watches</h3><div id="ccOpsWatches" class="cc-ops-empty">Loading…</div>
     <div class="cc-ops-add">
       <input id="ccOpsWatchName" placeholder="name" aria-label="Watch name">
       <select id="ccOpsWatchType" aria-label="Watch type"><option value="url_diff">url_diff</option><option value="rss">rss</option><option value="git_status">git_status</option><option value="health_check">health_check</option></select>
       <input id="ccOpsWatchTarget" class="wide" placeholder="https://… or /path/to/repo" aria-label="Watch target">
       <input id="ccOpsWatchInterval" type="number" min="15" value="300" aria-label="Interval seconds">
-      <button onclick="ccOpsAddWatch()">Add watch</button>
+      <button id="ccOpsWatchAddBtn" onclick="ccOpsAddWatch()">Add watch</button>
     </div>
   </div>
-  <div class="cc-ops-section"><h3>📚 Preferences</h3><div id="ccOpsPrefs" class="cc-ops-empty">Loading…</div></div>
+  <div class="cc-ops-section"><h3 id="ccOpsPrefsTitle">📚 Behavioral Preferences</h3><div id="ccOpsPrefs" class="cc-ops-empty">Loading…</div>
+    <div class="cc-ops-add">
+      <input id="ccOpsPrefText" class="wide" placeholder="Rule text (e.g. Prefer concise diffs)" aria-label="Preference rule text">
+      <input id="ccOpsPrefCategory" placeholder="category (style/workflow/safety)" aria-label="Preference category">
+      <button id="ccOpsPrefAddBtn" onclick="ccOpsAddPref()">Add preference</button>
+    </div>
+  </div>
 </div>
 
 <script src="app.js" defer></script>

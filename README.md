@@ -1,5 +1,7 @@
 # ContextCut-PRO
 
+[![Tests](https://github.com/StevoKeano/ContextCut-PRO/actions/workflows/test.yml/badge.svg)](https://github.com/StevoKeano/ContextCut-PRO/actions/workflows/test.yml)
+
 **Stop wasting tokens. Inject only what matters.**
 
 ContextCut-PRO is a transparent semantic RAG proxy that drops in front of any LLM — Ollama, OpenAI, OpenRouter, or any OpenAI-compatible endpoint. Zero application changes. It intercepts each request, finds the relevant chunks from your knowledge base, and injects only what scores above your threshold. If nothing is relevant, it injects nothing — saving you 50–90% on tokens.
@@ -1629,3 +1631,7 @@ Measured directly from `GET /api/context-mode/stats` across **259 intercepted to
 | **Payload Volume** | 4.66 MB (4,662,298 B) | 54.68 KB (54,677 B) | **4.61 MB saved (98.8%)** |
 | **Estimated Tokens** (~4 B/token) | ~1,165,575 tokens | ~13,669 tokens | **~1,151,906 tokens saved** |
 | **Compression Ratio** | 1.0× | **85.3×** | — |
+
+## Reliability & Testing
+
+Backed by **1,000+ automated unit, concurrency, and live integration tests** (`pytest -q` offline CI + `pytest --live` end-to-end validation).

@@ -1122,7 +1122,7 @@ _JSON_LEGACY = os.path.join(
 
 
 def _get_db() -> sqlite3.Connection:
-    return sqlite3.connect(SESSION_FILE, check_same_thread=False)
+    return sqlite3.connect(SESSION_FILE, check_same_thread=False, timeout=10.0)
 
 
 def _init_db():
@@ -9297,6 +9297,24 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)[:200]}, 500)
             return
+        if path == "/api/router/stats":
+            try:
+                hitl_raw = os.environ.get("CONTEXTCUT_HITL_GATE_ENABLED", "").strip().lower()
+                hitl_gate_enabled = hitl_raw in ("1","true","yes","on") if hitl_raw else False
+                self._send_json({
+                    "ok": True,
+                    "enabled": bool(FAST_ROUTER_ENABLED),
+                    "fast_model": FAST_MODEL,
+                    "fast_max_tokens": int(FAST_MAX_TOKENS),
+                    "fast_routed": int(_ROUTE_STATS.get("fast_routed", 0)),
+                    "deep_routed": int(_ROUTE_STATS.get("deep_routed", 0)),
+                    "last_route_reason": str(_ROUTE_STATS.get("last_route_reason", "")),
+                    "hitl_gate_enabled": bool(hitl_gate_enabled),
+                    "header": "X-ContextCut-Model-Lock: 1",
+                })
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:200]}, 500)
+            return
         if path == "/api/approvals":
             # Preserve existing experiment approvals API as-is.
             self._handle_experiment_get()
@@ -11032,27 +11050,81 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         if urllib.parse.urlparse(self.path).path.startswith("/api/watches/"):
             self._send_json({"ok": False, "error": "use DELETE"}, 405)
             return
+        if urllib.parse.urlparse(self.path).path == "/api/alerts/read":
+            try:
+                from proactive_daemon import mark_alerts_read
+                n = mark_alerts_read()
+                self._send_json({"ok": True, "marked_read": int(n)})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:300]}, 500)
+            return
+        if urllib.parse.urlparse(self.path).path == "/api/preferences":
+            try:
+                body = json.loads(raw_body) if raw_body else {}
+                rule_text = str(body.get("rule_text") or "").strip()
+                if not rule_text:
+                    raise ValueError("rule_text is required")
+                category = str(body.get("category") or "style").strip() or "style"
+                confidence = float(body.get("confidence", 1.0))
+                from context_mode_store import ContextModeStore
+                with ContextModeStore("default") as _ps:
+                    pref = _ps.add_preference(rule_text, category=category, source="explicit", confidence=confidence)
+                self._send_json({"ok": True, "preference": pref})
+            except ValueError as e:
+                self._send_json({"ok": False, "error": str(e)[:300]}, 400)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:300]}, 500)
+            return
+        if urllib.parse.urlparse(self.path).path == "/api/router/config":
+            try:
+                body = json.loads(raw_body) if raw_body else {}
+                global FAST_ROUTER_ENABLED, FAST_MODEL, FAST_MAX_TOKENS
+                if "enabled" in body:
+                    FAST_ROUTER_ENABLED = bool(body.get("enabled"))
+                    os.environ["CONTEXTCUT_FAST_ROUTER_ENABLED"] = "true" if FAST_ROUTER_ENABLED else "false"
+                    _persist_env_key("CONTEXTCUT_FAST_ROUTER_ENABLED", "true" if FAST_ROUTER_ENABLED else "false")
+                if "fast_model" in body:
+                    FAST_MODEL = str(body.get("fast_model") or "").strip()
+                    os.environ["CONTEXTCUT_FAST_MODEL"] = FAST_MODEL
+                    _persist_env_key("CONTEXTCUT_FAST_MODEL", FAST_MODEL)
+                if "fast_max_tokens" in body:
+                    FAST_MAX_TOKENS = max(1, min(32768, int(body.get("fast_max_tokens") or FAST_MAX_TOKENS)))
+                    os.environ["CONTEXTCUT_FAST_MAX_TOKENS"] = str(FAST_MAX_TOKENS)
+                    _persist_env_key("CONTEXTCUT_FAST_MAX_TOKENS", str(FAST_MAX_TOKENS))
+                self._send_json({
+                    "ok": True,
+                    "enabled": bool(FAST_ROUTER_ENABLED),
+                    "fast_model": FAST_MODEL,
+                    "fast_max_tokens": int(FAST_MAX_TOKENS),
+                    "fast_routed": int(_ROUTE_STATS.get("fast_routed", 0)),
+                    "deep_routed": int(_ROUTE_STATS.get("deep_routed", 0)),
+                    "last_route_reason": str(_ROUTE_STATS.get("last_route_reason", "")),
+                })
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:300]}, 400)
+            return
 
         # HITL approvals resolve
         if urllib.parse.urlparse(self.path).path.startswith("/api/approvals/") and urllib.parse.urlparse(self.path).path.endswith("/resolve"):
             try:
-                approval_id = urllib.parse.urlparse(self.path).path.split("/")[-2]
+                approval_id = int(urllib.parse.urlparse(self.path).path.split("/")[-2])
                 body = json.loads(raw_body) if raw_body else {}
                 decision = str(body.get("decision","")).strip().lower()
                 note = str(body.get("note","") or "")
                 if decision not in ("approve","reject"):
                     raise ValueError("decision must be approve or reject")
+                status = "approved" if decision == "approve" else "rejected"
                 db = _get_db()
                 try:
                     db.execute("UPDATE hitl_approvals SET status=?, resolved_at=?, note=? WHERE id=?",
-                               ("approved" if decision=="approve" else "rejected", time.time(), note, int(approval_id)))
+                               (status, time.time(), note, approval_id))
                     db.commit()
-                    row = db.execute("SELECT * FROM hitl_approvals WHERE id=?", (int(approval_id),)).fetchone()
+                    row = db.execute("SELECT * FROM hitl_approvals WHERE id=?", (approval_id,)).fetchone()
                     cols = [d[1] for d in db.execute("PRAGMA table_info(hitl_approvals)").fetchall()]
                 finally:
                     db.close()
                 item = dict(zip(cols, row)) if row else None
-                self._send_json({"ok": True, "approval": item})
+                self._send_json({"ok": True, "approval": item, "id": approval_id, "status": status, "decision": decision})
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)[:300]}, 400)
             return

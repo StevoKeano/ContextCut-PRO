@@ -259,7 +259,7 @@ def _hitl_db_path(db_path: str | Path | None = None) -> Path:
 def _ensure_hitl_db(path: str | Path | None = None) -> sqlite3.Connection:
     target = _hitl_db_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target), check_same_thread=False)
+    conn = sqlite3.connect(str(target), check_same_thread=False, timeout=10.0)
     conn.execute(
         """CREATE TABLE IF NOT EXISTS hitl_approvals (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
