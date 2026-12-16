@@ -3127,6 +3127,67 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if route == "/api/jepa/points":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    limit = max(1, min(200, int(qs.get("limit", ["50"])[0])))
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    req = urllib.request.Request(
+                        "http://127.0.0.1:6333/collections/contextcut_mm_latent/points/scroll",
+                        data=json.dumps({"limit": limit, "with_payload": True, "with_vector": False}).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with opener.open(req, timeout=15) as resp:
+                        raw_pts = json.loads(resp.read().decode()).get("result", {}).get("points", [])
+                    pts = []
+                    for pt in raw_pts:
+                        pl = pt.get("payload") or {}
+                        pts.append({
+                            "id": str(pt.get("id")),
+                            "artifact_path": pl.get("artifact_path"),
+                            "decoded": bool(pl.get("decoded") and pl.get("decoded_text")),
+                            "decoded_text": pl.get("decoded_text"),
+                            "decoded_at": pl.get("decoded_at"),
+                            "created_at": pl.get("created_at"),
+                        })
+                    pts.sort(key=lambda x: x.get("decoded_at") or x.get("created_at") or 0.0, reverse=True)
+                    body = json.dumps({"ok": True, "points": pts}).encode()
+                    self.send_response(200)
+                except Exception as _je:
+                    body = json.dumps({"ok": False, "error": str(_je), "points": []}).encode()
+                    self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if route.startswith("/api/jepa/artifact/"):
+                import mimetypes
+                point_id = route.split("/api/jepa/artifact/", 1)[1].strip("/")
+                try:
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    with opener.open(f"http://127.0.0.1:6333/collections/contextcut_mm_latent/points/{urllib.parse.quote(point_id)}", timeout=10) as resp:
+                        pl = (json.loads(resp.read().decode()).get("result") or {}).get("payload") or {}
+                    ap = pl.get("artifact_path") or ""
+                    allowed = Path("~/contextcut/artifacts/mm").expanduser().resolve()
+                    target = Path(ap).expanduser().resolve()
+                    target.relative_to(allowed)
+                    if not target.is_file():
+                        raise FileNotFoundError("Artifact missing")
+                    data = target.read_bytes()
+                    mime = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except (ValueError, FileNotFoundError):
+                    self.send_response(404)
+                    self.end_headers()
+                except Exception:
+                    self.send_response(500)
+                    self.end_headers()
+                return
             if route.startswith("/outputs/images/"):
                 self._serve_output_image()
                 return
@@ -4759,12 +4820,13 @@ tr.cloud-off td{{background:#0a1a2e!important;color:#22c55e!important;border-top
         </div>
         <div style="margin-top:8px;font-size:9px;color:var(--muted)">Live from <code>/api/context-mode/stats</code> · updated <span id="cmStatsUpdated">—</span></div>
       </div>
-      <div id="jepaStatusCard" style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surf2)">
+      <div id="jepaStatusCard" onclick="openJepaInspector()" title="Click to open Visual Memory Inspector" style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surf2);cursor:pointer">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
           <div style="display:flex;align-items:center;gap:8px">
             <span style="font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted)">JEPA Multimodal</span>
             <span id="jepaInfoTip" tabindex="0" title="JEPA front door: encodes visual frames into a shared latent space, collapses near-duplicate frames via cosine-similarity delta filtering (no VLM/Qdrant write), indexes novel latents for cross-modal recall in Qdrant, and decodes lazily only for high-similarity hits. Endpoint: /api/jepa/stats." style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:999px;border:1px solid var(--border);color:var(--muted);font-size:9px;cursor:help;flex:0 0 auto">i</span>
           </div>
+          <span style="font-size:9px;color:var(--accent);font-family:monospace">Inspect ↗</span>
           <span id="jepaStatusBadge" style="font-size:9px;font-weight:700;text-transform:uppercase;color:var(--muted);background:rgba(100,116,139,.14);border:1px solid rgba(100,116,139,.35);padding:2px 8px;border-radius:999px;letter-spacing:.4px">OFFLINE</span>
         </div>
         <div id="jepaModelInfo" style="font-size:10px;color:var(--muted);margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">—</div>
@@ -4903,7 +4965,7 @@ tr.cloud-off td{{background:#0a1a2e!important;color:#22c55e!important;border-top
       </div>
       <div class="input-row">
         <button class="att-btn" id="attachBtn" onclick="document.getElementById('fileInput').click()" title="Attach file to knowledge base">📎</button>
-        <input type="file" id="fileInput" accept=".md,.txt,.py,.js,.ts,.html,.css,.csv,.json,.xml,.yaml,.yml,.go,.rs,.rb,.java,.c,.cpp,.h,.sh,.sql,.log,.pdf,.docx,.xlsx" style="display:none" onchange="attachFile(this)" />
+        <input type="file" id="fileInput" accept=".md,.txt,.py,.js,.ts,.html,.css,.csv,.json,.xml,.yaml,.yml,.go,.rs,.rb,.java,.c,.cpp,.h,.sh,.sql,.log,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp" style="display:none" onchange="attachFile(this)" />
         <label class="direct-image-lbl" id="directImageLbl" title="Send prompt directly to the diffusion model without the chat LLM"><input type="checkbox" id="directImageChk" onchange="toggleDirectImage(this)"> Direct image</label>
         <textarea class="chat-input" id="chatInput" rows="2" role="textbox" aria-label="Message input"
           placeholder="Type a message… (Enter to send, Shift+Enter for newline). Try: /clear, /help"
@@ -6450,6 +6512,35 @@ async function attachFile(input) {{
   if (!file) return;
   if (file.size > 10 * 1024 * 1024) {{ alert('File too large (max 10MB): '+file.name); input.value = ''; return; }}
   const ext = '.' + file.name.split('.').pop().toLowerCase();
+  if (file.type.startsWith('image/') || {{'.png':1,'.jpg':1,'.jpeg':1,'.webp':1}}[ext]) {{
+    const dataUrl = await new Promise((resolve, reject) => {{
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(file);
+    }});
+    appendMsg('assistant', '🖼️ Indexing image **'+esc(file.name)+'** into JEPA visual memory...', '');
+    try {{
+      const rr = await fetch('/v1/chat/completions', {{
+        method: 'POST',
+        headers: {{'Content-Type':'application/json'}},
+        body: JSON.stringify({{
+          model: 'qwen4-cc:latest',
+          stream: false,
+          max_tokens: 64,
+          messages: [{{role:'user', content:[{{type:'text', text:'Index this image.'}}, {{type:'image_url', image_url:{{url:dataUrl}}}}]}}]
+        }})
+      }});
+      if (!rr.ok) throw new Error('HTTP '+rr.status);
+      appendMsg('assistant', '✅ **'+esc(file.name)+'** indexed into `contextcut_mm_latent`. Click **JEPA Multimodal** to inspect or decode.', '');
+      if (typeof fetchJepaStats === 'function') fetchJepaStats();
+    }} catch(e) {{
+      appendMsg('assistant', '❌ Image index failed: '+esc(e.message), '');
+    }} finally {{
+      input.value = '';
+    }}
+    return;
+  }}
   const allowed = {{'.md':1,'.txt':1,'.py':1,'.js':1,'.ts':1,'.html':1,'.css':1,'.csv':1,'.json':1,'.xml':1,'.yaml':1,'.yml':1,'.go':1,'.rs':1,'.rb':1,'.java':1,'.c':1,'.cpp':1,'.h':1,'.sh':1,'.sql':1,'.log':1,'.pdf':1,'.docx':1,'.xlsx':1}};
   if (!allowed[ext]) {{ alert('File type not supported: '+ext); input.value = ''; return; }}
   const content_b64 = await new Promise((resolve, reject) => {{
@@ -7162,6 +7253,65 @@ async function pollStrataMetrics() {{
     }}
   }}
 }}
+
+async function openJepaInspector() {{
+  let m = document.getElementById('jepaInspectorModal');
+  if (!m) {{
+    m = document.createElement('div');
+    m.id = 'jepaInspectorModal';
+    m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
+    m.innerHTML = '<div style="background:var(--surf,#111827);border:1px solid var(--border,#334155);border-radius:10px;width:min(760px,96vw);max-height:86vh;display:flex;flex-direction:column;overflow:hidden">'
+      + '<div style="padding:12px 16px;border-bottom:1px solid var(--border,#334155);display:flex;justify-content:space-between;align-items:center;gap:8px">'
+      + '<strong style="font-size:13px">JEPA Visual Memory Inspector</strong>'
+      + '<div style="display:flex;gap:8px">'
+      + '<button id="jepaDecodeBtn" onclick="runJepaDecodePending()" style="padding:4px 10px;font-size:11px;cursor:pointer">Decode Pending</button>'
+      + '<button onclick="document.getElementById(\'jepaInspectorModal\').style.display=\'none\'" style="padding:4px 10px;font-size:11px;cursor:pointer">Close</button>'
+      + '</div></div>'
+      + '<div id="jepaInspectorBody" style="padding:14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;font-size:12px">Loading...</div>'
+      + '</div>';
+    document.body.appendChild(m);
+  }}
+  m.style.display = 'flex';
+  await refreshJepaInspector();
+}}
+
+async function refreshJepaInspector() {{
+  const body = document.getElementById('jepaInspectorBody');
+  if (!body) return;
+  body.innerHTML = '<div style="color:var(--muted)">Loading points from contextcut_mm_latent…</div>';
+  try {{
+    const r = await fetch('/api/jepa/points');
+    const d = await r.json();
+    const pts = d.points || [];
+    if (!pts.length) {{ body.innerHTML = '<div style="color:var(--muted)">No visual points indexed yet. Attach a .png/.jpg via 📎.</div>'; return; }}
+    body.innerHTML = pts.map(p => {{
+      const badge = p.decoded ? '<span style="color:#34d399;font-weight:700">DECODED</span>' : '<span style="color:#fbbf24;font-weight:700">PENDING</span>';
+      const txt = p.decoded_text ? esc(p.decoded_text) : '<em style="color:var(--muted)">Not yet decoded</em>';
+      return '<div style="display:flex;gap:12px;padding:10px;border:1px solid var(--border,#334155);border-radius:6px;background:var(--surf2,#1f2937)">'
+        + '<img src="/api/jepa/artifact/' + encodeURIComponent(p.id) + '" style="width:72px;height:72px;object-fit:cover;border-radius:4px;flex:0 0 72px;background:#000" />'
+        + '<div style="min-width:0;flex:1">'
+        + '<div style="font-family:monospace;font-size:10px;color:var(--muted);margin-bottom:4px">' + esc(p.id.slice(0,12)) + ' · ' + badge + '</div>'
+        + '<div style="line-height:1.4;word-break:break-word">' + txt + '</div>'
+        + '</div></div>';
+    }}).join('');
+  }} catch(e) {{
+    body.innerHTML = '<div style="color:#f87171">Failed to load points: ' + esc(e.message) + '</div>';
+  }}
+}}
+
+async function runJepaDecodePending() {{
+  const btn = document.getElementById('jepaDecodeBtn');
+  if (btn) {{ btn.disabled = true; btn.textContent = 'Decoding…'; }}
+  try {{
+    const r = await fetch('/api/jepa/decode-pending', {{method: 'POST'}});
+    await r.json();
+    await refreshJepaInspector();
+    if (typeof fetchJepaStats === 'function') fetchJepaStats();
+  }} finally {{
+    if (btn) {{ btn.disabled = false; btn.textContent = 'Decode Pending'; }}
+  }}
+}}
+
 function jepaSet(id, text) {{ const el = document.getElementById(id); if (el) el.textContent = text; }}
 function jepaSetBadge(state) {{
   const el = document.getElementById('jepaStatusBadge');

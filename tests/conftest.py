@@ -12,6 +12,9 @@ from pathlib import Path
 
 import pytest
 
+@pytest.fixture(autouse=True)
+def _isolate_alert_webhook(monkeypatch):
+    monkeypatch.delenv("CONTEXTCUT_ALERT_WEBHOOK_URL", raising=False)
 
 def _ensure_ddgs():
     """Make ``from ddgs import DDGS`` importable when duckduckgo_search is absent."""
