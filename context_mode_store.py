@@ -742,6 +742,29 @@ class ContextModeStore:
             self.conn.commit()
         return out
 
+    def add_preference(self, rule_text: str, category: str = "style", source: str = "explicit", confidence: float = 1.0) -> dict:
+        self.ensure_preferences_table()
+        rule = re.sub(r"\s+", " ", str(rule_text or "")).strip()
+        if not rule:
+            raise ValueError("rule_text is required")
+        now = time.time()
+        cat = (category or "style").strip() or "style"
+        conf = max(0.0, min(1.0, float(confidence)))
+        row = self.conn.execute("SELECT id, hit_count FROM user_preferences WHERE lower(rule_text)=lower(?)", (rule,)).fetchone()
+        if row:
+            self.conn.execute("UPDATE user_preferences SET category=?, confidence=?, updated_at=? WHERE id=?", (cat, conf, now, int(row[0])))
+            pid = int(row[0])
+            hit_count = int(row[1] or 0)
+        else:
+            cur = self.conn.execute(
+                "INSERT INTO user_preferences(rule_text, category, confidence, hit_count, updated_at) VALUES(?,?,?,?,?)",
+                (rule, cat, conf, 0, now),
+            )
+            pid = int(cur.lastrowid)
+            hit_count = 0
+        self.conn.commit()
+        return {"id": pid, "rule_text": rule, "category": cat, "confidence": conf, "hit_count": hit_count, "updated_at": now, "source": source}
+
     def get_relevant_preferences(self, query: str, limit: int = 5):
         self.ensure_preferences_table()
         q = (query or "").lower()
