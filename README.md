@@ -526,6 +526,14 @@ fi
 
 `jepa_protocol.py` + the proxy front-door filter image-heavy turns before they bloat context: images are encoded to a shared latent (sidecar `JEPA_EMBED_URL`), near-duplicates are dropped (delta threshold), novel latents are indexed into `CONTEXTCUT_MM_LATENT` (Qdrant), and VLM/OCR decode runs lazily only for high-similarity hits (`JEPA_LAZY_VLM_MODEL`, default `qwen4-cc:latest`). It fails open when the sidecar/Qdrant/Ollama are unavailable, so text-only flows keep working.
 
+## JEPA Multimodal Context Protocol
+
+ContextCut-PRO includes a JEPA-inspired visual context filter (`jepa_protocol.py`) backed by a dedicated OpenCLIP ViT-L-14 embedding server (`tools/jepa_embed_server.py`, 768-dim vectors):
+
+- **Front-Door Frame Deduplication:** Computes latent visual embeddings before VLM/OCR decoding and skips near-duplicate frames above the configured cosine similarity threshold.
+- **Qdrant Latent Visual Index:** Stores compact image embeddings in Qdrant for fast cross-turn visual recall without re-sending raw images.
+- **Live Telemetry (`GET /api/jepa/stats`):** Exposes embedder health, indexed frame counts, duplicate skips, and embedding latency.
+
 ## Monitor via ntfy
 
 Point alerts at an [ntfy](https://ntfy.sh) topic (or any webhook that accepts JSON POST) to get push notifications for watcher/scheduler changes:
