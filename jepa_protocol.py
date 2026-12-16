@@ -84,6 +84,9 @@ _stats = {
     "sidecar_errors": 0,
     "last_sidecar_ok_ts": None,
     "last_sidecar_error": None,
+    "embed_calls_ok": 0,
+    "embed_latency_ms_total": 0.0,
+    "avg_embed_latency_ms": None,
 }
 
 # Per-session previous visual latent for delta filtering.
@@ -102,6 +105,15 @@ def _stat_inc(key: str, n: int = 1) -> None:
 def _stat_set(key: str, value: Any) -> None:
     with _stats_lock:
         _stats[key] = value
+
+
+def _record_embed_latency(elapsed_ms: float) -> None:
+    """Track a rolling average embed latency in milliseconds."""
+    with _stats_lock:
+        _stats["embed_calls_ok"] = int(_stats.get("embed_calls_ok", 0)) + 1
+        _stats["embed_latency_ms_total"] = float(_stats.get("embed_latency_ms_total", 0.0)) + elapsed_ms
+        n = int(_stats["embed_calls_ok"])
+        _stats["avg_embed_latency_ms"] = round(float(_stats["embed_latency_ms_total"]) / n, 2)
 
 
 def get_stats() -> dict[str, Any]:
@@ -137,6 +149,9 @@ def reset_runtime_state() -> None:
                 "sidecar_errors": 0,
                 "last_sidecar_ok_ts": None,
                 "last_sidecar_error": None,
+                "embed_calls_ok": 0,
+                "embed_latency_ms_total": 0.0,
+                "avg_embed_latency_ms": None,
             }
         )
     with _session_lock:
@@ -263,6 +278,7 @@ def _post_json(url: str, payload: dict[str, Any], timeout: float) -> dict[str, A
 def _sidecar_embed(payload: dict[str, Any]) -> list[float] | None:
     if not JEPA_ENABLED:
         return None
+    _t0 = time.monotonic()
     try:
         data = _post_json(JEPA_EMBED_URL, payload, timeout=JEPA_EMBED_TIMEOUT)
     except Exception as e:
@@ -285,6 +301,7 @@ def _sidecar_embed(payload: dict[str, Any]) -> list[float] | None:
         _stat_set("last_sidecar_error", f"dim mismatch: got {len(out)} expected {JEPA_VECTOR_DIM}")
         # don't hard-fail; normalize what we got
     out = _l2_normalize(out)
+    _record_embed_latency((time.monotonic() - _t0) * 1000.0)
     _stat_set("last_sidecar_ok_ts", time.time())
     _stat_set("last_sidecar_error", None)
     return out

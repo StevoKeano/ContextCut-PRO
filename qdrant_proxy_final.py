@@ -4743,6 +4743,37 @@ tr.cloud-off td{{background:#0a1a2e!important;color:#22c55e!important;border-top
         <div class="ctx-track"><div class="ctx-fill" id="ctxBar"></div></div>
         <div class="ctx-info"><span id="ctxTok">{last_tok:,} / {CTX_LIMIT:,} tokens</span><strong style="color:{bc}" id="ctxPct">{last_pct}%</strong></div>
       </div>
+      <div id="cmStatsCard" style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surf2)">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted)">Context-Mode Savings</span>
+            <span id="cmInfoTip" tabindex="0" title="Context-Mode intercepts tool output, indexes it into FTS5, and returns compact snippets instead of raw blobs. Tracks bytes saved, compression ratio, and intercepted tool calls. Endpoint: /api/context-mode/stats." style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:999px;border:1px solid var(--border);color:var(--muted);font-size:9px;cursor:help;flex:0 0 auto">i</span>
+          </div>
+          <span id="cmStatusBadge" style="font-size:9px;font-weight:700;text-transform:uppercase;color:var(--muted);background:rgba(100,116,139,.14);border:1px solid rgba(100,116,139,.35);padding:2px 8px;border-radius:999px;letter-spacing:.4px">IDLE</span>
+        </div>
+        <div style="display:flex;gap:18px;flex-wrap:wrap">
+          <div><div id="cmSavedBytes" style="font-size:14px;font-weight:800;color:#a5b4fc">—</div><div style="font-size:9px;color:var(--muted)">Bytes saved</div></div>
+          <div><div id="cmRatio" style="font-size:14px;font-weight:800;color:#22d3ee">—</div><div style="font-size:9px;color:var(--muted)">Compression</div></div>
+          <div><div id="cmIntercepted" style="font-size:14px;font-weight:800;color:var(--text)">—</div><div style="font-size:9px;color:var(--muted)">Calls intercepted</div></div>
+          <div><div id="cmIndexed" style="font-size:14px;font-weight:800;color:#34d399">—</div><div style="font-size:9px;color:var(--muted)">Chunks indexed</div></div>
+        </div>
+        <div style="margin-top:8px;font-size:9px;color:var(--muted)">Live from <code>/api/context-mode/stats</code> · updated <span id="cmStatsUpdated">—</span></div>
+      </div>
+      <div id="jepaStatusCard" style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surf2)">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted)">JEPA Multimodal</span>
+            <span id="jepaInfoTip" tabindex="0" title="JEPA front door: encodes visual frames into a shared latent space, collapses near-duplicate frames via cosine-similarity delta filtering (no VLM/Qdrant write), indexes novel latents for cross-modal recall in Qdrant, and decodes lazily only for high-similarity hits. Endpoint: /api/jepa/stats." style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:999px;border:1px solid var(--border);color:var(--muted);font-size:9px;cursor:help;flex:0 0 auto">i</span>
+          </div>
+          <span id="jepaStatusBadge" style="font-size:9px;font-weight:700;text-transform:uppercase;color:var(--muted);background:rgba(100,116,139,.14);border:1px solid rgba(100,116,139,.35);padding:2px 8px;border-radius:999px;letter-spacing:.4px">OFFLINE</span>
+        </div>
+        <div id="jepaModelInfo" style="font-size:10px;color:var(--muted);margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">—</div>
+        <div style="display:flex;gap:18px;flex-wrap:wrap">
+          <div><div id="jepaIndexedCount" style="font-size:14px;font-weight:800;color:#34d399">—</div><div style="font-size:9px;color:var(--muted)">Frames indexed</div></div>
+          <div><div id="jepaDedupCount" style="font-size:14px;font-weight:800;color:#fbbf24">—</div><div style="font-size:9px;color:var(--muted)">Duplicate skips</div></div>
+          <div><div id="jepaLatencyMs" style="font-size:14px;font-weight:800;color:var(--text)">—</div><div style="font-size:9px;color:var(--muted)">Avg embed latency</div></div>
+        </div>
+      </div>
       <div class="tbl-wrap">
         <table>
           <thead><tr><th>Time</th><th>Query</th><th>Before</th><th>After</th><th>CTX%</th><th>Hits</th></tr></thead>
@@ -7131,9 +7162,131 @@ async function pollStrataMetrics() {{
     }}
   }}
 }}
+function jepaSet(id, text) {{ const el = document.getElementById(id); if (el) el.textContent = text; }}
+function jepaSetBadge(state) {{
+  const el = document.getElementById('jepaStatusBadge');
+  if (!el) return;
+  const s = String(state || 'OFFLINE').toUpperCase();
+  el.textContent = s;
+  const styles = {{
+    ONLINE:   {{ color:'#34d399', bg:'rgba(52,211,153,.14)',  border:'rgba(52,211,153,.35)' }},
+    DEGRADED: {{ color:'#fbbf24', bg:'rgba(251,191,36,.14)',  border:'rgba(251,191,36,.35)' }},
+    DISABLED: {{ color:'#94a3b8', bg:'rgba(148,163,184,.14)', border:'rgba(148,163,184,.35)' }},
+    OFFLINE:  {{ color:'#f87171', bg:'rgba(248,113,113,.12)', border:'rgba(248,113,113,.35)' }},
+  }};
+  const st = styles[s] || styles.OFFLINE;
+  el.style.color = st.color; el.style.background = st.bg; el.style.borderColor = st.border;
+}}
+function jepaNum(v) {{ return (typeof v === 'number' && Number.isFinite(v)) ? String(v) : '—'; }}
+function jepaLatencyMs(d) {{
+  const cand = [d && d.avg_latency_ms, d && d.avg_embed_latency_ms, d && d.embed_latency_ms, d && d.avg_embed_ms];
+  for (const v of cand) {{ if (typeof v === 'number' && Number.isFinite(v)) return v.toFixed(1) + ' ms'; }}
+  return 'n/a';
+}}
+function jepaModelInfo(d) {{
+  const model = (d && (d.model || d.lazy_vlm_model || d.embed_model)) || '';
+  const dim = (d && typeof d.vector_dim === 'number' && d.vector_dim > 0) ? (d.vector_dim + 'd') : '';
+  const endpoint = (d && d.embed_url) || '';
+  let host = ''; try {{ host = endpoint ? new URL(endpoint).host : ''; }} catch (_) {{ host = ''; }}
+  const parts = [model, dim].filter(Boolean);
+  const left = parts.length ? parts.join(' · ') : 'JEPA sidecar';
+  return host ? (left + ' (' + host + ')') : left;
+}}
+function renderJepaStats(data) {{
+  const d = (data && typeof data === 'object') ? data : {{}};
+  const enabled = d.enabled === true;
+  const healthy = d.sidecar_healthy === true || d.jepa_sidecar_healthy === true;
+  const hasError = d.ok === false || (typeof d.error === 'string' && d.error);
+  let state = 'OFFLINE';
+  if (hasError && !enabled) state = 'OFFLINE';
+  else if (!enabled) state = 'DISABLED';
+  else if (healthy) state = 'ONLINE';
+  else state = 'DEGRADED';
+  jepaSetBadge(state);
+  jepaSet('jepaModelInfo', (enabled || d.embed_url || d.model) ? jepaModelInfo(d) : 'Disabled');
+  const indexed = (typeof d.indexed_latents === 'number') ? d.indexed_latents : (typeof d.indexed_count === 'number' ? d.indexed_count : null);
+  const deduped = (typeof d.filtered_duplicates === 'number') ? d.filtered_duplicates : (typeof d.deduped_count === 'number' ? d.deduped_count : null);
+  jepaSet('jepaIndexedCount', jepaNum(indexed));
+  jepaSet('jepaDedupCount', jepaNum(deduped));
+  jepaSet('jepaLatencyMs', jepaLatencyMs(d));
+}}
+function jepaSetOffline() {{
+  jepaSetBadge('OFFLINE');
+  jepaSet('jepaModelInfo', 'Stats unavailable');
+  jepaSet('jepaIndexedCount', '—');
+  jepaSet('jepaDedupCount', '—');
+  jepaSet('jepaLatencyMs', '—');
+}}
+async function fetchJepaStats() {{
+  if (!document.getElementById('jepaStatusCard')) return;
+  try {{
+    const r = await fetch('/api/jepa/stats', {{cache:'no-store'}});
+    if (!r.ok) throw new Error('http ' + r.status);
+    renderJepaStats(await r.json());
+  }} catch (_) {{
+    jepaSetOffline();
+  }}
+}}
+async function refreshJepaStats() {{ return fetchJepaStats(); }}
+function cmSetText(id, text) {{ const el = document.getElementById(id); if (el) el.textContent = text; }}
+function cmSetBadge(state) {{
+  const el = document.getElementById('cmStatusBadge');
+  if (!el) return;
+  const s = String(state || 'OFFLINE').toUpperCase();
+  el.textContent = s;
+  const styles = {{
+    ACTIVE:  {{ color:'#22d3ee', bg:'rgba(34,211,238,.14)',  border:'rgba(34,211,238,.35)' }},
+    IDLE:    {{ color:'#94a3b8', bg:'rgba(148,163,184,.14)', border:'rgba(148,163,184,.35)' }},
+    OFFLINE: {{ color:'#f87171', bg:'rgba(248,113,113,.12)', border:'rgba(248,113,113,.35)' }},
+  }};
+  const st = styles[s] || styles.OFFLINE;
+  el.style.color = st.color; el.style.background = st.bg; el.style.borderColor = st.border;
+}}
+function fmtBytes(n) {{
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '—';
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / (1024 * 1024)).toFixed(2) + ' MB';
+}}
+function renderContextModeStats(data) {{
+  const d = (data && typeof data === 'object') ? data : {{}};
+  const s = (d.savings && typeof d.savings === 'object') ? d.savings : d;
+  const saved = (typeof s.bytes_saved === 'number') ? s.bytes_saved : ((typeof s.raw_bytes_total === 'number' && typeof s.sent_bytes_total === 'number') ? (s.raw_bytes_total - s.sent_bytes_total) : null);
+  const raw = (typeof s.raw_bytes_total === 'number') ? s.raw_bytes_total : ((typeof s.bytes_saved === 'number' && typeof s.sent_bytes_total === 'number') ? (s.bytes_saved + s.sent_bytes_total) : null);
+  const ratio = (typeof s.compression_ratio === 'number' && Number.isFinite(s.compression_ratio)) ? s.compression_ratio : ((typeof raw === 'number' && raw > 0 && typeof saved === 'number') ? (raw / Math.max(raw - saved, 1)) : null);
+  const calls = (typeof s.tool_calls_intercepted === 'number') ? s.tool_calls_intercepted : (typeof s.intercepted_calls === 'number' ? s.intercepted_calls : null);
+  const indexed = (typeof s.indexed_chunks === 'number') ? s.indexed_chunks : null;
+  const active = (typeof calls === 'number' && calls > 0) || (typeof saved === 'number' && saved > 0) || d.enabled === true;
+  cmSetBadge(active ? 'ACTIVE' : 'IDLE');
+  cmSetText('cmSavedBytes', fmtBytes(saved));
+  cmSetText('cmRatio', (typeof ratio === 'number' && Number.isFinite(ratio)) ? (ratio.toFixed(2) + 'x') : '—');
+  cmSetText('cmIntercepted', (typeof calls === 'number') ? String(calls) : '—');
+  cmSetText('cmIndexed', (typeof indexed === 'number') ? String(indexed) : '—');
+  cmSetText('cmStatsUpdated', new Date().toLocaleTimeString());
+}}
+function cmSetOffline() {{
+  cmSetBadge('OFFLINE');
+  cmSetText('cmSavedBytes', '—');
+  cmSetText('cmRatio', '—');
+  cmSetText('cmIntercepted', '—');
+  cmSetText('cmIndexed', '—');
+  cmSetText('cmStatsUpdated', new Date().toLocaleTimeString());
+}}
+async function fetchContextModeStats() {{
+  if (!document.getElementById('cmStatsCard')) return;
+  try {{
+    const r = await fetch('/api/context-mode/stats', {{cache:'no-store'}});
+    if (!r.ok) throw new Error('http ' + r.status);
+    renderContextModeStats(await r.json());
+  }} catch (_) {{
+    cmSetOffline();
+  }}
+}}
 setInterval(pollStats, 3000);
 setInterval(pollLicense, 5000);
 setInterval(pollGpu, 5000);
+setInterval(fetchJepaStats, 5000);
+setInterval(fetchContextModeStats, 5000);
 if (window.__CC_IS_STRATA) {{
   const tokEl = document.getElementById('tokBadge');
   if (tokEl) tokEl.style.display = 'inline-block';
@@ -7143,6 +7296,8 @@ if (window.__CC_IS_STRATA) {{
 pollStats();
 pollLicense();
 pollGpu();
+fetchJepaStats();
+fetchContextModeStats();
 fetchModels();
 loadState();
 initSession().then(() => syncShellModeFromUi());

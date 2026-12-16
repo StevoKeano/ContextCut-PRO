@@ -184,16 +184,23 @@ function cmSetOffline() {
 }
 
 function renderContextModeStats(data) {
-  const s = data && data.savings ? data.savings : {};
-  const ratio = typeof s.ratio === "number" ? s.ratio : 0;
-  const saved = typeof s.bytes_saved === "number" ? s.bytes_saved : 0;
-  const calls = typeof s.intercepted_calls === "number" ? s.intercepted_calls : 0;
+  const d = (data && typeof data === "object") ? data : {};
+  const s = (d.savings && typeof d.savings === "object") ? d.savings : d;
+  const saved = (typeof s.bytes_saved === "number") ? s.bytes_saved
+    : ((typeof s.raw_bytes_total === "number" && typeof s.sent_bytes_total === "number") ? (s.raw_bytes_total - s.sent_bytes_total) : 0);
+  const raw = (typeof s.raw_bytes_total === "number") ? s.raw_bytes_total
+    : ((typeof s.bytes_saved === "number" && typeof s.sent_bytes_total === "number") ? (s.bytes_saved + s.sent_bytes_total) : 0);
+  const ratio = (typeof s.compression_ratio === "number") ? s.compression_ratio
+    : (typeof s.ratio === "number" ? s.ratio : ((raw > 0 && saved > 0) ? (raw / Math.max(raw - saved, 1)) : 0));
+  const calls = (typeof s.tool_calls_intercepted === "number") ? s.tool_calls_intercepted
+    : (typeof s.intercepted_calls === "number" ? s.intercepted_calls : 0);
+  const tokensSaved = (typeof s.tokens_saved === "number") ? s.tokens_saved : 0;
 
-  cmSet("cm-status", data && data.enabled ? "active" : "idle");
-  cmSet("cm-ratio", fmtPct(ratio));
+  cmSet("cm-status", (calls > 0 || saved > 0 || d.enabled) ? "active" : "idle");
+  cmSet("cm-ratio", (ratio && Number.isFinite(ratio)) ? (ratio.toFixed(2) + "x") : fmtPct(0));
   cmSet("cm-saved", fmtBytes(saved));
   cmSet("cm-calls", fmtNum(calls));
-  cmSet("cm-tokens", fmtNum(typeof s.tokens_saved === "number" ? s.tokens_saved : 0));
+  cmSet("cm-tokens", fmtNum(tokensSaved));
   cmSet("cm-updated", fmtTime(new Date().toISOString()));
 }
 
@@ -208,6 +215,103 @@ async function fetchContextModeStats() {
   } catch {
     cmSetOffline();
   }
+}
+
+// ── JEPA Multimodal status card ──────────────────────────────────────────────
+// Polls GET /api/jepa/stats and renders front-door dedup/index health.
+function jepaSet(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function jepaSetBadge(state) {
+  const el = document.getElementById("jepaStatusBadge");
+  if (!el) return;
+  const s = String(state || "OFFLINE").toUpperCase();
+  el.textContent = s;
+  const styles = {
+    ONLINE:   { color: "#34d399", bg: "rgba(52,211,153,0.14)",  border: "rgba(52,211,153,0.35)" },
+    DEGRADED: { color: "#fbbf24", bg: "rgba(251,191,36,0.14)",  border: "rgba(251,191,36,0.35)" },
+    DISABLED: { color: "#94a3b8", bg: "rgba(148,163,184,0.14)", border: "rgba(148,163,184,0.35)" },
+    OFFLINE:  { color: "#f87171", bg: "rgba(248,113,113,0.12)", border: "rgba(248,113,113,0.35)" },
+  };
+  const st = styles[s] || styles.OFFLINE;
+  el.style.color = st.color;
+  el.style.background = st.bg;
+  el.style.borderColor = st.border;
+}
+
+function jepaNum(v) {
+  return (typeof v === "number" && Number.isFinite(v)) ? fmtNum(v) : "—";
+}
+
+function jepaLatencyMs(data) {
+  const cand = [data?.avg_latency_ms, data?.avg_embed_latency_ms, data?.embed_latency_ms, data?.avg_embed_ms];
+  for (const v of cand) {
+    if (typeof v === "number" && Number.isFinite(v)) return `${v.toFixed(1)} ms`;
+  }
+  return "n/a";
+}
+
+function jepaModelInfo(data) {
+  const model = data?.model || data?.lazy_vlm_model || data?.embed_model || "";
+  const dim = (typeof data?.vector_dim === "number" && data.vector_dim > 0) ? `${data.vector_dim}d` : "";
+  const endpoint = data?.embed_url || "";
+  let host = "";
+  try { host = endpoint ? new URL(endpoint).host : ""; } catch (_) { host = ""; }
+  const parts = [model, dim].filter(Boolean);
+  const left = parts.length ? parts.join(" · ") : "JEPA sidecar";
+  return host ? `${left} (${host})` : left;
+}
+
+function renderJepaStats(data) {
+  const d = (data && typeof data === "object") ? data : {};
+  const enabled = d.enabled === true;
+  const healthy = d.sidecar_healthy === true || d.jepa_sidecar_healthy === true;
+  const hasError = d.ok === false || (typeof d.error === "string" && d.error);
+
+  let state = "OFFLINE";
+  if (hasError && !enabled) state = "OFFLINE";
+  else if (!enabled) state = "DISABLED";
+  else if (healthy) state = "ONLINE";
+  else state = "DEGRADED";
+
+  jepaSetBadge(state);
+  jepaSet("jepaModelInfo", enabled || d.embed_url || d.model ? jepaModelInfo(d) : "Disabled");
+  const indexed = (typeof d.indexed_latents === "number") ? d.indexed_latents
+    : (typeof d.indexed_count === "number" ? d.indexed_count : null);
+  const deduped = (typeof d.filtered_duplicates === "number") ? d.filtered_duplicates
+    : (typeof d.deduped_count === "number" ? d.deduped_count : null);
+  jepaSet("jepaIndexedCount", jepaNum(indexed));
+  jepaSet("jepaDedupCount", jepaNum(deduped));
+  jepaSet("jepaLatencyMs", jepaLatencyMs(d));
+  jepaSet("jepa-updated", fmtTime(new Date().toISOString()));
+}
+
+function jepaSetOffline() {
+  jepaSetBadge("OFFLINE");
+  jepaSet("jepaModelInfo", "Stats unavailable");
+  jepaSet("jepaIndexedCount", "—");
+  jepaSet("jepaDedupCount", "—");
+  jepaSet("jepaLatencyMs", "—");
+  jepaSet("jepa-updated", fmtTime(new Date().toISOString()));
+}
+
+async function fetchJepaStats() {
+  const card = document.getElementById("jepaStatusCard");
+  if (!card) return;
+  try {
+    const res = await fetch("/api/jepa/stats", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderJepaStats(data);
+  } catch {
+    jepaSetOffline();
+  }
+}
+
+async function refreshJepaStats() {
+  return fetchJepaStats();
 }
 
 // Strata metrics are polled alongside the context-mode card on the proxy
@@ -237,6 +341,10 @@ function initApp() {
   if (document.getElementById("cm-card")) {
     fetchContextModeStats();
     setInterval(fetchContextModeStats, CM_POLL_INTERVAL_MS);
+  }
+  if (document.getElementById("jepaStatusCard")) {
+    fetchJepaStats();
+    setInterval(fetchJepaStats, CM_POLL_INTERVAL_MS);
   }
   if (document.getElementById("strata-metrics")) {
     fetchStrataMetrics();
@@ -320,7 +428,8 @@ const _CC_OPS_POPOVERS = [
   {sel:"#ccOpsApprovalsTitle", text:"HITL Tool & Experiment Approvals: risky tool calls (shell/agent/SQL/privileged ops) are queued for approve/reject. Env: CONTEXTCUT_HITL_GATE_ENABLED. Resolve API normalizes approve->approved, reject->rejected."},
   {sel:"#ccOpsAlertsTitle", text:"Proactive Watcher alerts: daemon checks watches and stores alerts with priority/source/timestamp. Env: CONTEXTCUT_WATCHER_ENABLED, CONTEXTCUT_WATCHER_POLL_SEC. Use Mark All Read to clear unread state."},
   {sel:"#ccOpsWatchesTitle", text:"Watches: url_diff/rss/git_status/health_check targets polled by proactive_daemon. Env: CONTEXTCUT_WATCHER_ENABLED, CONTEXTCUT_WATCHER_POLL_SEC. Tracks interval_sec, last_checked_at, last_hash."},
-  {sel:"#ccOpsPrefsTitle", text:"Behavioral Preference Memory: explicit/learned rules injected into context when enabled. Env: CONTEXTCUT_PREF_MEMORY_ENABLED. Manage rules (rule_text/category/confidence/hit_count/updated_at)."}
+  {sel:"#ccOpsPrefsTitle", text:"Behavioral Preference Memory: explicit/learned rules injected into context when enabled. Env: CONTEXTCUT_PREF_MEMORY_ENABLED. Manage rules (rule_text/category/confidence/hit_count/updated_at)."},
+  {sel:"#jepaInfoTip", text:"JEPA multimodal front door: encodes visual frames into a shared latent space, collapses near-duplicate frames via cosine-similarity delta filtering (no VLM/Qdrant write), indexes novel latents for cross-modal recall in Qdrant, and decodes lazily only for high-similarity hits. Endpoint: /api/jepa/stats."}
 ];
 var _ccOpsPopoverEl = null;
 var _ccOpsPopoverBound = false;

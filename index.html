@@ -389,20 +389,38 @@
   </div>
 </div>
 
-<!-- ── Live Context-Mode Compression card (polled by app.js) ── -->
+<!-- ── Live Context-Mode Compression + JEPA status cards (polled by app.js) ── -->
 <div class="container" id="cm-card" style="padding:24px 24px 0;">
-  <div style="max-width:520px;margin:0 auto;background:rgba(99,102,241,0.06);border:1px solid rgba(99,102,241,0.18);border-radius:12px;padding:20px 24px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-      <strong style="font-size:0.95rem;color:#a5b4fc;letter-spacing:0.3px;">Context-Mode Compression</strong>
-      <span id="cm-status" style="font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#64748b;">idle</span>
+  <div style="display:flex;gap:16px;flex-wrap:wrap;justify-content:center;align-items:stretch;">
+    <div style="flex:1 1 320px;max-width:520px;background:rgba(99,102,241,0.06);border:1px solid rgba(99,102,241,0.18);border-radius:12px;padding:20px 24px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <strong style="font-size:0.95rem;color:#a5b4fc;letter-spacing:0.3px;">Context-Mode Compression</strong>
+        <span id="cm-status" style="font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#64748b;">idle</span>
+      </div>
+      <div style="display:flex;gap:24px;flex-wrap:wrap;">
+        <div><div id="cm-ratio" style="font-size:1.3rem;font-weight:800;color:#22d3ee;">—</div><div style="font-size:0.75rem;color:#64748b;">Compression ratio</div></div>
+        <div><div id="cm-saved" style="font-size:1.3rem;font-weight:800;color:#a5b4fc;">—</div><div style="font-size:0.75rem;color:#64748b;">Bytes saved</div></div>
+        <div><div id="cm-calls" style="font-size:1.3rem;font-weight:800;color:#e2e8f0;">—</div><div style="font-size:0.75rem;color:#64748b;">Tool calls intercepted</div></div>
+        <div><div id="cm-tokens" style="font-size:1.3rem;font-weight:800;color:#e2e8f0;">—</div><div style="font-size:0.75rem;color:#64748b;">Tokens saved</div></div>
+      </div>
+      <div style="margin-top:10px;font-size:0.7rem;color:#475569;">Live from <code>/api/context-mode/stats</code> · updated <span id="cm-updated">—</span></div>
     </div>
-    <div style="display:flex;gap:24px;flex-wrap:wrap;">
-      <div><div id="cm-ratio" style="font-size:1.3rem;font-weight:800;color:#22d3ee;">—</div><div style="font-size:0.75rem;color:#64748b;">Compression ratio</div></div>
-      <div><div id="cm-saved" style="font-size:1.3rem;font-weight:800;color:#a5b4fc;">—</div><div style="font-size:0.75rem;color:#64748b;">Bytes saved</div></div>
-      <div><div id="cm-calls" style="font-size:1.3rem;font-weight:800;color:#e2e8f0;">—</div><div style="font-size:0.75rem;color:#64748b;">Tool calls intercepted</div></div>
-      <div><div id="cm-tokens" style="font-size:1.3rem;font-weight:800;color:#e2e8f0;">—</div><div style="font-size:0.75rem;color:#64748b;">Tokens saved</div></div>
+    <div id="jepaStatusCard" style="flex:1 1 320px;max-width:520px;background:rgba(16,185,129,0.05);border:1px solid rgba(16,185,129,0.18);border-radius:12px;padding:20px 24px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:8px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <strong style="font-size:0.95rem;color:#6ee7b7;letter-spacing:0.3px;">JEPA Multimodal</strong>
+          <span id="jepaInfoTip" tabindex="0" style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;border:1px solid #475569;color:#94a3b8;font-size:0.65rem;cursor:help;flex:0 0 auto;">i</span>
+        </div>
+        <span id="jepaStatusBadge" style="font-size:0.72rem;font-weight:700;text-transform:uppercase;color:#64748b;background:rgba(100,116,139,0.14);border:1px solid rgba(100,116,139,0.35);padding:2px 8px;border-radius:999px;letter-spacing:0.4px;">OFFLINE</span>
+      </div>
+      <div id="jepaModelInfo" style="font-size:0.78rem;color:#94a3b8;margin-bottom:12px;min-height:1.1em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">—</div>
+      <div style="display:flex;gap:24px;flex-wrap:wrap;">
+        <div><div id="jepaIndexedCount" style="font-size:1.3rem;font-weight:800;color:#34d399;">—</div><div style="font-size:0.75rem;color:#64748b;">Frames indexed</div></div>
+        <div><div id="jepaDedupCount" style="font-size:1.3rem;font-weight:800;color:#fbbf24;">—</div><div style="font-size:0.75rem;color:#64748b;">Duplicate skips</div></div>
+        <div><div id="jepaLatencyMs" style="font-size:1.3rem;font-weight:800;color:#e2e8f0;">—</div><div style="font-size:0.75rem;color:#64748b;">Avg embed latency</div></div>
+      </div>
+      <div style="margin-top:10px;font-size:0.7rem;color:#475569;">Live from <code>/api/jepa/stats</code> · updated <span id="jepa-updated">—</span></div>
     </div>
-    <div style="margin-top:10px;font-size:0.7rem;color:#475569;">Live from <code>/api/context-mode/stats</code> · updated <span id="cm-updated">—</span></div>
   </div>
 </div>
 

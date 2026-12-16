@@ -242,3 +242,22 @@ def test_format_visual_recall_block():
     assert "abcdef123456" in block
     assert "lazy-decoded" in block
     assert "UI: dashboard" in block
+
+
+def test_embed_latency_tracked_in_stats(monkeypatch):
+    # successful sidecar embeds should record a rolling average latency
+    calls = {"n": 0}
+
+    def fake_post(url, payload, timeout):
+        calls["n"] += 1
+        return {"vector": [1.0, 0.0, 0.0, 0.0]}
+
+    monkeypatch.setattr(jp, "_post_json", fake_post)
+    v1 = jp.encode_image_latent(_png_bytes(1))
+    v2 = jp.encode_image_latent(_png_bytes(2))
+    assert v1 is not None and v2 is not None
+    stats = jp.get_stats()
+    assert stats["embed_calls_ok"] == 2
+    assert isinstance(stats["avg_embed_latency_ms"], float)
+    assert stats["avg_embed_latency_ms"] >= 0.0
+    assert jp._stats["embed_latency_ms_total"] > 0.0
