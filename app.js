@@ -242,6 +242,11 @@ function initApp() {
     fetchStrataMetrics();
     setInterval(fetchStrataMetrics, CM_POLL_INTERVAL_MS);
   }
+  if (document.getElementById("ccOpsFab")) {
+    ccOpsInitPopovers();
+    ccOpsLoad();
+    if (!window.__ccOpsPoll) window.__ccOpsPoll = setInterval(ccOpsLoad, 5000);
+  }
 }
 
 if (document.readyState === "loading") {
@@ -261,9 +266,11 @@ function ccOpsToggle() {
   ccOpsLoad();
 }
 function ccOpsResolve(id, decision) {
+  const noteEl = document.getElementById("ccOpsNote-" + id);
+  const note = (noteEl && noteEl.value) ? noteEl.value : "resolved from dashboard";
   ccOpsFetch("/api/approvals/" + encodeURIComponent(id) + "/resolve", {
     method: "POST", headers: {"Content-Type":"application/json"},
-    body: JSON.stringify({decision: decision, note: "resolved from dashboard"})
+    body: JSON.stringify({decision: decision, note: note})
   }).then(ccOpsLoad);
 }
 function ccOpsDeleteWatch(id) { ccOpsFetch("/api/watches/" + encodeURIComponent(id), {method:"DELETE"}).then(ccOpsLoad); }
@@ -278,11 +285,153 @@ function ccOpsAddWatch() {
     method: "POST", headers: {"Content-Type":"application/json"},
     body: JSON.stringify({name:name.trim(), watch_type:watchType, target:target.trim(), interval_sec:interval})
   }).then(() => {
-    document.getElementById("ccOpsWatchName").value = "";
-    document.getElementById("ccOpsWatchTarget").value = "";
+    const n = document.getElementById("ccOpsWatchName"); if (n) n.value = "";
+    const t = document.getElementById("ccOpsWatchTarget"); if (t) t.value = "";
     ccOpsLoad();
   });
 }
+function ccOpsAddPref() {
+  const textEl = document.getElementById("ccOpsPrefText");
+  const catEl = document.getElementById("ccOpsPrefCategory");
+  const rule_text = (textEl && textEl.value || "").trim();
+  const category = ((catEl && catEl.value) || "style").trim() || "style";
+  if (!rule_text) { alert("rule_text is required"); return; }
+  ccOpsFetch("/api/preferences", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({rule_text, category, confidence: 1.0})
+  }).then(() => { if (textEl) textEl.value = ""; ccOpsLoad(); });
+}
+function ccOpsMarkAlertsRead() {
+  ccOpsFetch("/api/alerts/read", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"}).then(ccOpsLoad);
+}
+function ccOpsSaveRouterConfig() {
+  const enabled = !!(document.getElementById("ccOpsRouterEnabled") && document.getElementById("ccOpsRouterEnabled").checked);
+  const fast_model = ((document.getElementById("ccOpsRouterModel") || {}).value || "").trim();
+  const fast_max_tokens = Number(((document.getElementById("ccOpsRouterMaxTok") || {}).value) || 1200);
+  ccOpsFetch("/api/router/config", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({enabled, fast_model, fast_max_tokens})
+  }).then(ccOpsLoad);
+}
+
+const _CC_OPS_POPOVERS = [
+  {sel:"#ccOpsFab", text:"Operations drawer: review/resolve HITL tool and experiment approvals, inspect proactive alerts, manage watches, and tune behavioral preferences. Env: CONTEXTCUT_HITL_GATE_ENABLED, CONTEXTCUT_WATCHER_ENABLED, CONTEXTCUT_PREF_MEMORY_ENABLED, CONTEXTCUT_FAST_ROUTER_ENABLED. Header: X-ContextCut-Model-Lock: 1 bypasses fast routing."},
+  {sel:"#ccOpsRouterTitle", text:"Fast / Deep Model Router: small/local prompts can route to FAST_MODEL with FAST_MAX_TOKENS cap; larger/risky prompts stay on the deep model. Env: CONTEXTCUT_FAST_ROUTER_ENABLED, CONTEXTCUT_FAST_MODEL, CONTEXTCUT_FAST_MAX_TOKENS. Header: X-ContextCut-Model-Lock: 1 forces the selected model."},
+  {sel:"#ccOpsApprovalsTitle", text:"HITL Tool & Experiment Approvals: risky tool calls (shell/agent/SQL/privileged ops) are queued for approve/reject. Env: CONTEXTCUT_HITL_GATE_ENABLED. Resolve API normalizes approve->approved, reject->rejected."},
+  {sel:"#ccOpsAlertsTitle", text:"Proactive Watcher alerts: daemon checks watches and stores alerts with priority/source/timestamp. Env: CONTEXTCUT_WATCHER_ENABLED, CONTEXTCUT_WATCHER_POLL_SEC. Use Mark All Read to clear unread state."},
+  {sel:"#ccOpsWatchesTitle", text:"Watches: url_diff/rss/git_status/health_check targets polled by proactive_daemon. Env: CONTEXTCUT_WATCHER_ENABLED, CONTEXTCUT_WATCHER_POLL_SEC. Tracks interval_sec, last_checked_at, last_hash."},
+  {sel:"#ccOpsPrefsTitle", text:"Behavioral Preference Memory: explicit/learned rules injected into context when enabled. Env: CONTEXTCUT_PREF_MEMORY_ENABLED. Manage rules (rule_text/category/confidence/hit_count/updated_at)."}
+];
+var _ccOpsPopoverEl = null;
+var _ccOpsPopoverBound = false;
+function _ccOpsEnsurePopover() {
+  if (_ccOpsPopoverEl && document.body.contains(_ccOpsPopoverEl)) return _ccOpsPopoverEl;
+  _ccOpsPopoverEl = document.createElement("div");
+  _ccOpsPopoverEl.id = "ccOpsPopover";
+  _ccOpsPopoverEl.className = "cc-ops-popover";
+  _ccOpsPopoverEl.setAttribute("role", "tooltip");
+  document.body.appendChild(_ccOpsPopoverEl);
+  return _ccOpsPopoverEl;
+}
+function _ccOpsHidePopover() {
+  const p = _ccOpsEnsurePopover();
+  p.classList.remove("open");
+  p.textContent = "";
+  const active = p._owner;
+  if (active && active.getAttribute("aria-describedby") === p.id) active.removeAttribute("aria-describedby");
+  p._owner = null;
+}
+function _ccOpsShowPopover(target, text) {
+  const p = _ccOpsEnsurePopover();
+  p.textContent = text;
+  p.classList.add("open");
+  p._owner = target;
+  target.setAttribute("aria-describedby", p.id);
+  const r = target.getBoundingClientRect();
+  const pad = 8;
+  let left = r.left;
+  let top = r.bottom + pad;
+  p.style.left = "0px"; p.style.top = "0px";
+  const pr = p.getBoundingClientRect();
+  if (left + pr.width > window.innerWidth - pad) left = Math.max(pad, window.innerWidth - pr.width - pad);
+  if (top + pr.height > window.innerHeight - pad) top = Math.max(pad, r.top - pr.height - pad);
+  if (left < pad) left = pad;
+  p.style.left = left + "px";
+  p.style.top = top + "px";
+}
+function ccOpsInitPopovers() {
+  const pop = _ccOpsEnsurePopover();
+  _CC_OPS_POPOVERS.forEach((def, idx) => {
+    const el = document.querySelector(def.sel);
+    if (!el || el.dataset.ccOpsPopoverBound === "1") return;
+    el.dataset.ccOpsPopoverBound = "1";
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    const show = () => _ccOpsShowPopover(el, def.text);
+    const hide = () => { if (pop._owner === el) _ccOpsHidePopover(); };
+    el.addEventListener("mouseenter", show);
+    el.addEventListener("mouseleave", hide);
+    el.addEventListener("focus", show);
+    el.addEventListener("blur", hide);
+  });
+  // dynamic key controls/badges inside drawer
+  const dynamic = [
+    ["#ccOpsRouterEnabled", "Enable/disable fast router. Env: CONTEXTCUT_FAST_ROUTER_ENABLED."],
+    ["#ccOpsRouterModel", "Fast model used for small/simple prompts. Env: CONTEXTCUT_FAST_MODEL."],
+    ["#ccOpsRouterMaxTok", "Prompt-token ceiling for fast routing. Env: CONTEXTCUT_FAST_MAX_TOKENS."],
+    ["#ccOpsRouterSaveBtn", "Save router config to env/runtime via POST /api/router/config."],
+    ["#ccOpsAlertsReadBtn", "Mark all proactive alerts as read via POST /api/alerts/read."],
+    ["#ccOpsWatchAddBtn", "Create a proactive watch (POST /api/watches). Env: CONTEXTCUT_WATCHER_ENABLED."],
+    ["#ccOpsPrefAddBtn", "Add an explicit preference rule (POST /api/preferences). Env: CONTEXTCUT_PREF_MEMORY_ENABLED."]
+  ];
+  dynamic.forEach(([sel, text]) => {
+    const el = document.querySelector(sel);
+    if (!el || el.dataset.ccOpsPopoverBound === "1") return;
+    el.dataset.ccOpsPopoverBound = "1";
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    el.addEventListener("mouseenter", () => _ccOpsShowPopover(el, text));
+    el.addEventListener("mouseleave", () => { if (pop._owner === el) _ccOpsHidePopover(); });
+    el.addEventListener("focus", () => _ccOpsShowPopover(el, text));
+    el.addEventListener("blur", () => { if (pop._owner === el) _ccOpsHidePopover(); });
+  });
+  document.querySelectorAll('[data-ccops-tip]').forEach(el => {
+    if (el.dataset.ccOpsPopoverBound === "1") return;
+    el.dataset.ccOpsPopoverBound = "1";
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    const text = el.getAttribute('data-ccops-tip') || '';
+    el.addEventListener("mouseenter", () => _ccOpsShowPopover(el, text));
+    el.addEventListener("mouseleave", () => { if (pop._owner === el) _ccOpsHidePopover(); });
+    el.addEventListener("focus", () => _ccOpsShowPopover(el, text));
+    el.addEventListener("blur", () => { if (pop._owner === el) _ccOpsHidePopover(); });
+  });
+  if (!_ccOpsPopoverBound) {
+    _ccOpsPopoverBound = true;
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") _ccOpsHidePopover(); });
+    window.addEventListener("resize", () => { if (_ccOpsPopoverEl && _ccOpsPopoverEl.classList.contains("open") && _ccOpsPopoverEl._owner) _ccOpsShowPopover(_ccOpsPopoverEl._owner, _ccOpsPopoverEl.textContent || ""); });
+    document.addEventListener("scroll", () => { if (_ccOpsPopoverEl && _ccOpsPopoverEl.classList.contains("open")) _ccOpsHidePopover(); }, true);
+  }
+}
+
+function ccOpsRenderRouter(data) {
+  const el = document.getElementById("ccOpsRouter");
+  if (!el) return;
+  const enabled = !!data.enabled;
+  const fastModel = ccOpsEsc(data.fast_model || "");
+  const fastMax = Number(data.fast_max_tokens || 1200);
+  const fast = Number(data.fast_routed || 0);
+  const deep = Number(data.deep_routed || 0);
+  const reason = ccOpsEsc(data.last_route_reason || "");
+  el.innerHTML = `
+    <div class="cc-ops-row">
+      <label><input id="ccOpsRouterEnabled" data-ccops-tip="Toggle fast routing. Env: CONTEXTCUT_FAST_ROUTER_ENABLED." type="checkbox" ${enabled ? "checked" : ""}> Fast router enabled</label>
+      <div class="cc-ops-kv"><span id="ccOpsRouterStats" data-ccops-tip="Router counters: fast_routed/deep_routed and last_route_reason from /api/router/stats.">fast_routed=${fast} · deep_routed=${deep} · last_route_reason=${reason || "(none)"}</span><br>Header: <code>X-ContextCut-Model-Lock: 1</code></div>
+      <div class="cc-ops-add">
+        <input id="ccOpsRouterModel" data-ccops-tip="Fast model name. Env: CONTEXTCUT_FAST_MODEL." placeholder="fast model (CONTEXTCUT_FAST_MODEL)" aria-label="Fast model" value="${fastModel}">
+        <input id="ccOpsRouterMaxTok" data-ccops-tip="Fast-route prompt token cap. Env: CONTEXTCUT_FAST_MAX_TOKENS." type="number" min="1" max="32768" value="${fastMax}" aria-label="Fast max tokens">
+        <button id="ccOpsRouterSaveBtn" data-ccops-tip="Persist router config via POST /api/router/config (updates env/runtime)." onclick="ccOpsSaveRouterConfig()">Save router config</button>
+      </div>
+    </div>`;
+}
+
 function ccOpsRenderApprovals(data) {
   const el = document.getElementById("ccOpsApprovals");
   if (!el) return 0;
@@ -290,9 +439,18 @@ function ccOpsRenderApprovals(data) {
   const exps = (data.approvals || []).filter(a => a.status === "pending");
   let html = "";
   tools.forEach(a => {
-    html += `<div class="cc-ops-row"><b>${ccOpsEsc(a.tool_name)}</b> — ${ccOpsEsc(a.risk_reason || "high-risk action")}<div class="cc-ops-actions"><button onclick="ccOpsResolve(${Number(a.id)},'approve')">Approve</button><button onclick="ccOpsResolve(${Number(a.id)},'reject')">Reject</button></div></div>`;
+    const args = String(a.args_json || "");
+    const argsShort = args.length > 180 ? args.slice(0, 180) + "…" : args;
+    const created = a.created_at ? new Date(Number(a.created_at) * 1000).toLocaleString() : "";
+    html += `<div class="cc-ops-row">
+      <b>${ccOpsEsc(a.tool_name || "tool")}</b> <span class="cc-ops-badge high" data-ccops-tip="HITL approval status. Pending items block risky tool/experiment actions until resolved."> ${ccOpsEsc(a.status || "pending")}</span>
+      <div class="cc-ops-kv">session=${ccOpsEsc(a.session_id || "-")} · created=${ccOpsEsc(created || "-")}<br>reason=${ccOpsEsc(a.risk_reason || "high-risk action")}</div>
+      <div class="cc-ops-kv">args: ${ccOpsEsc(argsShort || "(none)")}</div>
+      <input id="ccOpsNote-${Number(a.id)}" class="cc-ops-note" data-ccops-tip="Optional note stored with approval resolution." placeholder="Optional approval note" aria-label="Approval note">
+      <div class="cc-ops-actions"><button onclick="ccOpsResolve(${Number(a.id)},'approve')">Approve</button><button onclick="ccOpsResolve(${Number(a.id)},'reject')">Reject</button></div>
+    </div>`;
   });
-  exps.forEach(a => { html += `<div class="cc-ops-row">Experiment: ${ccOpsEsc(a.experiment_id || a.id)} <a href="/experiments">review →</a></div>`; });
+  exps.forEach(a => { html += `<div class="cc-ops-row"><b>Experiment</b>: ${ccOpsEsc(a.experiment_id || a.id)} <span class="cc-ops-badge normal">${ccOpsEsc(a.status || "pending")}</span> <a href="/experiments">review →</a></div>`; });
   el.innerHTML = html || '<div class="cc-ops-empty">No pending approvals</div>';
   return tools.length + exps.length;
 }
@@ -300,34 +458,52 @@ function ccOpsRenderAlerts(data) {
   const el = document.getElementById("ccOpsAlerts");
   if (!el) return 0;
   const alerts = data.alerts || [];
-  el.innerHTML = alerts.slice(0, 25).map(a => `<div class="cc-ops-row"><b>${ccOpsEsc(a.title)}</b> <span style="color:#f59e0b">${ccOpsEsc(a.priority || "normal")}</span><br>${ccOpsEsc(a.body || "")}</div>`).join("") || '<div class="cc-ops-empty">No alerts yet</div>';
+  const head = `<div class="cc-ops-actions" style="margin-bottom:8px"><button id="ccOpsAlertsReadBtn" data-ccops-tip="Marks all proactive alerts read via POST /api/alerts/read." onclick="ccOpsMarkAlertsRead()">Mark All Read</button></div>`;
+  const body = alerts.slice(0, 25).map(a => {
+    const pr = String(a.priority || "normal").toLowerCase() === "high" ? "high" : "normal";
+    const unread = !a.read;
+    const ts = a.created_at ? new Date(Number(a.created_at) * 1000).toLocaleString() : (a.timestamp || "");
+    return `<div class="cc-ops-row"><b>${ccOpsEsc(a.title || "alert")}</b> ${unread ? '<span class="cc-ops-badge unread" data-ccops-tip="Unread proactive alert.">unread</span>' : ''} <span class="cc-ops-badge ${pr}" data-ccops-tip="Alert priority (high/normal) from proactive watcher.">${ccOpsEsc(pr)}</span><div class="cc-ops-kv">source=${ccOpsEsc(a.source || a.watch_name || "-")} · ${ccOpsEsc(ts || "-")}</div>${ccOpsEsc(a.body || "")}</div>`;
+  }).join("") || '<div class="cc-ops-empty">No alerts yet</div>';
+  el.innerHTML = head + body;
   return Number(data.unread || 0);
 }
 function ccOpsRenderWatches(data) {
   const el = document.getElementById("ccOpsWatches");
   if (!el) return;
   const watches = data.watches || [];
-  el.innerHTML = watches.map(w => `<div class="cc-ops-row"><b>${ccOpsEsc(w.name)}</b> <span style="color:#475569">${ccOpsEsc(w.watch_type)}</span><br>${ccOpsEsc(w.target)}<div class="cc-ops-actions"><button onclick="ccOpsDeleteWatch(${Number(w.id)})">Delete</button></div></div>`).join("") || '<div class="cc-ops-empty">No watches configured</div>';
+  el.innerHTML = watches.map(w => {
+    const lastChecked = w.last_checked_at ? new Date(Number(w.last_checked_at) * 1000).toLocaleString() : "-";
+    const lastHash = String(w.last_hash || "");
+    const hashShort = lastHash ? (lastHash.length > 16 ? lastHash.slice(0,16) + "…" : lastHash) : "-";
+    return `<div class="cc-ops-row"><b>${ccOpsEsc(w.name)}</b> <span class="cc-ops-badge normal">${ccOpsEsc(w.watch_type)}</span><div class="cc-ops-kv">${ccOpsEsc(w.target)}<br>interval=${ccOpsEsc(String(w.interval_sec ?? "-"))}s · last_checked=${ccOpsEsc(lastChecked)} · last_hash=${ccOpsEsc(hashShort)}</div><div class="cc-ops-actions"><button onclick="ccOpsDeleteWatch(${Number(w.id)})">Delete</button></div></div>`;
+  }).join("") || '<div class="cc-ops-empty">No watches configured</div>';
 }
 function ccOpsRenderPrefs(data) {
   const el = document.getElementById("ccOpsPrefs");
   if (!el) return;
   const prefs = data.preferences || [];
-  el.innerHTML = prefs.map(p => `<div class="cc-ops-row">${ccOpsEsc(p.rule_text)}<div class="cc-ops-actions"><button onclick="ccOpsDeletePref(${Number(p.id)})">Delete</button></div></div>`).join("") || '<div class="cc-ops-empty">No learned preferences yet</div>';
+  el.innerHTML = prefs.map(p => {
+    const updated = p.updated_at ? new Date(Number(p.updated_at) * 1000).toLocaleString() : "-";
+    return `<div class="cc-ops-row">${ccOpsEsc(p.rule_text)}<div class="cc-ops-kv">category=${ccOpsEsc(p.category || "style")} · confidence=${ccOpsEsc(String(p.confidence ?? "-"))} · hits=${ccOpsEsc(String(p.hit_count ?? 0))} · updated=${ccOpsEsc(updated)}</div><div class="cc-ops-actions"><button onclick="ccOpsDeletePref(${Number(p.id)})">Delete</button></div></div>`;
+  }).join("") || '<div class="cc-ops-empty">No learned preferences yet</div>';
 }
 function ccOpsLoad() {
   Promise.all([
     ccOpsFetch("/api/approvals?status=all&limit=50"),
     ccOpsFetch("/api/alerts?limit=25"),
     ccOpsFetch("/api/watches"),
-    ccOpsFetch("/api/preferences")
+    ccOpsFetch("/api/preferences"),
+    ccOpsFetch("/api/router/stats")
   ]).then(results => {
     const approvals = ccOpsRenderApprovals(results[0] || {});
     const unread = ccOpsRenderAlerts(results[1] || {});
     ccOpsRenderWatches(results[2] || {});
     ccOpsRenderPrefs(results[3] || {});
+    ccOpsRenderRouter(results[4] || {});
     const count = document.getElementById("ccOpsCount");
     if (count) count.textContent = String(approvals + unread);
-  });
+    ccOpsInitPopovers();
+  }).catch(() => { try { ccOpsInitPopovers(); } catch (_) {} });
 }
-if (document.getElementById("ccOpsFab")) { ccOpsLoad(); setInterval(ccOpsLoad, 5000); }
+/* ccOps bootstrapped in initApp() */

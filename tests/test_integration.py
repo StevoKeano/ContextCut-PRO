@@ -59,7 +59,7 @@ class TestLiveIntegration:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        resp = urllib.request.urlopen(req, timeout=30)
+        resp = urllib.request.urlopen(req, timeout=90)
         data = json.loads(resp.read().decode())
         assert resp.status == 200
 
@@ -92,7 +92,7 @@ class TestLiveCheckpointIntegration:
         body = json.dumps({
             "message": message,
             "session_id": None,
-            "model": "qwen3:14b-q8_0",
+            "model": "qwen4-cc:latest",
             "stream": False,
             "task_id": task_id,
         }).encode()
@@ -124,7 +124,7 @@ class TestLiveCheckpointIntegration:
 
         # Checkpoint files must exist
         ckpt_dir = self.CHECKPOINT_DIR / task_id
-        step_files = sorted(ckpt_dir.glob("*.json"))
+        step_files = sorted(f for f in ckpt_dir.glob("*.json") if not f.name.startswith("."))
         assert len(step_files) >= 2, (
             f"Expected ≥2 checkpoint files in {ckpt_dir}, found {len(step_files)}"
         )

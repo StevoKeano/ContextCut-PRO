@@ -968,3 +968,249 @@ def test_dashboard_migrates_stale_max_tokens(make_handler):
     status, raw = make_handler("/", "GET")
     assert status == 200
     assert b"cc_maxTokBudgetMigrated" in raw
+
+
+class TestOpsDrawerRoutes:
+    @pytest.fixture(autouse=True)
+    def _isolate_ops_state(self, monkeypatch, tmp_path):
+        import qdrant_proxy_final as qpf
+        # isolate session DB used by approvals/preferences routes
+        monkeypatch.setattr(qpf, "SESSION_FILE", str(tmp_path / "sessions.db"))
+        qpf._init_db()
+        qpf.ensure_hitl_db()
+        # isolate proactive/watcher store
+        monkeypatch.setenv("CONTEXTCUT_WATCH_STORE", str(tmp_path / "watches.db"))
+        # isolate router globals
+        monkeypatch.setattr(qpf, "FAST_ROUTER_ENABLED", True, raising=False)
+        monkeypatch.setattr(qpf, "FAST_MODEL", "qwen3:4b", raising=False)
+        monkeypatch.setattr(qpf, "FAST_MAX_TOKENS", 1200, raising=False)
+        monkeypatch.setattr(qpf, "_ROUTE_STATS", {"fast_routed": 1, "deep_routed": 2, "last_route_reason": "test"}, raising=False)
+
+    def test_router_stats_get(self, make_handler):
+        status, raw = make_handler("/api/router/stats", "GET")
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200
+        assert body["ok"] is True
+        assert body["enabled"] is True
+        assert body["fast_model"] == "qwen3:4b"
+        assert body["fast_max_tokens"] == 1200
+        assert "fast_routed" in body and "deep_routed" in body and "last_route_reason" in body
+
+    def test_router_config_post(self, make_handler, monkeypatch):
+        import qdrant_proxy_final as qpf
+        monkeypatch.setattr(qpf, "_persist_env_key", lambda *a, **k: None)
+        payload = json.dumps({"enabled": False, "fast_model": "llama3.2:1b", "fast_max_tokens": 900}).encode()
+        status, raw = make_handler("/api/router/config", "POST", body=payload)
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200
+        assert body["ok"] is True
+        assert body["enabled"] is False
+        assert body["fast_model"] == "llama3.2:1b"
+        assert body["fast_max_tokens"] == 900
+
+    def test_approvals_get_and_resolve(self, make_handler):
+        import qdrant_proxy_final as qpf
+        db = qpf._get_db()
+        try:
+            db.execute("INSERT INTO hitl_approvals(session_id,tool_name,args_json,risk_reason,status,created_at) VALUES(?,?,?,?,?,?)",
+                       ("sess1", "shell_exec", '{"cmd":"ls"}', "high risk", "pending", 1234567890.0))
+            db.commit()
+            approval_id = db.execute("SELECT id FROM hitl_approvals ORDER BY id DESC LIMIT 1").fetchone()[0]
+        finally:
+            db.close()
+
+        status, raw = make_handler("/api/approvals?status=all&limit=50", "GET")
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200
+        assert body["ok"] is True
+        assert any(a["id"] == approval_id for a in body.get("tool_approvals", []))
+
+        payload = json.dumps({"decision": "approve", "note": "ok"}).encode()
+        status, raw = make_handler(f"/api/approvals/{approval_id}/resolve", "POST", body=payload)
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200
+        assert body["ok"] is True
+        assert body["approval"]["status"] == "approved"
+
+    def test_watches_alerts_preferences_routes(self, make_handler):
+        # create watch
+        payload = json.dumps({"name":"w1","watch_type":"url_diff","target":"https://example.com","interval_sec":60}).encode()
+        status, raw = make_handler("/api/watches", "POST", body=payload)
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200 and body["ok"] is True
+        watch_id = body["watch"]["id"]
+
+        status, raw = make_handler("/api/watches", "GET")
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200 and any(w["id"] == watch_id for w in body.get("watches", []))
+
+        # alerts list + mark read
+        status, raw = make_handler("/api/alerts?limit=25", "GET")
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200 and "alerts" in body
+
+        status, raw = make_handler("/api/alerts/read", "POST", body=b"{}")
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200 and body["ok"] is True
+        assert "marked_read" in body
+
+        # preferences add/list/delete
+        payload = json.dumps({"rule_text":"Prefer concise diffs","category":"style","confidence":1.0}).encode()
+        status, raw = make_handler("/api/preferences", "POST", body=payload)
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200 and body["ok"] is True
+        pref_id = body["preference"]["id"]
+
+        status, raw = make_handler("/api/preferences", "GET")
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200 and any(p["id"] == pref_id for p in body.get("preferences", []))
+
+        status, raw = make_handler(f"/api/preferences/{pref_id}", "DELETE")
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200 and body["ok"] is True
+
+        status, raw = make_handler(f"/api/watches/{watch_id}", "DELETE")
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[-1])
+        assert status == 200 and body["ok"] is True
+
+    def test_dashboard_contains_ops_elements(self, make_handler):
+        index_html = Path("index.html").read_text()
+        for needle in ["id=\"ccOpsFab\"", "id=\"ccOpsRouter\"", "id=\"ccOpsApprovals\"", "id=\"ccOpsAlerts\"", "id=\"ccOpsWatches\"", "id=\"ccOpsPrefs\""]:
+            assert needle in index_html
+        js = Path("app.js").read_text()
+        assert "function ccOpsInitPopovers()" in js
+        assert "ccOpsInitPopovers();" in js
+
+    def test_ops_routes_end_to_end_http_server(self, monkeypatch, tmp_path):
+        import threading
+        import time
+        import urllib.request
+        import qdrant_proxy_final as qpf
+
+        monkeypatch.setattr(qpf, "SESSION_FILE", str(tmp_path / "sessions.db"))
+        qpf._init_db()
+        qpf.ensure_hitl_db()
+        monkeypatch.setenv("CONTEXTCUT_WATCH_STORE", str(tmp_path / "watches.db"))
+        monkeypatch.setattr(qpf, "FAST_ROUTER_ENABLED", True, raising=False)
+        monkeypatch.setattr(qpf, "FAST_MODEL", "qwen3:4b", raising=False)
+        monkeypatch.setattr(qpf, "FAST_MAX_TOKENS", 1200, raising=False)
+        monkeypatch.setattr(qpf, "_ROUTE_STATS", {"fast_routed": 0, "deep_routed": 0, "last_route_reason": "init"}, raising=False)
+        monkeypatch.setattr(qpf, "_persist_env_key", lambda *a, **k: None)
+
+        server = qpf.ReusableHTTPServer(("127.0.0.1", 0), qpf.DashboardHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        base = f"http://127.0.0.1:{port}"
+        def call(method, path, payload=None):
+            data = None if payload is None else json.dumps(payload).encode()
+            req = urllib.request.Request(base + path, data=data, method=method)
+            if data is not None:
+                req.add_header("Content-Type", "application/json")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read().decode())
+
+        try:
+            # seed pending approvals
+            db = qpf._get_db()
+            try:
+                db.execute("INSERT INTO hitl_approvals(session_id,tool_name,args_json,risk_reason,status,created_at) VALUES(?,?,?,?,?,?)",
+                           ("s1","shell_exec",'{"cmd":"echo hi"}',"risky","pending",time.time()))
+                db.execute("INSERT INTO hitl_approvals(session_id,tool_name,args_json,risk_reason,status,created_at) VALUES(?,?,?,?,?,?)",
+                           ("s2","run_sql",'{"q":"select 1"}',"risky","pending",time.time()))
+                db.commit()
+                ids = [r[0] for r in db.execute("SELECT id FROM hitl_approvals ORDER BY id ASC").fetchall()]
+            finally:
+                db.close()
+            a1, a2 = ids[-2], ids[-1]
+
+            status, body = call("POST", f"/api/approvals/{a1}/resolve", {"decision":"approve","note":"yes"})
+            assert status == 200 and body["approval"]["status"] == "approved"
+            status, body = call("POST", f"/api/approvals/{a2}/resolve", {"decision":"reject","note":"no"})
+            assert status == 200 and body["approval"]["status"] == "rejected"
+
+            status, body = call("POST", "/api/alerts/read", {})
+            assert status == 200 and body["ok"] is True
+
+            status, body = call("POST", "/api/watches", {"name":"w","watch_type":"health_check","target":"http://127.0.0.1:1","interval_sec":30})
+            assert status == 200 and body["ok"] is True
+            wid = body["watch"]["id"]
+            status, body = call("DELETE", f"/api/watches/{wid}")
+            assert status == 200 and body["ok"] is True
+
+            status, body = call("POST", "/api/preferences", {"rule_text":"Prefer small diffs","category":"style","confidence":1.0})
+            assert status == 200 and body["ok"] is True
+            pid = body["preference"]["id"]
+            status, body = call("DELETE", f"/api/preferences/{pid}")
+            assert status == 200 and body["ok"] is True
+
+            status, body = call("GET", "/api/router/stats")
+            assert status == 200 and body["ok"] is True
+            status, body = call("POST", "/api/router/config", {"enabled": True, "fast_model":"qwen3:4b", "fast_max_tokens": 1024})
+            assert status == 200 and body["ok"] is True and body["fast_max_tokens"] == 1024
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_approval_resolve_concurrent_with_orchestrator_gate(self, monkeypatch, tmp_path):
+        import threading
+        import time
+        import urllib.request
+        import qdrant_proxy_final as qpf
+        from orchestrator import maybe_gate_tool_call
+
+        db_path = tmp_path / "sessions.db"
+        monkeypatch.setattr(qpf, "SESSION_FILE", str(db_path))
+        qpf._init_db()
+        qpf.ensure_hitl_db()
+        monkeypatch.setenv("CONTEXTCUT_HITL_DB", str(db_path))
+        monkeypatch.setenv("CONTEXTCUT_HITL_GATE_ENABLED", "true")
+
+        server = qpf.ReusableHTTPServer(("127.0.0.1", 0), qpf.DashboardHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        base = f"http://127.0.0.1:{port}"
+
+        result = {}
+        errors = []
+        def gate_worker():
+            try:
+                result["gate"] = maybe_gate_tool_call(
+                    "shell_exec", {"command":"rm -rf /tmp/should-not-run"}, session_id="s1", interactive_default=False,
+                    db_path=str(db_path), timeout_sec=5.0, poll_interval=0.05,
+                )
+            except Exception as e:
+                errors.append(e)
+
+        try:
+            th = threading.Thread(target=gate_worker)
+            th.start()
+            # wait for pending row
+            approval_id = None
+            for _ in range(100):
+                db = qpf._get_db()
+                try:
+                    row = db.execute("SELECT id,status FROM hitl_approvals ORDER BY id DESC LIMIT 1").fetchone()
+                finally:
+                    db.close()
+                if row and row[1] == "pending":
+                    approval_id = row[0]
+                    break
+                time.sleep(0.05)
+            assert approval_id is not None
+            data = json.dumps({"decision":"approve","note":"ok"}).encode()
+            req = urllib.request.Request(base + f"/api/approvals/{approval_id}/resolve", data=data, method="POST")
+            req.add_header("Content-Type", "application/json")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                body = json.loads(resp.read().decode())
+                assert resp.status == 200 and body["ok"] is True
+            th.join(timeout=6)
+            assert not th.is_alive()
+            assert not errors
+            assert result["gate"]["gated"] is True
+            assert result["gate"]["decision"] == "approved"
+            assert result["gate"]["allowed"] is True
+        finally:
+            server.shutdown()
+            server.server_close()
