@@ -3702,8 +3702,8 @@ function isLocalLanUrl(url) {{
   if (!host) return false;
   if (host === 'localhost' || host === 'localhost.localdomain' || host.endsWith('.localhost') ||
       host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')) return true;
-  if (/^127\./.test(host) || host === '::1' || host === '0.0.0.0') return true;
-  const m = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (/^127\\./.test(host) || host === '::1' || host === '0.0.0.0') return true;
+  const m = host.match(/^(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)$/);
   if (!m) return false;
   const a = +m[1], b = +m[2];
   if (a === 10) return true;
@@ -7601,7 +7601,7 @@ async function sendMessage(taskIdOverride) {{
 
     let tFirst = 0;
     let chunkCount = 0;
-    const isStrata = /strata|deepseek|qwen3\.8|ornith|hy4|inkling/i.test(model || '') || /strata/i.test(document.getElementById('providerSelect')?.value || '');
+    const isStrata = /strata|deepseek|qwen3\\.8|ornith|hy4|inkling/i.test(model || '') || /strata/i.test(document.getElementById('providerSelect')?.value || '');
     const tokBadge = document.getElementById('tokBadge');
     if (tokBadge) {{
       tokBadge.style.display = isStrata ? 'inline' : 'none';
