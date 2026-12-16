@@ -1,4 +1,3 @@
 User-agent: *
 Allow: /
-
-Sitemap: https://stevokeano.github.io/ContextCut-PRO/sitemap.xml
+Sitemap: https://stevokeano.github.io/ContextCut-PRO/docs/sitemap.xml
