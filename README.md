@@ -540,9 +540,9 @@ Subscribe on your phone/desktop (`ntfy subscribe your-contextcut-topic`) and Con
 Register health-check watches via the Ops drawer (**Ops → Watches**) or `POST /api/watches` (for port `18787`, target `/api/watches` rather than `/health` so the SPA HTML fallback does not mask failures):
 
 ```bash
-curl -s -X POST [http://127.0.0.1:18787/api/watches](http://127.0.0.1:18787/api/watches) \
+curl -s -X POST http://127.0.0.1:18787/api/watches \
   -H "Content-Type: application/json" \
-  -d '{"name":"ContextCut Dashboard API","watch_type":"health_check","target":"[http://127.0.0.1:18787/api/watches](http://127.0.0.1:18787/api/watches)","interval_sec":300}'
+  -d '{"name":"ContextCut Dashboard API","watch_type":"health_check","target":"http://127.0.0.1:18787/api/watches","interval_sec":300}'
 ```
 
 ## Security & HITL
