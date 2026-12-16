@@ -8,6 +8,14 @@ ContextCut-PRO is a transparent semantic RAG proxy that drops in front of any LL
 
 *Split-panel dashboard: live token analytics, per-request breakdown, integrated streaming chat, model selector.*
 
+## What's New
+
+- **JEPA multimodal front-door (lazy, decoder-free by default).** Images are embedded into a shared latent space, near-duplicate visual state is collapsed before it hits context, novel frames are indexed into a dedicated Qdrant collection, and VLM/OCR decode runs only on high-similarity hits. Big visual context, tiny prompt cost.
+- **HITL (Human-In-The-Loop) approvals.** High-impact agent actions pause for Allow/Deny in the dashboard (`shell_exec`, `content_write`, `publish_content`, `delete_knowledge`, `git_commit_verified`, `gh_create_pr`), with an Unattended mode when you want full speed.
+- **Context-Mode: "Context-Most" memory, not context-mess.** Large tool outputs are indexed into per-session SQLite FTS5 (BM25 + trigram + RRF), tool results become compact handles, and priority-tiered compaction snapshots preserve goals, file changes, errors, and decisions across long runs. Measured locally: **4.66 MB raw -> 54.68 KB injected (98.8% saved, ~85.3x, ~1.15M tokens saved across 259 intercepted calls / 777 chunks)**.
+- **Instinct routing + live ops.** Dynamic fast/slow routing auto-picks the lightweight path for small/routine turns (and can auto-select the smallest loaded Ollama model), while scheduler/webhook alerts keep runs observable. Point `CONTEXTCUT_ALERT_WEBHOOK_URL` at ntfy (or any webhook) to monitor changes in real time.
+- **Local speed, real numbers.** Benchmarked at up to **~120 tok/s** peak (84–88 tok/s sustained throughput) on `qwen4:latest` in local runs — fast enough to make tight agent loops feel instant.
+
 ---
 
 ## How it works
@@ -48,6 +56,9 @@ flowchart LR
 | Transparent RAG proxy | ✅ Drop-in, zero code changes |
 | Semantic search | ✅ Qdrant + Voyage AI or Ollama embeddings |
 | Smart injection | ✅ Only injects when relevant (MIN_SCORE threshold) |
+| JEPA multimodal front-door | ✅ Latent image dedup/index + lazy VLM/OCR decode (decoder-free default) |
+| HITL approvals | ✅ Allow/Deny gates for high-impact agent actions (Unattended override) |
+| Context-Mode "Context-Most Mave" memory | ✅ FTS5/BM25+trigram tool-output indexing, compact handles, priority compaction |
 | Real-time dashboard | ✅ Split-panel: token analytics + streaming chat |
 | Per-request breakdown | ✅ Before/after tokens, CTX%, relevance hits per query |
 | Session history | ✅ SQLite persistence with searchable archive |
@@ -56,6 +67,8 @@ flowchart LR
 | Model selector | ✅ Quick-switch between Ollama / cloud models |
 | Multi-provider | ✅ Ollama, OpenAI, OpenRouter, Custom |
 | MCP Knowledge Server | ✅ Expose KB via Model Context Protocol |
+| Dynamic fast/slow routing | ✅ "Instinct" lightweight-turn routing + auto small-model pick (Ollama) |
+| Webhook / ntfy alerts | ✅ Push run/change alerts to ntfy or any webhook |
 | Embedding backend | ✅ Local (Ollama) or cloud (Voyage AI) |
 | One-liner install | ✅ macOS launchd / Linux systemd + start.sh |
 | Qdrant auto-install | ✅ Installed by installer if not found |
@@ -70,10 +83,10 @@ Six controls affect how the proxy responds:
 | **DEEP** | Checkbox | Uses sub-agent verifier harness with Qdrant KB search for evidence-backed fact-checking, instead of a single LLM pass. Requires Scan ON. Disables the self-correction loop |
 | **🛡 TypeSafe** | Toggle button | Replaces the local scan LLM with the TypeSafe.ai cloud verifier. Requires `TYPESAFE_API_KEY`; only active with Scan ON. See [TypeSafe — Cloud Claim Verifier](#typesafe--cloud-claim-verifier-optional) |
 | **Agent ON/OFF** | Toggle button | Enables tool-use mode — agent can run shell commands, read/write files, search the KB |
-| **Unattended** | Checkbox | Auto-approves shell commands the agent wants to run, skipping the Allow/Deny prompt |
+| **Unattended** | Checkbox | Auto-approves agent approval gates (HITL), skipping Allow/Deny prompts for gated actions |
 | **Model** | Text input | The model name to use (e.g. `qwen3:14b-q8_0`, `deepseek-v4-pro:cloud`) |
 
-Agent ON and DEEP are independent — any combination works, from simple chat (both OFF) to verified agent (both ON).
+Agent ON and DEEP are independent — any combination works, from simple chat (both OFF) to verified agent (both ON). JEPA multimodal filtering, HITL gating, Context-Mode indexing, and fast/slow routing run under the hood (see [What's New](#whats-new)).
 
 ---
 
@@ -87,7 +100,7 @@ Agent ON and DEEP are independent — any combination works, from simple chat (b
 | **Privacy** | 100% local | Mostly local | Cloud-only | Depends on setup |
 | **Token analytics** | Live dashboard | None | View via API | Build yourself |
 | **Chat history** | SQLite + search | Built-in | Platform history | Build yourself |
-| **Resource footprint** | 1 Python process | Multi-container (Chroma, SearXNG, ntfy, ...) | Nothing local | Varies |
+| **Resource footprint** | 1 Python process (optional ntfy for alerts) | Multi-container (Chroma, SearXNG, ntfy, ...) | Nothing local | Varies |
 | **Cost** | $99.88 one-time | Free (MIT) | Usage-based | Free |
 | **Knowledge base** | Auto-ingest `.md` files | Manual upload | File upload API | Manual pipeline |
 
@@ -307,6 +320,45 @@ ss -lntp | grep ':8910' || echo "MCP not running on 8910"
 | Stale PID blocks startup | `./stop.sh`, then remove stale `.proxy.pid` / `.ingest.pid` / `.mcp.pid` only if the matching process is gone. |
 | `.proxy_ready` never appears | The proxy failed before initialization; inspect `pro.log`, Qdrant, embeddings, and license validation. |
 
+### Command-line parameters (CLI)
+
+```bash
+# Proxy / dashboard server
+python3 qdrant_proxy_final.py --doctor   # preflight diagnostics (then exits)
+
+# Headless coding worker / orchestrator / ingest / MCP
+python3 coding_agent.py --help
+python3 orchestrator.py --help
+python3 ingest.py --help
+python3 mcp_knowledge_server.py --help
+```
+
+| Flag | Applies to | Description |
+|---|---|---|
+| `--doctor` | `qdrant_proxy_final.py` | Preflight diagnostics: checks upstream LLM + Qdrant reachability and SQLite FTS5 (`porter`/`trigram`). Prints a ready-to-copy client snippet; exits `0` when local checks pass, `1` on FTS5 failure. |
+| `--workspace PATH` | `coding_agent.py`, `orchestrator.py` | Workspace root (required for runs). |
+| `--prompt TEXT` / `--prompt-file FILE` | `orchestrator.py` | Implementer mandate (file wins if both given). |
+| `--model`, `--base-url`, `--api-key`, `--max-steps`, `--max-tokens`, `--timeout` | `coding_agent.py` | Model/endpoint and run limits (defaults from `CONTEXTCUT_*` env). |
+| `--json`, `--quiet`, `--dry-run` | `coding_agent.py`, `orchestrator.py` | Machine-readable output / less progress / show resolved config only. |
+| `--resume RUN_ID` | `coding_agent.py` | Resume an interrupted coding run from `~/.contextcut/coding_runs/<run_id>/`. |
+| `--reasoning {auto\|none\|low\|medium\|high\|default}` | `coding_agent.py`, `orchestrator.py` | Reasoning effort (`--verifier-reasoning` for verifier). |
+| `--reasoning-budget-tokens N` | `coding_agent.py`, `orchestrator.py` | Strata thinking cap in tokens (default 256; `0` disables). |
+| `--use-opencode`, `--opencode-agent {build\|plan}`, `--opencode-model`, `--opencode-cache` | `coding_agent.py`, `orchestrator.py` | Route turns through `opencode run` (optional; per-agent model envs supported by orchestrator). |
+| `--mode {run\|verify\|check}` | `orchestrator.py` | Run implementer+verifier, verify existing work, or run checks only. |
+| `--implementer-model`, `--verifier-model` | `orchestrator.py` | Separate models (must differ for self-eval safety). |
+| `--implementer-*` / `--verifier-*` | `orchestrator.py` | Per-agent limits: `max-steps`, `max-tokens`, `timeout` (+ `implementer-run-id`). |
+| `--baseline COMMIT` | `orchestrator.py` | Git baseline for verify mode / diff. |
+| `--check-command CMD` | `orchestrator.py` | Deterministic gate command (`--check-timeout` seconds). |
+| `--mandates-file`, `--protected`, `--max-cycles`, `--parallel-workers` | `orchestrator.py` | Mandates source, protected paths, max fix cycles, parallel worktrees. |
+| `--allow-dirty`, `--allow-running`, `--artifacts-dir`, `--keep-workspaces` | `orchestrator.py` | Allow dirty/running workspace; override artifacts; keep workspaces. |
+| `--min-pytest-tests N` | `orchestrator.py` | Minimum pytest test count gate. |
+| `--tts-live`/`--no-tts-live`, `--tts-announce`, `--tts-local-play`, `--replay DIR` | `orchestrator.py` | TTS handoff/announce/replay controls. |
+| `--watch` | `ingest.py` | Watch KB dir and auto-ingest changes. |
+| `--file PATH` / `--query TEXT` / `--clear` | `ingest.py` | Ingest one file, test retrieval, or clear/rebuild collection. |
+| `--transport stdio\|http` / `--port` | `mcp_knowledge_server.py` | MCP transport (default stdio) and HTTP port (default 8910). |
+
+> Full authoritative flag lists: `python3 coding_agent.py --help`, `python3 orchestrator.py --help`, `python3 ingest.py --help`.
+
 ### Full startup scripts
 
 <details>
@@ -452,6 +504,14 @@ fi
 | `CONTEXTCUT_TOP_K` | `5` | Max chunks to retrieve |
 | `CONTEXTCUT_MIN_SCORE` | `0.50` | Minimum relevance threshold |
 | `CONTEXTCUT_MODEL` | `qwen3:14b-q8_0` | Default model in dashboard |
+| `CONTEXTCUT_FAST_ROUTER_ENABLED` | `true` | "Instinct" fast/slow routing for lightweight turns |
+| `CONTEXTCUT_FAST_MODEL` | *(auto)* | Fast model; empty = smallest loaded Ollama model (falls back to requested) |
+| `CONTEXTCUT_FAST_MAX_TOKENS` | `1200` | Prompt-size ceiling treated as "lightweight" for routing |
+| `CONTEXTCUT_HITL_GATE_ENABLED` | `true` | Human-in-the-loop approval gate for high-impact agent tools |
+| `CONTEXTCUT_HITL_TIMEOUT_SEC` | `300` | Seconds to wait for Allow/Deny before a gated action times out |
+| `CONTEXTCUT_ALERT_WEBHOOK_URL` | *(unset)* | JSON webhook for change alerts (ntfy/generic); e.g. `https://ntfy.sh/your-topic` |
+| `JEPA_ENABLED` | `true` | JEPA multimodal front-door (latent dedup/index + lazy decode) |
+| `JEPA_EMBED_URL` | `http://192.168.137.1:8190/v1/embed` | JEPA embed sidecar endpoint |
 | `CONTEXTCUT_SCAN_MODEL` | *(unset)* | Separate model for backend confidence scan. Must differ from agent model. E.g. `qwen3:4b` |
 | `CONTEXTCUT_SCAN_BACKEND` | `llm` | Scan backend: `llm` (local model) or `typesafe` (cloud) |
 | `TYPESAFE_API_KEY` | *(unset)* | TypeSafe.ai API key; required for the `typesafe` backend |
@@ -460,7 +520,22 @@ fi
 
 ---
 
-## Security
+## JEPA Multimodal Front-Door
+
+`jepa_protocol.py` + the proxy front-door filter image-heavy turns before they bloat context: images are encoded to a shared latent (sidecar `JEPA_EMBED_URL`), near-duplicates are dropped (delta threshold), novel latents are indexed into `CONTEXTCUT_MM_LATENT` (Qdrant), and VLM/OCR decode runs lazily only for high-similarity hits (`JEPA_LAZY_VLM_MODEL`, default `qwen4-cc:latest`). It fails open when the sidecar/Qdrant/Ollama are unavailable, so text-only flows keep working.
+
+## Monitor via ntfy
+
+Point alerts at an [ntfy](https://ntfy.sh) topic (or any webhook that accepts JSON POST) to get push notifications for watcher/scheduler changes:
+
+```bash
+# .env
+CONTEXTCUT_ALERT_WEBHOOK_URL=https://ntfy.sh/your-contextcut-topic
+```
+
+Subscribe on your phone/desktop (`ntfy subscribe your-contextcut-topic`) and ContextCut will ping you when scheduled runs or watched sources change.
+
+## Security & HITL
 
 ContextCut-PRO treats tool output, retrieved knowledge, web pages, and scan markup as untrusted. The containment layer is capability restriction plus human approval — detection only raises alerts.
 
@@ -469,7 +544,7 @@ ContextCut-PRO treats tool output, retrieved knowledge, web pages, and scan mark
 - `read_file`, `write_file`, `append_file`, `diff_files`, and `list_dir` refuse credential/system-sensitive paths.
 - `fetch_url` blocks loopback, private, link-local, and non-HTTP(S) targets (SSRF).
 - Tool outputs and retrieval/web content are wrapped in explicit untrusted-data boundaries; secret-looking values are redacted.
-- High-impact tools (`shell_exec`, `run_python`, `write_file`, `append_file`, `delete_knowledge`) pause for approval. Default mode is `ask`; the dashboard shows Allow/Deny and Always Allow/Reject.
+- **HITL (Human-In-The-Loop)**: high-impact tools (`shell_exec`, `content_write`, `publish_content`, `delete_knowledge`, `git_commit_verified`, `gh_create_pr`) pause for dashboard Allow/Deny approval (default `ask`). The **Unattended** toggle auto-approves gated actions; low-risk reads/writes like `run_python`/`write_file` stay ungated.
 
 ### Alerts
 Suspicious untrusted content (instruction override, system-prompt extraction, secret exfiltration, injected shell commands, canary tokens) is recorded to `~/.contextcut/security_alerts.jsonl`, streamed to the dashboard as a banner, and exposed at `GET /api/security/alerts?limit=50`.
@@ -484,6 +559,7 @@ Suspicious untrusted content (instruction override, system-prompt extraction, se
 | `CONTEXTCUT_INJECTION_ALERTS` | `1` | Set `0` to disable alert recording |
 | `CONTEXTCUT_ALERT_FILE` | `~/.contextcut/security_alerts.jsonl` | Alert log path |
 | `CONTEXTCUT_ALERTS_MAX` | `200` | In-memory alert ring size |
+| `CONTEXTCUT_ALERT_WEBHOOK_URL` | *(unset)* | POST change/run alerts as JSON to a webhook (ntfy/generic) |
 
 Run the security regression tests with:
 
@@ -1534,9 +1610,9 @@ ContextCut PRO is proprietary software. Purchase grants a single-seat commercial
 
 [Buy Pro License →](https://5984630877416.gumroad.com/l/ContextCut-Pro)
 
-## Context-Mode FTS5 Indexing & Compaction Integration
+## Context-Mode FTS5 Indexing & Compaction ("Context-Most Mave")
 
-ContextCut-PRO includes a native Python implementation of the [Context-Mode](https://github.com/mksglu/context-mode) architecture (`context_mode_store.py`, `context_mode_sandbox.py`, and `agent_handler.py`) to prevent large tool outputs from exhausting local LLM context windows.
+ContextCut-PRO includes a native Python implementation of the [Context-Mode](https://github.com/mksglu/context-mode) architecture (`context_mode_store.py`, `context_mode_sandbox.py`, and `agent_handler.py`) — nicknamed **Context-Most Mave** — to keep the *most* relevant context and drop the rest, so large tool outputs never exhaust local LLM context windows.
 
 ### Core Capabilities
 - **SQLite FTS5 / BM25 Indexing (`context_mode_store.py`):** Large tool outputs (`read_file`, `grep`, `glob`, `run_command`) are intercepted before entering model context, chunked into a local SQLite FTS5 (`porter unicode61`) store, and replaced with compact handle references.

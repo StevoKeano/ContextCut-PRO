@@ -290,6 +290,23 @@
     .metrics { gap: 24px; }
     nav .nav-links a:not(.nav-cta) { display: none; }
   }
+
+  .cc-ops-fab { position: fixed; right: 14px; bottom: 16px; z-index: 9000; background: #7c3aed; color: #fff; border: 1px solid #a78bfa; border-radius: 999px; padding: 8px 14px; font: 600 12px ui-monospace, monospace; cursor: pointer; }
+  .cc-ops-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 1px 5px; border-radius: 9px; background: #ef4444; color: #fff; font-size: 10px; }
+  .cc-ops-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px,94vw); z-index: 9500; background: #0f172a; border-left: 1px solid #1e293b; box-shadow: -8px 0 30px rgba(0,0,0,.5); transform: translateX(105%); transition: transform .2s ease; overflow: auto; padding: 16px; font: 12px ui-monospace, monospace; }
+  .cc-ops-drawer.open { transform: translateX(0); }
+  .cc-ops-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .cc-ops-head h2 { font-size: 16px; color: #a5b4fc; }
+  .cc-ops-close, .cc-ops-actions button, .cc-ops-add button { background: #111827; border: 1px solid #334155; color: #e2e8f0; border-radius: 4px; padding: 4px 9px; font: 11px ui-monospace, monospace; cursor: pointer; }
+  .cc-ops-section { border: 1px solid #1e293b; border-radius: 6px; padding: 10px; margin-bottom: 12px; background: #111827; }
+  .cc-ops-section h3 { margin: 0 0 8px; font-size: 12px; color: #a5b4fc; }
+  .cc-ops-row { border-top: 1px solid #1e293b; padding: 8px 0; font-size: 11px; line-height: 1.5; }
+  .cc-ops-row:first-of-type { border-top: 0; }
+  .cc-ops-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .cc-ops-empty { color: #475569; }
+  .cc-ops-add { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+  .cc-ops-add input, .cc-ops-add select { width: 100%; background: #020617; border: 1px solid #334155; color: #e2e8f0; border-radius: 4px; padding: 5px; font: 11px ui-monospace, monospace; }
+  .cc-ops-add .wide { grid-column: 1/-1; }
 </style>
 </head>
 <body>
@@ -901,6 +918,23 @@ document.querySelectorAll('.os-tab').forEach(tab => {
   anim(performance.now());
 })();
 </script>
+
+<button id="ccOpsFab" class="cc-ops-fab" onclick="ccOpsToggle()" title="Approvals, alerts, watches, preferences">Ops <span id="ccOpsCount" class="cc-ops-count">0</span></button>
+<div id="ccOpsDrawer" class="cc-ops-drawer">
+  <div class="cc-ops-head"><h2>Operations</h2><button class="cc-ops-close" onclick="ccOpsToggle()">Close ✕</button></div>
+  <div class="cc-ops-section"><h3>⏳ Pending approvals</h3><div id="ccOpsApprovals" class="cc-ops-empty">Loading…</div></div>
+  <div class="cc-ops-section"><h3>🔔 Proactive alerts</h3><div id="ccOpsAlerts" class="cc-ops-empty">Loading…</div></div>
+  <div class="cc-ops-section"><h3>👁 Watches</h3><div id="ccOpsWatches" class="cc-ops-empty">Loading…</div>
+    <div class="cc-ops-add">
+      <input id="ccOpsWatchName" placeholder="name" aria-label="Watch name">
+      <select id="ccOpsWatchType" aria-label="Watch type"><option value="url_diff">url_diff</option><option value="rss">rss</option><option value="git_status">git_status</option><option value="health_check">health_check</option></select>
+      <input id="ccOpsWatchTarget" class="wide" placeholder="https://… or /path/to/repo" aria-label="Watch target">
+      <input id="ccOpsWatchInterval" type="number" min="15" value="300" aria-label="Interval seconds">
+      <button onclick="ccOpsAddWatch()">Add watch</button>
+    </div>
+  </div>
+  <div class="cc-ops-section"><h3>📚 Preferences</h3><div id="ccOpsPrefs" class="cc-ops-empty">Loading…</div></div>
+</div>
 
 <script src="app.js" defer></script>
 

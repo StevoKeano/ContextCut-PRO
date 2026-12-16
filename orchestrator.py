@@ -29,6 +29,7 @@ import re
 import shlex
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -130,6 +131,237 @@ def check_tool_loop_guard(
         if reads + 1 >= LOOP_BREAKER_READ_LIMIT:
             return LOOP_BREAKER_READ_CAP_MESSAGE
     return None
+
+
+_HITL_SHELL_RULES = (
+    (re.compile(r"(?:^|[\s;&|])(?:sudo\s+)?rm\s+-[A-Za-z]*[rR][A-Za-z]*[fF]", re.IGNORECASE), "recursive file deletion"),
+    (re.compile(r"\bgit\s+push\b[^;\n]*--force(?:-with-lease)?\b", re.IGNORECASE), "forced git push"),
+    (re.compile(r"(?:^|[\s;&|])dd\s+if=", re.IGNORECASE), "raw disk write"),
+    (re.compile(r"\bmkfs(?:\.[\w-]+)?\b", re.IGNORECASE), "filesystem format"),
+    (re.compile(r"\bdrop\s+table\b", re.IGNORECASE), "destructive SQL"),
+    (re.compile(r"\bsystemctl\s+(?:stop|disable)\b", re.IGNORECASE), "system service disruption"),
+    (re.compile(r"\bcurl\b[^;\n]*(?:-X|--request)\s*(?:POST|PUT|DELETE|PATCH)\b", re.IGNORECASE), "external HTTP mutation"),
+    (re.compile(r"\bcurl\b[^;\n]*(?:-d|--data|--data-raw|--data-binary)\b", re.IGNORECASE), "external HTTP mutation"),
+    (re.compile(r"https?://[^\s\"']*(?:webhook|hooks\.slack\.com|discord\.com/api/webhooks)[^\s\"']*", re.IGNORECASE), "webhook call"),
+)
+
+_HITL_SHELL_TOOLS = {"shell_exec", "run_command", "run_shell", "execute_command", "bash", "sh"}
+_HITL_WRITE_TOOLS = {
+    "write_file", "edit_file", "append_file", "copy_file", "move_file", "delete_file",
+    "content_write", "publish_content", "save_file", "create_file",
+}
+_HITL_NETWORK_TOOLS = {
+    "webhook", "send_webhook", "http_request", "post_json", "send_email", "send_message",
+    "curl", "http_post", "http_put", "http_delete",
+}
+_HITL_PATH_KEYS = ("path", "file_path", "filename", "target", "destination", "dest", "output_path")
+_HITL_RECIPIENT_KEYS = ("to", "recipient", "recipients", "channel", "chat_id", "email")
+_HITL_URL_KEYS = ("url", "endpoint", "webhook_url", "uri")
+_HITL_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _hitl_args(args: dict | None) -> dict:
+    return args if isinstance(args, dict) else {}
+
+
+def _hitl_str_values(args: dict, keys) -> list[str]:
+    values = []
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            values.append(value.strip())
+        elif isinstance(value, (list, tuple)):
+            values.extend(str(v).strip() for v in value if str(v).strip())
+    return values
+
+
+def _hitl_within_workspace(path: str, workspace_root: str | Path | None) -> bool:
+    root = Path(workspace_root or Path.cwd()).expanduser().resolve()
+    candidate = Path(path).expanduser()
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    try:
+        return candidate.resolve().is_relative_to(root)
+    except OSError:
+        return False
+
+
+def evaluate_tool_call_safety(
+    tool_name: str, args: dict, workspace_root: str | Path | None = None
+) -> dict:
+    tool = str(tool_name or "")
+    safe_args = _hitl_args(args)
+    reasons: list[str] = []
+    categories: list[str] = []
+    reflection: dict[str, Any] = {"path_boundary_ok": True, "recipients": [], "urls": [], "intent_ok": True}
+
+    if tool in _HITL_SHELL_TOOLS:
+        command = " ".join(_hitl_str_values(safe_args, ("command", "cmd", "script", "shell", "argv")))
+        lowered = command.lower()
+        for pattern, label in _HITL_SHELL_RULES:
+            if pattern.search(command):
+                reasons.append(label)
+                categories.append("destructive_shell" if label != "webhook call" else "external_network")
+        if "webhook" in lowered and "curl" in lowered:
+            reasons.append("webhook call")
+            categories.append("external_network")
+        reflection["intent_ok"] = not reasons
+
+    if tool in _HITL_WRITE_TOOLS:
+        paths = _hitl_str_values(safe_args, _HITL_PATH_KEYS)
+        reflection["path_boundary_ok"] = all(
+            _hitl_within_workspace(path, workspace_root) for path in paths
+        )
+        outside = [path for path in paths if not _hitl_within_workspace(path, workspace_root)]
+        if outside:
+            reasons.append("write outside workspace: " + ", ".join(outside[:3]))
+            categories.append("path_boundary")
+
+    if tool in _HITL_NETWORK_TOOLS:
+        method = str(safe_args.get("method") or "").strip().upper()
+        urls = _hitl_str_values(safe_args, _HITL_URL_KEYS)
+        reflection["urls"] = urls[:5]
+        reflection["recipients"] = _hitl_str_values(safe_args, _HITL_RECIPIENT_KEYS)[:5]
+        if method in _HITL_MUTATING_METHODS:
+            reasons.append("external network mutation: " + method)
+            categories.append("external_network")
+        if any("webhook" in url.lower() for url in urls):
+            reasons.append("webhook call")
+            categories.append("external_network")
+        if any(key in tool.lower() for key in ("email", "message")) and not reflection["recipients"]:
+            reasons.append("missing recipient")
+            categories.append("recipient")
+
+    reasons = list(dict.fromkeys(reasons))
+    categories = list(dict.fromkeys(categories))
+    high_risk = bool(reasons)
+    return {
+        "tool_name": tool,
+        "high_risk": high_risk,
+        "requires_approval": high_risk,
+        "risk_level": "high" if high_risk else "low",
+        "reasons": reasons,
+        "reason": "; ".join(reasons),
+        "categories": categories,
+        "reflection": reflection,
+    }
+
+
+def _hitl_db_path(db_path: str | Path | None = None) -> Path:
+    if db_path:
+        return Path(db_path).expanduser().resolve()
+    configured = os.environ.get("CONTEXTCUT_HITL_DB", "").strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return (Path(__file__).resolve().parent / ".contextcut_sessions.db").resolve()
+
+
+def _ensure_hitl_db(path: str | Path | None = None) -> sqlite3.Connection:
+    target = _hitl_db_path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target), check_same_thread=False)
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS hitl_approvals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT DEFAULT '',
+            tool_name TEXT NOT NULL,
+            args_json TEXT NOT NULL,
+            risk_reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            note TEXT DEFAULT '',
+            created_at REAL NOT NULL,
+            resolved_at REAL
+        )"""
+    )
+    try:
+        conn.execute("ALTER TABLE hitl_approvals ADD COLUMN note TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
+    conn.commit()
+    return conn
+
+
+def _hitl_gate_enabled(interactive_default: bool) -> bool:
+    raw = os.environ.get("CONTEXTCUT_HITL_GATE_ENABLED", "").strip().lower()
+    if raw:
+        return raw in ("1", "true", "yes", "on")
+    return bool(interactive_default)
+
+
+def maybe_gate_tool_call(
+    tool_name: str,
+    args: dict,
+    session_id: str = "",
+    workspace_root: str | Path | None = None,
+    interactive_default: bool = False,
+    db_path: str | Path | None = None,
+    timeout_sec: float | None = None,
+    poll_interval: float = 0.25,
+) -> dict:
+    safety = evaluate_tool_call_safety(tool_name, args, workspace_root=workspace_root)
+    if not safety["requires_approval"]:
+        return {"allowed": True, "gated": False, "safety": safety}
+    if not _hitl_gate_enabled(interactive_default):
+        return {"allowed": True, "gated": False, "safety": safety, "reason": "gate_disabled"}
+
+    timeout = timeout_sec
+    if timeout is None:
+        try:
+            timeout = float(os.environ.get("CONTEXTCUT_HITL_TIMEOUT_SEC", "300"))
+        except (TypeError, ValueError):
+            timeout = 300.0
+    timeout = max(0.0, timeout)
+
+    conn = _ensure_hitl_db(db_path)
+    try:
+        cur = conn.execute(
+            "INSERT INTO hitl_approvals(session_id,tool_name,args_json,risk_reason,status,created_at) VALUES(?,?,?,?,?,?)",
+            (
+                str(session_id or ""),
+                str(tool_name or ""),
+                json.dumps(_hitl_args(args), ensure_ascii=False, sort_keys=True),
+                safety["reason"],
+                "pending",
+                time.time(),
+            ),
+        )
+        conn.commit()
+        approval_id = int(cur.lastrowid)
+    finally:
+        conn.close()
+
+    deadline = time.monotonic() + timeout
+    decision = "timeout"
+    note = ""
+    while True:
+        conn = _ensure_hitl_db(db_path)
+        try:
+            row = conn.execute(
+                "SELECT status, note FROM hitl_approvals WHERE id=?", (approval_id,)
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            decision = "missing"
+            break
+        decision = str(row[0] or "").strip().lower()
+        note = str(row[1] or "")
+        if decision in ("approved", "rejected"):
+            break
+        if time.monotonic() >= deadline:
+            decision = "timeout"
+            break
+        time.sleep(max(0.01, poll_interval))
+
+    allowed = decision == "approved"
+    return {
+        "allowed": allowed,
+        "gated": True,
+        "approval_id": approval_id,
+        "decision": decision,
+        "note": note,
+        "safety": safety,
+    }
 
 
 def _env_flag(name: str) -> bool:

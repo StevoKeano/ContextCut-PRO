@@ -280,6 +280,20 @@ DEFAULT_MODEL = os.getenv("CONTEXTCUT_MODEL", "qwen3:14b-q8_0")
 PROXY_RETRIES = int(os.getenv("CONTEXTCUT_RETRIES", "2"))
 PROXY_RETRY_BACKOFF = float(os.getenv("CONTEXTCUT_RETRY_BACKOFF", "1.0"))
 
+# Fast/slow model routing (Ember/Wonder pattern)
+FAST_ROUTER_ENABLED = os.getenv("CONTEXTCUT_FAST_ROUTER_ENABLED", "true").strip().lower() in ("1","true","yes","on")
+FAST_MODEL = os.getenv("CONTEXTCUT_FAST_MODEL", "").strip()
+FAST_MAX_TOKENS = int(os.getenv("CONTEXTCUT_FAST_MAX_TOKENS", "1200"))
+_ROUTE_STATS = {"fast_routed": 0, "deep_routed": 0, "last_route_reason": "init"}
+
+# HITL / watcher / preference-memory feature flags
+HITL_GATE_ENABLED_DEFAULT = os.getenv("CONTEXTCUT_HITL_GATE_ENABLED", "true").strip().lower() in ("1","true","yes","on")
+HITL_TIMEOUT_SEC = int(os.getenv("CONTEXTCUT_HITL_TIMEOUT_SEC", "300"))
+WATCHER_ENABLED = os.getenv("CONTEXTCUT_WATCHER_ENABLED", "true").strip().lower() in ("1","true","yes","on")
+ALERT_WEBHOOK_URL = os.getenv("CONTEXTCUT_ALERT_WEBHOOK_URL", "").strip()
+PREF_MEMORY_ENABLED = os.getenv("CONTEXTCUT_PREF_MEMORY_ENABLED", "true").strip().lower() in ("1","true","yes","on")
+
+
 DIFFUSION_WORKER_URL = os.getenv("DIFFUSION_WORKER_URL", "http://127.0.0.1:8189")
 DIFFUSION_ENABLED = os.getenv("DIFFUSION_ENABLED", "true").strip().lower() in (
     "1",
@@ -1138,6 +1152,17 @@ def _init_db():
             key     TEXT PRIMARY KEY,
             value   TEXT NOT NULL,
             updated TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS hitl_approvals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT DEFAULT '',
+            tool_name TEXT NOT NULL,
+            args_json TEXT NOT NULL,
+            risk_reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            note TEXT DEFAULT '',
+            created_at REAL NOT NULL,
+            resolved_at REAL
         );""")
     try:
         db.execute("ALTER TABLE sessions ADD COLUMN task_id TEXT DEFAULT ''")
@@ -1151,6 +1176,84 @@ def _init_db():
     db.close()
 
 
+
+
+def ensure_hitl_db():
+    db = _get_db()
+    try:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS hitl_approvals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT DEFAULT '',
+                tool_name TEXT NOT NULL,
+                args_json TEXT NOT NULL,
+                risk_reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                note TEXT DEFAULT '',
+                created_at REAL NOT NULL,
+                resolved_at REAL
+            )
+        """)
+        db.commit()
+    finally:
+        db.close()
+
+def start_proactive_watcher():
+    global _proactive_daemon
+    if not WATCHER_ENABLED:
+        return None
+    if _proactive_daemon is not None:
+        return _proactive_daemon
+    try:
+        from proactive_daemon import ProactiveWatcherDaemon
+
+        _proactive_daemon = ProactiveWatcherDaemon(
+            db_path=SESSION_FILE,
+            poll_interval=5.0,
+            enabled=True,
+        )
+        _proactive_daemon.start()
+        print("[contextcut] Proactive watcher → enabled")
+    except Exception as exc:
+        print(f"[contextcut] Proactive watcher: failed to start: {exc}")
+        _proactive_daemon = None
+    return _proactive_daemon
+
+
+def create_hitl_approval(session_id: str, tool_name: str, args: dict, risk_reason: str) -> dict:
+    ensure_hitl_db()
+    db = _get_db()
+    try:
+        cur = db.execute(
+            "INSERT INTO hitl_approvals(session_id, tool_name, args_json, risk_reason, status, created_at) VALUES(?,?,?,?,?,?)",
+            (session_id or "", tool_name or "", json.dumps(args or {}, ensure_ascii=False), risk_reason or "", "pending", time.time()),
+        )
+        db.commit()
+        row = db.execute("SELECT * FROM hitl_approvals WHERE id=?", (cur.lastrowid,)).fetchone()
+        cols = [d[1] for d in db.execute("PRAGMA table_info(hitl_approvals)").fetchall()]
+        return dict(zip(cols, row))
+    finally:
+        db.close()
+
+def get_hitl_approval(approval_id: int):
+    ensure_hitl_db()
+    db = _get_db()
+    try:
+        row = db.execute("SELECT * FROM hitl_approvals WHERE id=?", (int(approval_id),)).fetchone()
+        cols = [d[1] for d in db.execute("PRAGMA table_info(hitl_approvals)").fetchall()]
+        return dict(zip(cols, row)) if row else None
+    finally:
+        db.close()
+
+def list_hitl_approvals(limit: int = 200):
+    ensure_hitl_db()
+    db = _get_db()
+    try:
+        rows = db.execute("SELECT * FROM hitl_approvals ORDER BY created_at DESC LIMIT ?", (max(1,min(int(limit),500)),)).fetchall()
+        cols = [d[1] for d in db.execute("PRAGMA table_info(hitl_approvals)").fetchall()]
+        return [dict(zip(cols, r)) for r in rows]
+    finally:
+        db.close()
 def _migrate_json_to_sqlite():
     if not os.path.exists(_JSON_LEGACY):
         return
@@ -1651,13 +1754,19 @@ def release_license():
 
 
 _shutdown_done = False
+_proactive_daemon = None
 
 
 def shutdown_hook():
-    global _shutdown_done
+    global _shutdown_done, _proactive_daemon
     if _shutdown_done:
         return
     _shutdown_done = True
+    if _proactive_daemon is not None:
+        try:
+            _proactive_daemon.stop()
+        except Exception:
+            pass
     release_license()
     if _current_sid:
         _update_session_on_disk(_current_sid)
@@ -2500,6 +2609,96 @@ def _apply_strata_reasoning_defaults(body: dict) -> dict:
     return body
 
 
+
+def _estimate_prompt_tokens(body: dict) -> int:
+    try:
+        return count_body_tokens(body)
+    except Exception:
+        msgs = (body or {}).get("messages", [])
+        return sum(len(str(m.get("content",""))) // 4 for m in msgs if isinstance(m, dict))
+
+def _is_deep_reasoning_request(body: dict) -> bool:
+    msgs = (body or {}).get("messages") or []
+    last = msgs[-1] if msgs else {}
+    role = str(last.get("role") or "")
+    content = last.get("content")
+    text = content if isinstance(content, str) else str(content)
+    low = text.lower()
+    keywords = ("architect", "refactor", "prove", "debug", "multi-file", "plan")
+    if any(k in low for k in keywords):
+        return True
+    if role == "tool":
+        return False
+    if role == "assistant" and len(low) < 400:
+        return False
+    if any(p in low for p in ("summarize", "summary", "tl;dr", "briefly")) and len(low) < 1200:
+        return False
+    return False
+
+def _pick_smallest_ollama_model(upstream: str):
+    try:
+        req = urllib.request.Request(upstream.rstrip("/") + "/api/tags")
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+        models = data.get("models") or []
+        best = None
+        best_size = None
+        for m in models:
+            name = str(m.get("name") or m.get("model") or "").strip()
+            if not name:
+                continue
+            size = m.get("size")
+            try:
+                size_n = int(size)
+            except Exception:
+                size_n = None
+            if size_n is None:
+                continue
+            if best_size is None or size_n < best_size:
+                best, best_size = name, size_n
+        return best
+    except Exception:
+        return None
+
+def select_routed_model(payload: dict, headers=None) -> tuple[str, str]:
+    """Return (selected_model, route_reason). Never breaks existing behavior."""
+    headers = headers or {}
+    requested = str((payload or {}).get("model") or _selected_model or DEFAULT_MODEL or "")
+    header_values = {}
+    for k, v in (headers or {}).items():
+        header_values[str(k).strip().lower()] = v
+    lock_value = header_values.get("x-contextcut-model-lock", "")
+    lock = str(lock_value).strip().lower() in ("1","true","yes","on")
+    if lock:
+        return requested, "locked_header"
+    if requested and requested != str(_selected_model or DEFAULT_MODEL or "") and requested != "default":
+        return requested, "explicit_model_override"
+    if not FAST_ROUTER_ENABLED:
+        return requested, "router_disabled"
+    fast = FAST_MODEL
+    if not fast:
+        up = get_current_upstream()
+        if _provider_name == "Ollama" or "11434" in str(up):
+            fast = _pick_smallest_ollama_model(up) or ""
+    if not fast:
+        return requested, "no_fast_model_fallback"
+    prompt_tokens = _estimate_prompt_tokens(payload or {})
+    msgs = (payload or {}).get("messages") or []
+    last = msgs[-1] if msgs else {}
+    last_role = str(last.get("role") or "")
+    deep = _is_deep_reasoning_request(payload or {})
+    routine_tool = last_role == "tool"
+    low = str((last.get("content") if isinstance(last.get("content"), str) else last.get("content", ""))).lower()
+    summarization = any(k in low for k in ("summarize", "summary", "tl;dr", "briefly"))
+    lightweight = (
+        (prompt_tokens > 0 and prompt_tokens <= FAST_MAX_TOKENS and not deep)
+        or routine_tool
+        or summarization
+    )
+    if lightweight:
+        return fast, "fast:lightweight(tokens=%s,last_role=%s)" % (prompt_tokens, last_role)
+    return requested, "deep:tokens=%s,last_role=%s,deep=%s" % (prompt_tokens, last_role, deep)
+
 # ── Proxy ─────────────────────────────────────────────────────────────────────
 class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -2694,6 +2893,8 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         session_id: str = None,
     ):
         upstream = get_current_upstream()
+        route_reason = getattr(self, "_route_reason", None)
+        routed_model = getattr(self, "_routed_model", None)
 
         if method == "POST" and self.path.startswith(
             ("/v1/chat/completions", "/v1/completions", "/api/chat", "/api/generate")
@@ -2779,6 +2980,10 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 for k, v in resp.getheaders():
                     if k.lower() not in ("transfer-encoding", "content-length"):
                         self.send_header(k, v)
+                if route_reason:
+                    self.send_header("X-ContextCut-Route-Reason", str(route_reason)[:200])
+                if routed_model:
+                    self.send_header("X-ContextCut-Routed-Model", str(routed_model)[:200])
                 if streaming:
                     self.send_header("Transfer-Encoding", "chunked")
                     self.send_header("Cache-Control", "no-cache")
@@ -3049,6 +3254,14 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                             )
 
                     add_to_history(session_id, "user", new_user_content)
+                    # Implicit behavioral preference memory (deterministic, no LLM)
+                    if PREF_MEMORY_ENABLED and isinstance(new_user_content, str) and new_user_content.strip():
+                        try:
+                            from context_mode_store import ContextModeStore as _CMS
+                            with _CMS(session_id or "default") as _pstore:
+                                _pstore.extract_and_store_preferences(new_user_content)
+                        except Exception:
+                            pass
 
                     session = _sessions.get(session_id)
                     image_followup = (
@@ -3149,6 +3362,22 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     }
                 )
 
+            routed_reason = None
+            routed_model = None
+            if isinstance(body, dict):
+                try:
+                    routed_model, routed_reason = select_routed_model(body, self.headers)
+                    if routed_model and routed_model != body.get("model"):
+                        body["model"] = routed_model
+                    _ROUTE_STATS["last_route_reason"] = routed_reason
+                    if str(routed_reason).startswith("fast:"):
+                        _ROUTE_STATS["fast_routed"] += 1
+                    else:
+                        _ROUTE_STATS["deep_routed"] += 1
+                    self._route_reason = routed_reason
+                    self._routed_model = routed_model
+                except Exception:
+                    routed_reason = None
             if isinstance(body, dict) and _provider_name == "Ollama":
                 stripped = False
                 if body.pop("reasoning_effort", None) is not None:
@@ -3157,6 +3386,8 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     stripped = True
                 if stripped:
                     raw_body = json.dumps(body).encode()
+            if isinstance(body, dict) and routed_reason:
+                raw_body = json.dumps(body).encode()
 
             is_streaming = isinstance(body, dict) and body.get("stream", False)
             if self.path in (
@@ -4058,6 +4289,107 @@ def make_experiments_page():
         '</script>\n</body>\n</html>'
     )
 
+
+_OPS_DRAWER_HTML = """
+<style>
+.cc-ops-fab{position:fixed;right:14px;bottom:16px;z-index:6000;background:#7c3aed;color:#fff;border:1px solid #a78bfa;border-radius:999px;padding:8px 14px;font:600 12px 'JetBrains Mono',monospace;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.45)}
+.cc-ops-fab:hover{background:#8b5cf6}
+.cc-ops-count{display:inline-block;min-width:18px;margin-left:6px;padding:1px 5px;border-radius:9px;background:#ef4444;color:#fff;font-size:10px}
+.cc-ops-drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,94vw);z-index:6500;background:var(--surf,#131a2b);border-left:1px solid var(--border,#1e2d42);box-shadow:-8px 0 30px rgba(0,0,0,.5);transform:translateX(105%);transition:transform .2s ease;overflow:auto;padding:16px;font:12px 'JetBrains Mono',monospace}
+.cc-ops-drawer.open{transform:translateX(0)}
+.cc-ops-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.cc-ops-head h2{font:800 16px 'Syne',sans-serif;color:var(--accent,#00d4ff)}
+.cc-ops-close{background:transparent;border:1px solid var(--border,#1e2d42);color:var(--text,#d1dce8);border-radius:4px;padding:4px 9px;cursor:pointer}
+.cc-ops-section{border:1px solid var(--border,#1e2d42);border-radius:6px;padding:10px;margin-bottom:12px;background:var(--surf2,#182233)}
+.cc-ops-section h3{margin:0 0 8px;font-size:12px;color:var(--accent,#00d4ff)}
+.cc-ops-row{border-top:1px solid var(--border,#1e2d42);padding:8px 0;font-size:11px;line-height:1.5}
+.cc-ops-row:first-of-type{border-top:0}
+.cc-ops-actions{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.cc-ops-actions button,.cc-ops-add button{background:var(--surf,#131a2b);border:1px solid var(--border,#1e2d42);color:var(--text,#d1dce8);border-radius:4px;padding:3px 8px;font-size:10px;cursor:pointer}
+.cc-ops-actions button:hover,.cc-ops-add button:hover{border-color:var(--accent,#00d4ff)}
+.cc-ops-empty{color:var(--muted,#5a7a9a);font-size:11px}
+.cc-ops-add{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.cc-ops-add input,.cc-ops-add select{width:100%;background:var(--bg,#0d111e);border:1px solid var(--border,#1e2d42);color:var(--text,#d1dce8);border-radius:4px;padding:5px;font:11px 'JetBrains Mono',monospace}
+.cc-ops-add .wide{grid-column:1/-1}
+</style>
+<button id="ccOpsFab" class="cc-ops-fab" onclick="ccOpsToggle()" title="Approvals, alerts, watches, preferences">Ops <span id="ccOpsCount" class="cc-ops-count">0</span></button>
+<div id="ccOpsDrawer" class="cc-ops-drawer">
+  <div class="cc-ops-head"><h2>Operations</h2><button class="cc-ops-close" onclick="ccOpsToggle()">Close ✕</button></div>
+  <div class="cc-ops-section"><h3>⏳ Pending approvals</h3><div id="ccOpsApprovals" class="cc-ops-empty">Loading…</div></div>
+  <div class="cc-ops-section"><h3>🔔 Proactive alerts</h3><div id="ccOpsAlerts" class="cc-ops-empty">Loading…</div></div>
+  <div class="cc-ops-section"><h3>👁 Watches</h3><div id="ccOpsWatches" class="cc-ops-empty">Loading…</div>
+    <div class="cc-ops-add">
+      <input id="ccOpsWatchName" placeholder="name" aria-label="Watch name">
+      <select id="ccOpsWatchType" aria-label="Watch type"><option value="url_diff">url_diff</option><option value="rss">rss</option><option value="git_status">git_status</option><option value="health_check">health_check</option></select>
+      <input id="ccOpsWatchTarget" class="wide" placeholder="https://… or /path/to/repo" aria-label="Watch target">
+      <input id="ccOpsWatchInterval" type="number" min="15" value="300" aria-label="Interval seconds">
+      <button onclick="ccOpsAddWatch()">Add watch</button>
+    </div>
+  </div>
+  <div class="cc-ops-section"><h3>📚 Preferences</h3><div id="ccOpsPrefs" class="cc-ops-empty">Loading…</div></div>
+</div>
+<script>
+function ccOpsEsc(value){return String(value == null ? "" : value).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function ccOpsFetch(path,options){return fetch(path,Object.assign({cache:"no-store"},options||{})).then(function(r){return r.json();}).catch(function(){return {ok:false};});}
+function ccOpsToggle(){var d=document.getElementById("ccOpsDrawer");if(d)d.classList.toggle("open");ccOpsLoad();}
+function ccOpsResolve(id,decision){ccOpsFetch("/api/approvals/"+encodeURIComponent(id)+"/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({decision:decision,note:"resolved from dashboard"})}).then(ccOpsLoad);}
+function ccOpsDeleteWatch(id){ccOpsFetch("/api/watches/"+encodeURIComponent(id),{method:"DELETE"}).then(ccOpsLoad);}
+function ccOpsDeletePref(id){ccOpsFetch("/api/preferences/"+encodeURIComponent(id),{method:"DELETE"}).then(ccOpsLoad);}
+function ccOpsAddWatch(){
+  var name=(document.getElementById("ccOpsWatchName")||{}).value||"";
+  var watchType=(document.getElementById("ccOpsWatchType")||{}).value||"url_diff";
+  var target=(document.getElementById("ccOpsWatchTarget")||{}).value||"";
+  var interval=Number((document.getElementById("ccOpsWatchInterval")||{}).value||300);
+  if(!name.trim()||!target.trim()){alert("name and target are required");return;}
+  ccOpsFetch("/api/watches",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name.trim(),watch_type:watchType,target:target.trim(),interval_sec:interval})}).then(function(){document.getElementById("ccOpsWatchName").value="";document.getElementById("ccOpsWatchTarget").value="";ccOpsLoad();});
+}
+function ccOpsRenderApprovals(data){
+  var el=document.getElementById("ccOpsApprovals");if(!el)return 0;
+  var tools=(data.tool_approvals||[]).filter(function(a){return a.status==="pending";});
+  var exps=(data.approvals||[]).filter(function(a){return a.status==="pending";});
+  var html="";
+  tools.forEach(function(a){
+    html+="<div class=\\"cc-ops-row\\"><b>"+ccOpsEsc(a.tool_name)+"</b> — "+ccOpsEsc(a.risk_reason||"high-risk action")+"<div class=\\"cc-ops-actions\\"><button onclick=\\"ccOpsResolve("+Number(a.id)+",'approve')\\">Approve</button><button onclick=\\"ccOpsResolve("+Number(a.id)+",'reject')\\">Reject</button></div></div>";
+  });
+  exps.forEach(function(a){html+="<div class=\\"cc-ops-row\\">Experiment: "+ccOpsEsc(a.experiment_id||a.id)+" <a href=\\"/experiments\\">review →</a></div>";});
+  el.innerHTML=html||"<div class=\\"cc-ops-empty\\">No pending approvals</div>";
+  return tools.length+exps.length;
+}
+function ccOpsRenderAlerts(data){
+  var el=document.getElementById("ccOpsAlerts");if(!el)return 0;
+  var alerts=data.alerts||[];
+  el.innerHTML=alerts.slice(0,25).map(function(a){return "<div class=\\"cc-ops-row\\"><b>"+ccOpsEsc(a.title)+"</b> <span style=\\"color:#f59e0b\\">"+ccOpsEsc(a.priority||"normal")+"</span><br>"+ccOpsEsc(a.body||"")+"</div>";}).join("")||"<div class=\\"cc-ops-empty\\">No alerts yet</div>";
+  return Number(data.unread||0);
+}
+function ccOpsRenderWatches(data){
+  var el=document.getElementById("ccOpsWatches");if(!el)return;
+  var watches=data.watches||[];
+  el.innerHTML=watches.map(function(w){return "<div class=\\"cc-ops-row\\"><b>"+ccOpsEsc(w.name)+"</b> <span style=\\"color:#5a7a9a\\">"+ccOpsEsc(w.watch_type)+"</span><br>"+ccOpsEsc(w.target)+"<div class=\\"cc-ops-actions\\"><button onclick=\\"ccOpsDeleteWatch("+Number(w.id)+")\\">Delete</button></div></div>";}).join("")||"<div class=\\"cc-ops-empty\\">No watches configured</div>";
+}
+function ccOpsRenderPrefs(data){
+  var el=document.getElementById("ccOpsPrefs");if(!el)return;
+  var prefs=data.preferences||[];
+  el.innerHTML=prefs.map(function(p){return "<div class=\\"cc-ops-row\\">"+ccOpsEsc(p.rule_text)+"<div class=\\"cc-ops-actions\\"><button onclick=\\"ccOpsDeletePref("+Number(p.id)+")\\">Delete</button></div></div>";}).join("")||"<div class=\\"cc-ops-empty\\">No learned preferences yet</div>";
+}
+function ccOpsLoad(){
+  Promise.all([
+    ccOpsFetch("/api/approvals?status=all&limit=50"),
+    ccOpsFetch("/api/alerts?limit=25"),
+    ccOpsFetch("/api/watches"),
+    ccOpsFetch("/api/preferences")
+  ]).then(function(results){
+    var approvals=ccOpsRenderApprovals(results[0]||{});
+    var unread=ccOpsRenderAlerts(results[1]||{});
+    ccOpsRenderWatches(results[2]||{});
+    ccOpsRenderPrefs(results[3]||{});
+    var count=document.getElementById("ccOpsCount");
+    if(count)count.textContent=String(approvals+unread);
+  });
+}
+ccOpsLoad();
+setInterval(ccOpsLoad,5000);
+</script>
+"""
 
 def make_dashboard():
     with _lock:
@@ -7914,6 +8246,7 @@ function togTheme(){{
 }}
 document.getElementById('togBtn').addEventListener('click',togTheme);
 </script>
+{_OPS_DRAWER_HTML}
 </body></html>"""
 
 
@@ -8644,7 +8977,12 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         try:
             import context_mode_store as _cms
 
-            self._send_json(_cms.get_session_savings())
+            payload = _cms.get_session_savings()
+            if isinstance(payload, dict):
+                payload["fast_routed"] = _ROUTE_STATS.get("fast_routed", 0)
+                payload["deep_routed"] = _ROUTE_STATS.get("deep_routed", 0)
+                payload["last_route_reason"] = _ROUTE_STATS.get("last_route_reason", "")
+            self._send_json(payload)
         except Exception as exc:
             self._send_json({"ok": False, "error": str(exc)[:200]}, 200)
 
@@ -8821,12 +9159,20 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 if status == "all":
                     status = None
                 limit = int((qs.get("limit") or ["50"])[0])
+                approvals = supervisor.approvals.list(status=status, limit=limit)
+                try:
+                    tool_approvals = [
+                        a
+                        for a in list_hitl_approvals(limit=limit)
+                        if status is None or a.get("status") == status
+                    ]
+                except Exception:
+                    tool_approvals = []
                 self._send_json(
                     {
                         "ok": True,
-                        "approvals": supervisor.approvals.list(
-                            status=status, limit=limit
-                        ),
+                        "approvals": approvals,
+                        "tool_approvals": tool_approvals,
                     }
                 )
                 return
@@ -8925,6 +9271,35 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             return
         if path == "/api/context-mode/stats":
             self._handle_context_mode_stats()
+            return
+        if path == "/api/watches":
+            try:
+                from proactive_daemon import list_watches
+                self._send_json({"ok": True, "watches": list_watches()})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:200]}, 500)
+            return
+        if path == "/api/alerts":
+            try:
+                from proactive_daemon import list_alerts
+                alerts = list_alerts(limit=100)
+                unread = sum(1 for a in alerts if not a.get("read"))
+                self._send_json({"ok": True, "alerts": alerts, "unread": unread})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:200]}, 500)
+            return
+        if path == "/api/preferences":
+            try:
+                from context_mode_store import ContextModeStore
+                with ContextModeStore("default") as _ps:
+                    prefs = _ps.list_preferences(limit=200)
+                self._send_json({"ok": True, "preferences": prefs})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:200]}, 500)
+            return
+        if path == "/api/approvals":
+            # Preserve existing experiment approvals API as-is.
+            self._handle_experiment_get()
             return
         if path == "/api/jepa/stats":
             self._handle_jepa_stats()
@@ -10644,6 +11019,44 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             self._handle_inbox_post(raw_body)
             return
 
+        # Proactive watches
+        if urllib.parse.urlparse(self.path).path == "/api/watches":
+            try:
+                body = json.loads(raw_body) if raw_body else {}
+                from proactive_daemon import create_watch
+                watch = create_watch(body)
+                self._send_json({"ok": True, "watch": watch})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:300]}, 400)
+            return
+        if urllib.parse.urlparse(self.path).path.startswith("/api/watches/"):
+            self._send_json({"ok": False, "error": "use DELETE"}, 405)
+            return
+
+        # HITL approvals resolve
+        if urllib.parse.urlparse(self.path).path.startswith("/api/approvals/") and urllib.parse.urlparse(self.path).path.endswith("/resolve"):
+            try:
+                approval_id = urllib.parse.urlparse(self.path).path.split("/")[-2]
+                body = json.loads(raw_body) if raw_body else {}
+                decision = str(body.get("decision","")).strip().lower()
+                note = str(body.get("note","") or "")
+                if decision not in ("approve","reject"):
+                    raise ValueError("decision must be approve or reject")
+                db = _get_db()
+                try:
+                    db.execute("UPDATE hitl_approvals SET status=?, resolved_at=?, note=? WHERE id=?",
+                               ("approved" if decision=="approve" else "rejected", time.time(), note, int(approval_id)))
+                    db.commit()
+                    row = db.execute("SELECT * FROM hitl_approvals WHERE id=?", (int(approval_id),)).fetchone()
+                    cols = [d[1] for d in db.execute("PRAGMA table_info(hitl_approvals)").fetchall()]
+                finally:
+                    db.close()
+                item = dict(zip(cols, row)) if row else None
+                self._send_json({"ok": True, "approval": item})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:300]}, 400)
+            return
+
         if self.path == "/api/agent/approve":
             try:
                 body = json.loads(raw_body)
@@ -12145,6 +12558,47 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(b'{"ok":true}')
                 return
+        if self.path.startswith("/api/watches/"):
+            try:
+                wid = int(self.path.rsplit("/",1)[-1])
+                from proactive_daemon import delete_watch
+                ok = delete_watch(wid)
+                resp = json.dumps({"ok": bool(ok)}).encode()
+                self.send_response(200 if ok else 404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+                return
+            except Exception as e:
+                resp = json.dumps({"ok": False, "error": str(e)[:200]}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+                return
+        if self.path.startswith("/api/preferences/"):
+            try:
+                pid = int(self.path.rsplit("/",1)[-1])
+                from context_mode_store import ContextModeStore
+                with ContextModeStore("default") as _ps:
+                    ok = _ps.delete_preference(pid)
+                resp = json.dumps({"ok": bool(ok)}).encode()
+                self.send_response(200 if ok else 404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+                return
+            except Exception as e:
+                resp = json.dumps({"ok": False, "error": str(e)[:200]}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+                return
         self.send_response(404)
         self.end_headers()
         self.wfile.write(b'{"error":"Not found"}')
@@ -12279,6 +12733,8 @@ if __name__ == "__main__":
         print("[contextcut] Scheduler   → SQLite job runner (poll every 15s)")
     except Exception as _sched_exc:
         print(f"[contextcut] Scheduler: failed to start: {_sched_exc}")
+
+    start_proactive_watcher()
 
     if LICENSE_KEY:
         print("[contextcut] Validating license key...")

@@ -684,6 +684,91 @@ class ContextModeStore:
         }
 
 
+
+    # ------------------------------------------------------------------
+    # Implicit behavioral preference memory
+    # ------------------------------------------------------------------
+    def ensure_preferences_table(self) -> None:
+        self.conn.execute("""CREATE TABLE IF NOT EXISTS user_preferences (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                rule_text TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'general',
+                confidence REAL NOT NULL DEFAULT 0.7,
+                hit_count INTEGER NOT NULL DEFAULT 1,
+                updated_at REAL NOT NULL
+            )""")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_user_prefs_updated ON user_preferences(updated_at DESC)")
+        self.conn.commit()
+
+    @staticmethod
+    def _normalize_preference_rule(text: str) -> str:
+        t = re.sub(r"\s+", " ", (text or "").strip().lower())
+        t = re.sub(r"[^a-z0-9_ ]+", "", t)
+        return t.strip()
+
+    def extract_and_store_preferences(self, user_text: str):
+        self.ensure_preferences_table()
+        if not user_text or not str(user_text).strip():
+            return []
+        text = str(user_text).strip()
+        found = []
+        for m in re.finditer(r"\b(?:always|never|prefer|do not|don't|avoid|use)\b[^.!?\n]{3,160}", text, flags=re.IGNORECASE):
+            rule = re.sub(r"\s+", " ", m.group(0)).strip(" -:\t")
+            low = rule.lower()
+            if not any(low.startswith(p) or (" " + p + " ") in (" " + low + " ") for p in ("always","never","prefer","do not","don't","avoid","use")):
+                continue
+            if len(rule) < 8:
+                continue
+            found.append(rule[:200])
+        for m in re.finditer(r"\buse\s+[^.!?\n]{2,80}\s+instead\s+of\s+[^.!?\n]{2,80}", text, flags=re.IGNORECASE):
+            found.append(re.sub(r"\s+", " ", m.group(0)).strip()[:200])
+        out = []
+        seen = set()
+        now = time.time()
+        for rule in found:
+            norm = self._normalize_preference_rule(rule)
+            if not norm or norm in seen:
+                continue
+            seen.add(norm)
+            row = self.conn.execute("SELECT id, hit_count FROM user_preferences WHERE lower(rule_text)=lower(?)", (rule,)).fetchone()
+            if row:
+                self.conn.execute("UPDATE user_preferences SET hit_count=?, updated_at=?, confidence=MIN(1.0, confidence+0.05) WHERE id=?", (int(row[1]) + 1, now, int(row[0])))
+                pid = int(row[0])
+            else:
+                cur = self.conn.execute("INSERT INTO user_preferences(rule_text, category, confidence, hit_count, updated_at) VALUES(?,?,?,?,?)", (rule, "directive", 0.7, 1, now))
+                pid = int(cur.lastrowid)
+            out.append({"id": pid, "rule_text": rule})
+        if out:
+            self.conn.commit()
+        return out
+
+    def get_relevant_preferences(self, query: str, limit: int = 5):
+        self.ensure_preferences_table()
+        q = (query or "").lower()
+        toks = [t for t in re.findall(r"[a-z0-9_]+", q) if len(t) >= 3]
+        rows = self.conn.execute("SELECT id, rule_text, category, confidence, hit_count, updated_at FROM user_preferences ORDER BY updated_at DESC LIMIT 200").fetchall()
+        scored = []
+        for rid, rule_text, category, confidence, hit_count, updated_at in rows:
+            low = str(rule_text).lower()
+            overlap = sum(1 for t in toks if t in low)
+            recency = float(updated_at or 0)
+            score = overlap * 2.0 + float(confidence or 0) + min(int(hit_count or 0), 10) * 0.1 + min(recency / 1000000000.0, 2.0)
+            if overlap > 0 or not toks:
+                scored.append((score, recency, str(rule_text)))
+        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        return [r for _, _, r in scored[: max(1, int(limit))]]
+
+    def list_preferences(self, limit: int = 100):
+        self.ensure_preferences_table()
+        rows = self.conn.execute("SELECT id, rule_text, category, confidence, hit_count, updated_at FROM user_preferences ORDER BY updated_at DESC LIMIT ?", (max(1, min(int(limit), 500)),)).fetchall()
+        return [{"id": int(r[0]), "rule_text": str(r[1]), "category": str(r[2]), "confidence": float(r[3] or 0), "hit_count": int(r[4] or 0), "updated_at": float(r[5] or 0)} for r in rows]
+
+    def delete_preference(self, pref_id: int) -> bool:
+        self.ensure_preferences_table()
+        cur = self.conn.execute("DELETE FROM user_preferences WHERE id=?", (int(pref_id),))
+        self.conn.commit()
+        return cur.rowcount > 0
+
 # ---------------------------------------------------------------------------
 # Module-level convenience API (spec signatures)
 # ---------------------------------------------------------------------------
@@ -893,21 +978,34 @@ def build_prompt_recall(
     keywords extracted from *user_prompt* and returns a bounded
     ``<session_recall>...</session_recall>`` block of at most *max_bytes*
     UTF-8 bytes. Returns ``""`` when no events match (or the session has no
-    journal yet).
+    journal yet). Also injects matching implicit behavioral preferences when enabled.
     """
+    pref_block = ""
+    if os.environ.get("CONTEXTCUT_PREF_MEMORY_ENABLED", "true").strip().lower() in ("1","true","yes","on"):
+        try:
+            with ContextModeStore(session_id or "default", db_path=db_path) as _ps:
+                prefs = _ps.get_relevant_preferences(user_prompt, limit=5)
+            if prefs:
+                lines = ["<user_preferences>"]
+                for p in prefs:
+                    lines.append(f"- {p}")
+                lines.append("</user_preferences>")
+                pref_block = "\n".join(lines)
+        except Exception:
+            pref_block = ""
     if not session_id or max_bytes <= 0:
-        return ""
+        return pref_block
     keywords = [
         tok
         for tok in re.findall(r"[A-Za-z0-9_]+", user_prompt or "")
         if len(tok) >= _RECALL_MIN_KEYWORD_LEN
     ]
     if not keywords:
-        return ""
+        return pref_block
 
     path = db_path or db_path_for(session_id)
     if not os.path.exists(path):
-        return ""
+        return pref_block
 
     placeholders = ",".join("?" for _ in _RECALL_EVENT_TYPES)
     seen: set = set()
@@ -933,10 +1031,10 @@ def build_prompt_recall(
         finally:
             conn.close()
     except sqlite3.Error:
-        return ""
+        return pref_block
 
     if not rows:
-        return ""
+        return pref_block
 
     # Most recent first, then cap the body to the byte budget.
     rows.sort(key=lambda r: r[0], reverse=True)
@@ -945,7 +1043,7 @@ def build_prompt_recall(
     close_tag = "\n</session_recall>"
     budget = max_bytes - _blen(open_tag) - _blen(close_tag)
     if budget <= 0:
-        return ""
+        return pref_block
 
     lines: List[str] = []
     used = 0
@@ -962,6 +1060,9 @@ def build_prompt_recall(
         used = candidate
 
     if not lines:
-        return ""
+        return pref_block
 
-    return open_tag + "\n".join(lines) + close_tag
+    recall = open_tag + "\n".join(lines) + close_tag
+    if pref_block:
+        return (pref_block + "\n" + recall)[:max_bytes + 512]
+    return recall

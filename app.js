@@ -249,3 +249,85 @@ if (document.readyState === "loading") {
 } else {
   initApp();
 }
+function ccOpsEsc(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function ccOpsFetch(path, options) {
+  return fetch(path, Object.assign({cache:"no-store"}, options || {})).then(r => r.json()).catch(() => ({ok:false}));
+}
+function ccOpsToggle() {
+  const d = document.getElementById("ccOpsDrawer");
+  if (d) d.classList.toggle("open");
+  ccOpsLoad();
+}
+function ccOpsResolve(id, decision) {
+  ccOpsFetch("/api/approvals/" + encodeURIComponent(id) + "/resolve", {
+    method: "POST", headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({decision: decision, note: "resolved from dashboard"})
+  }).then(ccOpsLoad);
+}
+function ccOpsDeleteWatch(id) { ccOpsFetch("/api/watches/" + encodeURIComponent(id), {method:"DELETE"}).then(ccOpsLoad); }
+function ccOpsDeletePref(id) { ccOpsFetch("/api/preferences/" + encodeURIComponent(id), {method:"DELETE"}).then(ccOpsLoad); }
+function ccOpsAddWatch() {
+  const name = document.getElementById("ccOpsWatchName")?.value || "";
+  const watchType = document.getElementById("ccOpsWatchType")?.value || "url_diff";
+  const target = document.getElementById("ccOpsWatchTarget")?.value || "";
+  const interval = Number(document.getElementById("ccOpsWatchInterval")?.value || 300);
+  if (!name.trim() || !target.trim()) { alert("name and target are required"); return; }
+  ccOpsFetch("/api/watches", {
+    method: "POST", headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({name:name.trim(), watch_type:watchType, target:target.trim(), interval_sec:interval})
+  }).then(() => {
+    document.getElementById("ccOpsWatchName").value = "";
+    document.getElementById("ccOpsWatchTarget").value = "";
+    ccOpsLoad();
+  });
+}
+function ccOpsRenderApprovals(data) {
+  const el = document.getElementById("ccOpsApprovals");
+  if (!el) return 0;
+  const tools = (data.tool_approvals || []).filter(a => a.status === "pending");
+  const exps = (data.approvals || []).filter(a => a.status === "pending");
+  let html = "";
+  tools.forEach(a => {
+    html += `<div class="cc-ops-row"><b>${ccOpsEsc(a.tool_name)}</b> — ${ccOpsEsc(a.risk_reason || "high-risk action")}<div class="cc-ops-actions"><button onclick="ccOpsResolve(${Number(a.id)},'approve')">Approve</button><button onclick="ccOpsResolve(${Number(a.id)},'reject')">Reject</button></div></div>`;
+  });
+  exps.forEach(a => { html += `<div class="cc-ops-row">Experiment: ${ccOpsEsc(a.experiment_id || a.id)} <a href="/experiments">review →</a></div>`; });
+  el.innerHTML = html || '<div class="cc-ops-empty">No pending approvals</div>';
+  return tools.length + exps.length;
+}
+function ccOpsRenderAlerts(data) {
+  const el = document.getElementById("ccOpsAlerts");
+  if (!el) return 0;
+  const alerts = data.alerts || [];
+  el.innerHTML = alerts.slice(0, 25).map(a => `<div class="cc-ops-row"><b>${ccOpsEsc(a.title)}</b> <span style="color:#f59e0b">${ccOpsEsc(a.priority || "normal")}</span><br>${ccOpsEsc(a.body || "")}</div>`).join("") || '<div class="cc-ops-empty">No alerts yet</div>';
+  return Number(data.unread || 0);
+}
+function ccOpsRenderWatches(data) {
+  const el = document.getElementById("ccOpsWatches");
+  if (!el) return;
+  const watches = data.watches || [];
+  el.innerHTML = watches.map(w => `<div class="cc-ops-row"><b>${ccOpsEsc(w.name)}</b> <span style="color:#475569">${ccOpsEsc(w.watch_type)}</span><br>${ccOpsEsc(w.target)}<div class="cc-ops-actions"><button onclick="ccOpsDeleteWatch(${Number(w.id)})">Delete</button></div></div>`).join("") || '<div class="cc-ops-empty">No watches configured</div>';
+}
+function ccOpsRenderPrefs(data) {
+  const el = document.getElementById("ccOpsPrefs");
+  if (!el) return;
+  const prefs = data.preferences || [];
+  el.innerHTML = prefs.map(p => `<div class="cc-ops-row">${ccOpsEsc(p.rule_text)}<div class="cc-ops-actions"><button onclick="ccOpsDeletePref(${Number(p.id)})">Delete</button></div></div>`).join("") || '<div class="cc-ops-empty">No learned preferences yet</div>';
+}
+function ccOpsLoad() {
+  Promise.all([
+    ccOpsFetch("/api/approvals?status=all&limit=50"),
+    ccOpsFetch("/api/alerts?limit=25"),
+    ccOpsFetch("/api/watches"),
+    ccOpsFetch("/api/preferences")
+  ]).then(results => {
+    const approvals = ccOpsRenderApprovals(results[0] || {});
+    const unread = ccOpsRenderAlerts(results[1] || {});
+    ccOpsRenderWatches(results[2] || {});
+    ccOpsRenderPrefs(results[3] || {});
+    const count = document.getElementById("ccOpsCount");
+    if (count) count.textContent = String(approvals + unread);
+  });
+}
+if (document.getElementById("ccOpsFab")) { ccOpsLoad(); setInterval(ccOpsLoad, 5000); }

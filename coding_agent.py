@@ -50,7 +50,12 @@ from typing import Any, Callable
 from openai import OpenAI
 
 from coding_tools import TOOL_SCHEMAS, Workspace, dispatch
-from orchestrator import _normalize_tool_call, check_tool_loop_guard
+from orchestrator import (
+    _normalize_tool_call,
+    check_tool_loop_guard,
+    evaluate_tool_call_safety,
+    maybe_gate_tool_call,
+)
 
 DEFAULT_RUN_ROOT = Path.home() / ".contextcut" / "coding_runs"
 MAX_TOOL_RESULT_CHARS = 32 * 1024
@@ -831,7 +836,51 @@ def run_task(
                     result = guard
                     log.event(type="loop_breaker", step=steps, name=name, message=guard)
                 else:
-                    result = dispatch(ws, name, arguments)
+                    safety = evaluate_tool_call_safety(
+                        name,
+                        arguments if isinstance(arguments, dict) else {},
+                        workspace_root=str(getattr(ws, "root", "") or ""),
+                    )
+                    if safety.get("requires_approval"):
+                        log.event(
+                            type="hitl_risk",
+                            step=steps,
+                            name=name,
+                            reasons=safety.get("reasons"),
+                            categories=safety.get("categories"),
+                        )
+                    try:
+                        gate = maybe_gate_tool_call(
+                            name,
+                            arguments if isinstance(arguments, dict) else {},
+                            session_id=getattr(ws, "session_id", "") or "",
+                            workspace_root=str(getattr(ws, "root", "") or ""),
+                            interactive_default=False,
+                        )
+                        if not gate.get("allowed", True):
+                            safety = gate.get("safety", {})
+                            decision = gate.get("decision", "rejected")
+                            result = f"BLOCKED by HITL approval gate ({decision}): {safety.get('reason') or 'high-risk action'}"
+                            log.event(
+                                type="hitl_blocked",
+                                step=steps,
+                                name=name,
+                                decision=decision,
+                                approval_id=gate.get("approval_id"),
+                                reasons=safety.get("reasons"),
+                            )
+                        else:
+                            if gate.get("gated"):
+                                log.event(
+                                    type="hitl_approved",
+                                    step=steps,
+                                    name=name,
+                                    approval_id=gate.get("approval_id"),
+                                )
+                            result = dispatch(ws, name, arguments)
+                    except Exception as exc:
+                        log.event(type="hitl_error", step=steps, name=name, error=str(exc)[:300])
+                        result = dispatch(ws, name, arguments)
             tool_history.append(_normalize_tool_call(name, arguments))
             failed = _tool_result_failed(name, result)
             if failed:
