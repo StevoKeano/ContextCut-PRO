@@ -7263,6 +7263,9 @@ async function openJepaInspector() {{
       + '<div style="padding:12px 16px;border-bottom:1px solid var(--border,#334155);display:flex;justify-content:space-between;align-items:center;gap:8px">'
       + '<strong style="font-size:13px">JEPA Visual Memory Inspector</strong>'
       + '<div style="display:flex;gap:8px">'
+      + '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;cursor:pointer;user-select:none"><input type="checkbox" id="jepaSelectAll" onchange="toggleJepaSelectAll(this.checked)" /> Select All</label>'
+      + '<button id="jepaDeleteCheckedBtn" onclick="deleteCheckedJepaPoints()" style="padding:4px 10px;font-size:11px;cursor:pointer;color:#fca5a5;border-color:#7f1d1d">Delete Checked</button>'
+      + '<button id="jepaDeleteAllBtn" onclick="deleteAllJepaPoints()" style="padding:4px 10px;font-size:11px;cursor:pointer;color:#fca5a5;border-color:#7f1d1d">Delete All</button>'
       + '<button id="jepaDecodeBtn" onclick="runJepaDecodePending()" style="padding:4px 10px;font-size:11px;cursor:pointer">Decode Pending</button>'
       + '<button onclick="document.getElementById(\\\'jepaInspectorModal\\\').style.display=\\\'none\\\'" style="padding:4px 10px;font-size:11px;cursor:pointer">Close</button>'
       + '</div></div>'
@@ -7283,10 +7286,14 @@ async function refreshJepaInspector() {{
     const d = await r.json();
     const pts = d.points || [];
     if (!pts.length) {{ body.innerHTML = '<div style="color:var(--muted)">No visual points indexed yet. Attach a .png/.jpg via 📎.</div>'; return; }}
+    const selAll = document.getElementById('jepaSelectAll');
+    if (selAll) selAll.checked = false;
     body.innerHTML = pts.map(p => {{
       const badge = p.decoded ? '<span style="color:#34d399;font-weight:700">DECODED</span>' : '<span style="color:#fbbf24;font-weight:700">PENDING</span>';
       const txt = p.decoded_text ? esc(p.decoded_text) : '<em style="color:var(--muted)">Not yet decoded</em>';
-      return '<div style="display:flex;gap:12px;padding:10px;border:1px solid var(--border,#334155);border-radius:6px;background:var(--surf2,#1f2937)">'
+      const cbAttr = p.decoded ? ' data-decoded="1"' : '';
+      return '<div style="display:flex;align-items:flex-start;gap:10px;padding:10px;border:1px solid var(--border,#334155);border-radius:6px;background:var(--surf2,#1f2937)">'
+        + '<input type="checkbox" class="jepa-point-cb" value="' + esc(p.id) + '"' + cbAttr + ' onchange="syncJepaSelectAll()" style="margin-top:4px;cursor:pointer" />'
         + '<img src="/api/jepa/artifact/' + encodeURIComponent(p.id) + '" style="width:72px;height:72px;object-fit:cover;border-radius:4px;flex:0 0 72px;background:#000" />'
         + '<div style="min-width:0;flex:1">'
         + '<div style="font-family:monospace;font-size:10px;color:var(--muted);margin-bottom:4px">' + esc(p.id.slice(0,12)) + ' · ' + badge + '</div>'
@@ -7295,6 +7302,80 @@ async function refreshJepaInspector() {{
     }}).join('');
   }} catch(e) {{
     body.innerHTML = '<div style="color:#f87171">Failed to load points: ' + esc(e.message) + '</div>';
+  }}
+}}
+
+
+function toggleJepaSelectAll(checked) {{
+  document.querySelectorAll('#jepaInspectorBody .jepa-point-cb').forEach(cb => {{ cb.checked = !!checked; }});
+}}
+function syncJepaSelectAll() {{
+  const boxes = Array.from(document.querySelectorAll('#jepaInspectorBody .jepa-point-cb'));
+  const selAll = document.getElementById('jepaSelectAll');
+  if (!selAll) return;
+  selAll.checked = boxes.length > 0 && boxes.every(cb => cb.checked);
+}}
+async function deleteSelectedJepaPoints() {{
+  const ids = Array.from(document.querySelectorAll('#jepaInspectorBody .jepa-point-cb:checked')).map(cb => cb.value);
+  if (!ids.length) return;
+  const btn = document.getElementById('jepaDeleteBtn');
+  if (btn) {{ btn.disabled = true; btn.textContent = 'Deleting…'; }}
+  try {{
+    const r = await fetch('/api/jepa/points/delete', {{
+      method: 'POST',
+      headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{ ids }})
+    }});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    await refreshJepaInspector();
+    if (typeof fetchJepaStats === 'function') fetchJepaStats();
+  }} catch(e) {{
+    alert('Delete failed: ' + e.message);
+  }} finally {{
+    if (btn) {{ btn.disabled = false; btn.textContent = 'Delete Selected'; }}
+  }}
+}}
+
+
+async function deleteCheckedJepaPoints() {{
+  const ids = Array.from(document.querySelectorAll('#jepaInspectorBody .jepa-point-cb:checked')).map(cb => cb.value);
+  if (!ids.length) return;
+  const btn = document.getElementById('jepaDeleteCheckedBtn');
+  if (btn) {{ btn.disabled = true; btn.textContent = 'Deleting…'; }}
+  try {{
+    const r = await fetch('/api/jepa/points/delete', {{
+      method: 'POST',
+      headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{ ids }})
+    }});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    await refreshJepaInspector();
+    if (typeof fetchJepaStats === 'function') fetchJepaStats();
+  }} catch(e) {{
+    alert('Delete checked failed: ' + e.message);
+  }} finally {{
+    if (btn) {{ btn.disabled = false; btn.textContent = 'Delete Checked'; }}
+  }}
+}}
+
+async function deleteAllJepaPoints() {{
+  const ids = Array.from(document.querySelectorAll('#jepaInspectorBody .jepa-point-cb')).map(cb => cb.value);
+  if (!ids.length) return;
+  const btn = document.getElementById('jepaDeleteAllBtn');
+  if (btn) {{ btn.disabled = true; btn.textContent = 'Deleting…'; }}
+  try {{
+    const r = await fetch('/api/jepa/points/delete', {{
+      method: 'POST',
+      headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{ ids }})
+    }});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    await refreshJepaInspector();
+    if (typeof fetchJepaStats === 'function') fetchJepaStats();
+  }} catch(e) {{
+    alert('Delete all failed: ' + e.message);
+  }} finally {{
+    if (btn) {{ btn.disabled = false; btn.textContent = 'Delete All'; }}
   }}
 }}
 
@@ -10535,6 +10616,43 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 "<hr><p style='color:#64748b;font-size:12px'><a href='/'>Back to dashboard</a></p></body></html>").encode("utf-8")
 
     def do_POST(self):
+        if urllib.parse.urlparse(self.path).path == "/api/jepa/points/delete":
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                payload = json.loads(raw.decode("utf-8"))
+                ids = [str(x).strip() for x in (payload.get("ids") or []) if str(x).strip()]
+                if not ids:
+                    self._send_json({"ok": True, "deleted": [], "count": 0}, 200)
+                    return
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                allowed = Path("~/contextcut/artifacts/mm").expanduser().resolve()
+                deleted = []
+                for pid in ids:
+                    try:
+                        q_url = f"http://127.0.0.1:6333/collections/contextcut_mm_latent/points/{urllib.parse.quote(pid)}"
+                        with opener.open(q_url, timeout=10) as resp:
+                            pl = (json.loads(resp.read().decode()).get("result") or {}).get("payload") or {}
+                        ap = (pl.get("artifact_path") or "").strip()
+                        if ap:
+                            cand = Path(ap).expanduser().resolve()
+                            if cand.is_relative_to(allowed) and cand.is_file():
+                                cand.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                    del_req = urllib.request.Request(
+                        "http://127.0.0.1:6333/collections/contextcut_mm_latent/points/delete",
+                        data=json.dumps({"points": [pid]}).encode(),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with opener.open(del_req, timeout=10) as dresp:
+                        dresp.read()
+                    deleted.append(pid)
+                self._send_json({"ok": True, "deleted": deleted, "count": len(deleted)}, 200)
+            except Exception as _del_e:
+                self._send_json({"ok": False, "error": str(_del_e)}, 500)
+            return
         if urllib.parse.urlparse(self.path).path == "/api/jepa/decode-pending":
             try:
                 _jepa = globals().get("_get_jepa")() if callable(globals().get("_get_jepa")) else globals().get("jp")
