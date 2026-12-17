@@ -10535,6 +10535,63 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 "<hr><p style='color:#64748b;font-size:12px'><a href='/'>Back to dashboard</a></p></body></html>").encode("utf-8")
 
     def do_POST(self):
+        if urllib.parse.urlparse(self.path).path == "/api/jepa/decode-pending":
+            try:
+                _jepa = globals().get("_get_jepa")() if callable(globals().get("_get_jepa")) else globals().get("jp")
+                if _jepa is None or not hasattr(_jepa, "_decode_with_ollama"):
+                    self._send_json({"ok": False, "error": "jepa_decoder_unavailable"}, 503)
+                    return
+                upstream = (
+                    globals().get("UPSTREAM_URL")
+                    or globals().get("OLLAMA_URL")
+                    or os.environ.get("CONTEXTCUT_UPSTREAM")
+                    or os.environ.get("OLLAMA_HOST")
+                    or None
+                )
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                req = urllib.request.Request(
+                    "http://127.0.0.1:6333/collections/contextcut_mm_latent/points/scroll",
+                    data=json.dumps({"limit": 100, "with_payload": True, "with_vector": False}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with opener.open(req, timeout=15) as resp:
+                    raw_pts = json.loads(resp.read().decode()).get("result", {}).get("points", [])
+                decoded_ids = []
+                skipped_no_path = []
+                empty_decodes = []
+                for pt in raw_pts:
+                    pl = pt.get("payload") or {}
+                    if pl.get("decoded") and pl.get("decoded_text"):
+                        continue
+                    pid = str(pt.get("id"))
+                    ap = (pl.get("artifact_path") or pl.get("image_path") or "").strip()
+                    if not ap or not os.path.isfile(ap):
+                        skipped_no_path.append({"id": pid, "artifact_path": ap})
+                        continue
+                    txt = _jepa._decode_with_ollama(ap, upstream=upstream)
+                    if isinstance(txt, str) and txt.strip():
+                        txt = txt.strip()
+                        if hasattr(_jepa, "_qdrant_payload_update"):
+                            _jepa._qdrant_payload_update(
+                                pid,
+                                {"decoded": True, "decoded_text": txt, "decoded_at": time.time()},
+                            )
+                        decoded_ids.append(pid)
+                    else:
+                        empty_decodes.append(pid)
+                self._send_json(
+                    {
+                        "ok": True,
+                        "decoded": decoded_ids,
+                        "count": len(decoded_ids),
+                        "skipped_no_path": skipped_no_path,
+                        "empty_decodes": empty_decodes,
+                    },
+                    200,
+                )
+            except Exception as _de:
+                self._send_json({"ok": False, "error": str(_de)}, 500)
+            return
         if urllib.parse.urlparse(self.path).path == "/api/jepa/ingest":
             try:
                 length = int(self.headers.get("Content-Length", "0") or "0")
