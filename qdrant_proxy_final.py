@@ -4965,7 +4965,7 @@ tr.cloud-off td{{background:#0a1a2e!important;color:#22c55e!important;border-top
       </div>
       <div class="input-row">
         <button class="att-btn" id="attachBtn" onclick="document.getElementById('fileInput').click()" title="Attach file to knowledge base">📎</button>
-        <input type="file" id="fileInput" accept=".md,.txt,.py,.js,.ts,.html,.css,.csv,.json,.xml,.yaml,.yml,.go,.rs,.rb,.java,.c,.cpp,.h,.sh,.sql,.log,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp" style="display:none" onchange="attachFile(this)" />
+        <input type="file" multiple id="fileInput" accept=".md,.txt,.py,.js,.ts,.html,.css,.csv,.json,.xml,.yaml,.yml,.go,.rs,.rb,.java,.c,.cpp,.h,.sh,.sql,.log,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp" style="display:none" onchange="attachFile(this)" />
         <label class="direct-image-lbl" id="directImageLbl" title="Send prompt directly to the diffusion model without the chat LLM"><input type="checkbox" id="directImageChk" onchange="toggleDirectImage(this)"> Direct image</label>
         <textarea class="chat-input" id="chatInput" rows="2" role="textbox" aria-label="Message input"
           placeholder="Type a message… (Enter to send, Shift+Enter for newline). Try: /clear, /help"
@@ -6507,66 +6507,71 @@ async function clearContext() {{
   }} catch(e) {{}}
 }}
 
+const MAX_ATTACH_FILES = 5;
 async function attachFile(input) {{
-  const file = input.files[0];
-  if (!file) return;
-  if (file.size > 10 * 1024 * 1024) {{ alert('File too large (max 10MB): '+file.name); input.value = ''; return; }}
-  const ext = '.' + file.name.split('.').pop().toLowerCase();
-  if (file.type.startsWith('image/') || {{'.png':1,'.jpg':1,'.jpeg':1,'.webp':1}}[ext]) {{
-    const dataUrl = await new Promise((resolve, reject) => {{
+  const files = Array.from(input.files || []);
+  if (!files.length) return;
+  if (files.length > MAX_ATTACH_FILES) {{
+    alert('Select at most ' + MAX_ATTACH_FILES + ' files at a time (' + files.length + ' selected).');
+    input.value = '';
+    return;
+  }}
+  for (const file of files) {{
+    if (file.size > 10 * 1024 * 1024) {{ alert('File too large (max 10MB): '+file.name); continue; }}
+    const ext = '.' + file.name.split('.').pop().toLowerCase();
+    if (file.type.startsWith('image/') || {{'.png':1,'.jpg':1,'.jpeg':1,'.webp':1}}[ext]) {{
+      const dataUrl = await new Promise((resolve, reject) => {{
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(file);
+      }});
+      appendMsg('assistant', '🖼️ Indexing image **'+esc(file.name)+'** into JEPA visual memory...', '');
+      try {{
+        const rr = await fetch('/api/jepa/ingest', {{
+          method: 'POST',
+          headers: {{'Content-Type': 'application/json'}},
+          body: JSON.stringify({{
+            filename: file.name,
+            data_url: dataUrl,
+            session_id: (typeof sessionId !== 'undefined' && sessionId) || ''
+          }})
+        }});
+        if (!rr.ok) throw new Error('HTTP '+rr.status);
+        appendMsg('assistant', '✅ **'+esc(file.name)+'** indexed into `contextcut_mm_latent`. Click **JEPA Multimodal** to inspect or decode.', '');
+        if (typeof fetchJepaStats === 'function') fetchJepaStats();
+      }} catch(e) {{
+        appendMsg('assistant', '❌ Image index failed: '+esc(e.message), '');
+      }}
+      continue;
+    }}
+    const allowed = {{'.md':1,'.txt':1,'.py':1,'.js':1,'.ts':1,'.html':1,'.css':1,'.csv':1,'.json':1,'.xml':1,'.yaml':1,'.yml':1,'.go':1,'.rs':1,'.rb':1,'.java':1,'.c':1,'.cpp':1,'.h':1,'.sh':1,'.sql':1,'.log':1,'.pdf':1,'.docx':1,'.xlsx':1}};
+    if (!allowed[ext]) {{ alert('File type not supported: '+ext); continue; }}
+    const content_b64 = await new Promise((resolve, reject) => {{
       const r = new FileReader();
-      r.onload = () => resolve(r.result);
+      r.onload = () => resolve(r.result.split(',')[1]);
       r.onerror = () => reject(r.error);
       r.readAsDataURL(file);
     }});
-    appendMsg('assistant', '🖼️ Indexing image **'+esc(file.name)+'** into JEPA visual memory...', '');
+    appendMsg('assistant', '📄 Adding **'+esc(file.name)+'** to knowledge base and ingesting...', '');
     try {{
-      const rr = await fetch('/api/jepa/ingest', {{
+      const r = await fetch('/api/knowledge/upload', {{
         method: 'POST',
-        headers: {{'Content-Type': 'application/json'}},
-        body: JSON.stringify({{
-          filename: file.name,
-          data_url: dataUrl,
-          session_id: (typeof sessionId !== 'undefined' && sessionId) || ''
-        }})
+        headers: {{'Content-Type':'application/json'}},
+        body: JSON.stringify({{name: file.name, content_b64: content_b64}})
       }});
-      if (!rr.ok) throw new Error('HTTP '+rr.status);
-      appendMsg('assistant', '✅ **'+esc(file.name)+'** indexed into `contextcut_mm_latent`. Click **JEPA Multimodal** to inspect or decode.', '');
-      if (typeof fetchJepaStats === 'function') fetchJepaStats();
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.error||'upload failed');
+      const rr = await fetch('/api/embed/reingest', {{method: 'POST'}});
+      const dd = await rr.json();
+      if (!dd.ok) throw new Error(dd.error||'re-ingest failed');
+      appendMsg('assistant', '\u2705 **'+esc(file.name)+'** added to knowledge base and ingested. Ask a question about it!', '');
     }} catch(e) {{
-      appendMsg('assistant', '❌ Image index failed: '+esc(e.message), '');
-    }} finally {{
-      input.value = '';
+      appendMsg('assistant', '\u274c Failed to add file: '+esc(e.message), '');
     }}
-    return;
-  }}
-  const allowed = {{'.md':1,'.txt':1,'.py':1,'.js':1,'.ts':1,'.html':1,'.css':1,'.csv':1,'.json':1,'.xml':1,'.yaml':1,'.yml':1,'.go':1,'.rs':1,'.rb':1,'.java':1,'.c':1,'.cpp':1,'.h':1,'.sh':1,'.sql':1,'.log':1,'.pdf':1,'.docx':1,'.xlsx':1}};
-  if (!allowed[ext]) {{ alert('File type not supported: '+ext); input.value = ''; return; }}
-  const content_b64 = await new Promise((resolve, reject) => {{
-    const r = new FileReader();
-    r.onload = () => resolve(r.result.split(',')[1]);
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(file);
-  }});
-  appendMsg('assistant', '\\uD83D\\uDCC4 Adding **'+esc(file.name)+'** to knowledge base and ingesting...', '');
-  try {{
-    const r = await fetch('/api/knowledge/upload', {{
-      method: 'POST',
-      headers: {{'Content-Type':'application/json'}},
-      body: JSON.stringify({{name: file.name, content_b64: content_b64}})
-    }});
-    const d = await r.json();
-    if (!d.ok) throw new Error(d.error||'upload failed');
-    const rr = await fetch('/api/embed/reingest', {{method: 'POST'}});
-    const dd = await rr.json();
-    if (!dd.ok) throw new Error(dd.error||'re-ingest failed');
-    appendMsg('assistant', '\\u2705 **'+esc(file.name)+'** added to knowledge base and ingested. Ask a question about it!', '');
-  }} catch(e) {{
-    appendMsg('assistant', '\\u274c Failed to add file: '+esc(e.message), '');
   }}
   input.value = '';
 }}
-
 function handleCommand(text) {{
   if (text === '/clear') {{
     clearConversation();
@@ -10546,7 +10551,7 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             self.wfile.write(page)
             return
         else:
-            page = make_dashboard().encode()
+            page = make_dashboard().encode('utf-8', errors='replace')
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(page)))
