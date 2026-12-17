@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ContextCut-PRO — Full Local Multimodal, Ops Drawer &amp; Orchestration Guide</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-2: #182133;
+      --border: #263248;
+      --text: #e6edf7;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #34d399;
+      --warn: #fbbf24;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.55;
+      padding: 2rem 1.25rem 4rem;
+    }
+
+    .container { max-width: 1080px; margin: 0 auto; }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.25rem;
+      margin-bottom: 2rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 1rem;
+      align-items: flex-end;
+    }
+
+    h1 { font-size: 1.65rem; letter-spacing: -0.02em; color: #fff; }
+    .subtitle { color: var(--muted); font-size: 0.95rem; margin-top: 0.25rem; }
+
+    .badges { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    .badge {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      padding: 0.3rem 0.6rem;
+      border-radius: 6px;
+    }
+    .badge.green { color: var(--accent-2); }
+    .badge.amber { color: var(--warn); }
+
+    section { margin-bottom: 2.25rem; }
+    h2 { font-size: 1.15rem; color: #fff; margin-bottom: 0.85rem; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 1rem; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.1rem;
+    }
+    .card h3 { font-size: 0.98rem; color: var(--accent); margin-bottom: 0.4rem; }
+    .card.green h3 { color: var(--accent-2); }
+    .card.amber h3 { color: var(--warn); }
+    .card p { color: var(--muted); font-size: 0.9rem; }
+
+    .metric { font-family: var(--mono); font-size: 1.3rem; font-weight: 700; color: #fff; margin: 0.2rem 0; }
+    .metric-label { font-size: 0.8rem; color: var(--muted); }
+
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 0.7rem 0.85rem; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; background: var(--surface-2); }
+    tr:last-child td { border-bottom: none; }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.84em;
+      background: var(--surface-2);
+      padding: 0.12rem 0.35rem;
+      border-radius: 4px;
+      color: #f8fafc;
+    }
+
+    pre {
+      background: #070a10;
+      border: 1px solid var(--border);
+      border-radius: 0 0 10px 10px;
+      padding: 1rem;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      line-height: 1.5;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .code-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-bottom: none;
+      border-radius: 10px 10px 0 0;
+      padding: 0.55rem 0.85rem;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    button.copy-btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0.25rem 0.6rem;
+      font-size: 0.75rem;
+      font-family: var(--mono);
+      cursor: pointer;
+    }
+    button.copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    ul.clean { list-style: none; display: grid; gap: 0.55rem; }
+    ul.clean li {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem 0.9rem;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    ul.clean li strong { color: var(--text); }
+
+    .callout {
+      background: rgba(56, 189, 248, 0.08);
+      border-left: 3px solid var(--accent);
+      border-radius: 0 8px 8px 0;
+      padding: 0.85rem 1rem;
+      font-size: 0.9rem;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>ContextCut-PRO — Complete Weekly Stack Overview</h1>
+        <p class="subtitle">Transcription (Plaud.ai / Cohere), Context-M, JEPA Multimodal, and Instinct/Muse Ops Drawer</p>
+      </div>
+      <div class="badges">
+        <span class="badge green">openclaw · 192.168.137.252:18787</span>
+        <span class="badge">proxy · :18788</span>
+        <span class="badge">JEPA · 192.168.137.1:8190</span>
+        <span class="badge amber">MAX_ATTACH_FILES = 5</span>
+      </div>
+    </header>
+
+    <section>
+      <h2>1. Live Stack Snapshot</h2>
+      <div class="grid-4">
+        <div class="card green">
+          <div class="metric-label">JEPA Multimodal</div>
+          <div class="metric">338.4 ms</div>
+          <p><code>qwen4-cc:latest · 768d</code> via <code>contextcut_mm_latent</code>; lazy VLM decoding.</p>
+        </div>
+        <div class="card">
+          <div class="metric-label">Audio &amp; Transcription</div>
+          <div class="metric">Local + Plaud</div>
+          <p><code>cohere-transcribe-ui</code> live mic capture + Plaud.ai orchestration pipeline.</p>
+        </div>
+        <div class="card">
+          <div class="metric-label">Ops Drawer UI</div>
+          <div class="metric">#ccOpsFab</div>
+          <p>4 drawer sections + <code>ccOpsInitPopovers()</code> tooltips backed by <code>proactive_daemon.py</code>.</p>
+        </div>
+        <div class="card amber">
+          <div class="metric-label">Batch Upload Guard</div>
+          <div class="metric">5 files</div>
+          <p>Multi-select enabled on <code>#fileInput</code> with alert &amp; reset above limit.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. Ops Drawer Architecture &amp; Endpoints (Instinct / Muse Layer)</h2>
+      <p style="color: var(--muted); font-size: 0.9rem; margin-bottom: 0.85rem;">
+        Implemented across <code>index.html</code>, <code>app.js</code>, <code>qdrant_proxy_final.py</code>, and <code>proactive_daemon.py</code> with <code>.cc-ops-section</code> blocks and hover popovers initialized via <code>ccOpsInitPopovers()</code>.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Drawer Section / ID</th>
+              <th>API Endpoint(s)</th>
+              <th>Purpose &amp; Runtime Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>#ccOpsRouter</code></td>
+              <td><code>/api/router/*</code></td>
+              <td>Fast routing controls and status across local Ollama models on <code>192.168.137.1</code>.</td>
+            </tr>
+            <tr>
+              <td><code>#ccOpsApprovals</code></td>
+              <td><code>/api/approvals</code></td>
+              <td>Human-in-the-loop (HITL) approval gate queue before running sensitive actions.</td>
+            </tr>
+            <tr>
+              <td><code>#ccOpsAlerts</code> &amp; <code>#ccOpsWatches</code></td>
+              <td><code>/api/alerts</code>, <code>/api/watches</code></td>
+              <td>Proactive <code>300s</code> <code>health_check</code> watches (Windows Ollama 4090, JEPA Embed Server) and <code>ntfy.sh</code> push notifications via <code>CONTEXTCUT_ALERT_WEBHOOK_URL</code>.</td>
+            </tr>
+            <tr>
+              <td><code>#ccOpsPrefs</code></td>
+              <td><code>/api/preferences</code></td>
+              <td>Persistent preference memory store exposed directly in the dashboard drawer.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>3. Environment &amp; Port Configuration (<code>.env.example</code>)</h2>
+      <div class="code-header">
+        <span>~/contextcut/.env</span>
+        <button class="copy-btn" onclick="copySnippet('env-block', this)">Copy</button>
+      </div>
+      <pre id="env-block">CONTEXTCUT_DASHBOARD_PORT=18787
+CONTEXTCUT_PROXY_PORT=18788
+CONTEXTCUT_ALERT_WEBHOOK_URL=https://ntfy.sh/&lt;your-topic&gt;
+JEPA_EMBED_URL=http://192.168.137.1:8190</pre>
+    </section>
+
+    <section>
+      <h2>4. Plaud.ai / Transcript Orchestration Prompt</h2>
+      <div class="callout" style="margin-bottom: 0.85rem;">
+        Drop raw audio transcripts from <code>cohere-transcribe-ui</code> or Plaud.ai into your local pipeline (<code>orchestrator.py</code> / <code>agent_handler.py</code> / <code>orch_manager.py</code>) to turn unstructured speech into clean tasks, decisions, and Qdrant/FTS5-indexed notes.
+      </div>
+      <div class="code-header">
+        <span>System Prompt · Plaud.ai / Local Transcript Orchestrator</span>
+        <button class="copy-btn" onclick="copySnippet('plaud-prompt', this)">Copy</button>
+      </div>
+      <pre id="plaud-prompt">You are a local orchestration agent ingesting a raw audio transcript (Plaud.ai / cohere-transcribe-ui).
+Execute strictly in this order without inventing facts:
+
+1. EXECUTIVE SUMMARY (3-5 bullets)
+   - Capture the core topic, context, and outcome in plain language.
+
+2. DECISIONS &amp; KEY FACTS
+   - Extract concrete decisions, numbers, filenames, ports, URLs, and dates mentioned.
+
+3. ACTION ITEMS (structured for HITL / Ops Drawer)
+   - For each action, output: [Owner] | [Action] | [Target System/Repo] | [Priority: High/Med/Low]
+   - Flag any destructive, external, or git-push action as REQUIRES_APPROVAL for #ccOpsApprovals.
+
+4. OPEN QUESTIONS &amp; WATCHES
+   - List unresolved items.
+   - If a recurring health check, price check, or endpoint monitor is mentioned, propose a JSON payload for POST /api/watches on port 18787.
+
+5. MEMORY TAGS
+   - Emit 5-10 concise keywords for Context-M FTS5 and Qdrant indexing.</pre>
+    </section>
+
+    <section>
+      <h2>5. JEPA Multimodal: Personal Use Case vs. Android Lens</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th>Local ContextCut-PRO JEPA</th>
+              <th>Google Lens (Android)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Corpus</strong></td>
+              <td>Your own screenshots, receipts, hardware photos, and logs in <code>contextcut_mm_latent</code>.</td>
+              <td>Google's public web and product search index.</td>
+            </tr>
+            <tr>
+              <td><strong>Decoding</strong></td>
+              <td>~338.4 ms/frame latent embed; VLM captioning runs lazily via <strong>Decode Pending</strong>.</td>
+              <td>Cloud-backed instant mobile recognition.</td>
+            </tr>
+            <tr>
+              <td><strong>Privacy &amp; Control</strong></td>
+              <td>LAN-only (<code>192.168.137.252</code> / <code>192.168.137.1</code>); batch select/delete controls + 5-file cap.</td>
+              <td>External cloud service tied to mobile account.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>6. Git Sync, Compile Check &amp; Service Restart</h2>
+      <div class="code-header">
+        <span>openclaw · ~/dev/ContextCut-PRO &amp; ~/contextcut</span>
+        <button class="copy-btn" onclick="copySnippet('cmd-block', this)">Copy</button>
+      </div>
+      <pre id="cmd-block">cd ~/dev/ContextCut-PRO
+git checkout -- .proxy.pid pro.log 2>/dev/null || true
+git add qdrant_proxy_final.py
+git commit -m "feat(jepa): limit file selection to 5 files with multi-select"
+git pull --rebase origin main
+git push origin main
+
+cp ~/dev/ContextCut-PRO/qdrant_proxy_final.py ~/contextcut/qdrant_proxy_final.py
+python3 -m py_compile ~/dev/ContextCut-PRO/qdrant_proxy_final.py ~/contextcut/qdrant_proxy_final.py &amp;&amp; echo "Syntax OK"
+cd ~/contextcut &amp;&amp; ./stop.sh &amp;&amp; ./start.sh</pre>
+    </section>
+
+    <section>
+      <h2>7. Key Hardening &amp; Fixes This Week</h2>
+      <ul class="clean">
+        <li><strong>Multi-select &amp; 5-file cap:</strong> Added <code>multiple</code> to <code>#fileInput</code> and <code>MAX_ATTACH_FILES = 5</code> in <code>attachFile(input)</code>, alerting and clearing <code>input.value</code> on 6+ files.</li>
+        <li><strong>Surrogate crash fix:</strong> Sanitized UTF-16 surrogates in <code>make_dashboard()</code> and switched <code>do_GET</code> encoding to <code>.encode('utf-8', errors='replace')</code> to eliminate <code>ERR_EMPTY_RESPONSE</code>.</li>
+        <li><strong>Ops &amp; Daemon testing:</strong> Verified <code>proactive_daemon.py</code> CRUD/RSS/SHA-256 alert tests, moved <code>_isolate_alert_webhook</code> to <code>tests/conftest.py</code>, and validated <code>ntfy.sh</code> watch/alert lifecycle.</li>
+      </ul>
+    </section>
+  </div>
+
+  <script>
+    function copySnippet(id, btn) {
+      const text = document.getElementById(id).innerText;
+      navigator.clipboard.writeText(text).then(() => {
+        const prev = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    }
+  </script>
+</body>
+</html>
