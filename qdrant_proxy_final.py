@@ -6521,14 +6521,13 @@ async function attachFile(input) {{
     }});
     appendMsg('assistant', '🖼️ Indexing image **'+esc(file.name)+'** into JEPA visual memory...', '');
     try {{
-      const rr = await fetch('/v1/chat/completions', {{
+      const rr = await fetch('/api/jepa/ingest', {{
         method: 'POST',
-        headers: {{'Content-Type':'application/json'}},
+        headers: {{'Content-Type': 'application/json'}},
         body: JSON.stringify({{
-          model: 'qwen4-cc:latest',
-          stream: false,
-          max_tokens: 64,
-          messages: [{{role:'user', content:[{{type:'text', text:'Index this image.'}}, {{type:'image_url', image_url:{{url:dataUrl}}}}]}}]
+          filename: file.name,
+          data_url: dataUrl,
+          session_id: (typeof sessionId !== 'undefined' && sessionId) || ''
         }})
       }});
       if (!rr.ok) throw new Error('HTTP '+rr.status);
@@ -7265,7 +7264,7 @@ async function openJepaInspector() {{
       + '<strong style="font-size:13px">JEPA Visual Memory Inspector</strong>'
       + '<div style="display:flex;gap:8px">'
       + '<button id="jepaDecodeBtn" onclick="runJepaDecodePending()" style="padding:4px 10px;font-size:11px;cursor:pointer">Decode Pending</button>'
-      + '<button onclick="document.getElementById(\'jepaInspectorModal\').style.display=\'none\'" style="padding:4px 10px;font-size:11px;cursor:pointer">Close</button>'
+      + '<button onclick="document.getElementById(\\\'jepaInspectorModal\\\').style.display=\\\'none\\\'" style="padding:4px 10px;font-size:11px;cursor:pointer">Close</button>'
       + '</div></div>'
       + '<div id="jepaInspectorBody" style="padding:14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;font-size:12px">Loading...</div>'
       + '</div>';
@@ -9627,6 +9626,87 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
         if path == "/api/jepa/stats":
             self._handle_jepa_stats()
             return
+        if path == "/api/jepa/points":
+            try:
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                limit = max(1, min(200, int(qs.get("limit", ["50"])[0])))
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                req = urllib.request.Request(
+                    "http://127.0.0.1:6333/collections/contextcut_mm_latent/points/scroll",
+                    data=json.dumps({"limit": limit, "with_payload": True, "with_vector": False}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with opener.open(req, timeout=15) as resp:
+                    raw_pts = json.loads(resp.read().decode()).get("result", {}).get("points", [])
+                pts = []
+                for pt in raw_pts:
+                    pl = pt.get("payload") or {}
+                    pts.append({
+                        "id": str(pt.get("id")),
+                        "artifact_path": pl.get("artifact_path"),
+                        "decoded": bool(pl.get("decoded") and pl.get("decoded_text")),
+                        "decoded_text": pl.get("decoded_text"),
+                        "decoded_at": pl.get("decoded_at"),
+                        "created_at": pl.get("created_at"),
+                    })
+                pts.sort(key=lambda x: x.get("decoded_at") or x.get("created_at") or 0.0, reverse=True)
+                body = json.dumps({"ok": True, "points": pts}).encode()
+                self.send_response(200)
+            except Exception as _je:
+                body = json.dumps({"ok": False, "error": str(_je), "points": []}).encode()
+                self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path.startswith("/api/jepa/artifact/"):
+            import mimetypes
+            point_id = urllib.parse.unquote(path.split("/api/jepa/artifact/", 1)[1].strip("/"))
+            try:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                q_url = f"http://127.0.0.1:6333/collections/contextcut_mm_latent/points/{urllib.parse.quote(point_id)}"
+                with opener.open(q_url, timeout=10) as resp:
+                    pl = (json.loads(resp.read().decode()).get("result") or {}).get("payload") or {}
+                ap = (pl.get("artifact_path") or pl.get("image_path") or pl.get("path") or "").strip()
+                roots = [
+                    Path("~/contextcut/artifacts/mm").expanduser().resolve(),
+                    Path("~/dev/ContextCut-PRO/artifacts/mm").expanduser().resolve(),
+                ]
+                target = None
+                if ap:
+                    cand = Path(ap).expanduser()
+                    if not cand.is_absolute():
+                        cand = Path("~/contextcut").expanduser() / cand
+                    cand = cand.resolve()
+                    for root in roots:
+                        if cand.is_relative_to(root) and cand.is_file():
+                            target = cand
+                            break
+                if target is None:
+                    for root in roots:
+                        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+                            alt = (root / f"{point_id.replace('-', '')}{ext}").resolve()
+                            if alt.is_file():
+                                target = alt
+                                break
+                        if target is not None:
+                            break
+                if target is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                data = target.read_bytes()
+                mime = mimetypes.guess_type(str(target))[0] or "image/png"
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception:
+                self.send_response(404)
+                self.end_headers()
+            return
         if path == "/api/tts/events":
             self._handle_tts_events()
             return
@@ -10455,6 +10535,24 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 "<hr><p style='color:#64748b;font-size:12px'><a href='/'>Back to dashboard</a></p></body></html>").encode("utf-8")
 
     def do_POST(self):
+        if urllib.parse.urlparse(self.path).path == "/api/jepa/ingest":
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                payload = json.loads(raw.decode("utf-8"))
+                data_url = payload.get("data_url") or ""
+                fname = payload.get("filename") or "upload.png"
+                sid = payload.get("session_id") or ""
+                if not data_url:
+                    self._send_json({"ok": False, "error": "Missing data_url"}, 400)
+                    return
+                msgs = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url}}]}]
+                _jepa = globals().get("_get_jepa")() if callable(globals().get("_get_jepa")) else globals().get("jp")
+                report = _jepa.process_messages_for_jepa(msgs, session_id=sid) if _jepa is not None else {"error": "jepa_unavailable"}
+                self._send_json({"ok": True, "filename": fname, "report": report}, 200)
+            except Exception as _ie:
+                self._send_json({"ok": False, "error": str(_ie)}, 500)
+            return
         global _selected_model
         try:
             length = int(self.headers.get("Content-Length", 0))
