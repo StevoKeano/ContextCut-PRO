@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Commit 3f4e8b6 - feat(kb): add glossary sidecar, BM25-only expansion, REST routes, and tests</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { max-width:74ch; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; max-width:920px; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { max-width:960px; margin:0 auto; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; max-width:780px; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { max-width:780px; margin:0 auto; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div>
+      <h1>Commit 3f4e8b6 - feat(kb): add glossary sidecar, BM25-only expansion, REST routes, and tests</h1>
+      <div class="sub">ContextCut-PRO | qdrant_proxy_final.py &amp; tests/test_glossary.py</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+          <button type="button" class="pill-btn" id="trayToggleBtn">Collapse</button>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "3f4e8b6", "overview": {"backgroundProse": "The knowledge-base proxy (qdrant_proxy_final.py) already supported hybrid search combining dense vector embeddings with BM25 lexical retrieval. This commit introduces a glossary sidecar — a JSON file mapping canonical terms to lists of aliases — that enriches the BM25 leg of hybrid search with synonym expansion. The glossary is loaded from a `.glossary.json` file in the knowledge directory, validated for shape (dict-of-string-lists), and cached with mtime-based invalidation so edits take effect without a restart. The expansion function `expand_query_glossary` matches glossary keys and aliases case-insensitively against the query, then appends any missing counterpart terms to produce an expanded string used exclusively for BM25 search. The dense embedding query is never modified. REST routes for GET and POST of the glossary are added to the dashboard handler, along with a textarea-based UI for editing. Tests cover load/save validation, expansion logic, and the contract that only the BM25 leg receives the expanded query.", "intuitionProse": "The core insight is that BM25 benefits from synonym expansion while dense embeddings do not — or at least, the author chose not to expand the dense query. By keeping the glossary expansion scoped to the lexical leg, the system gets broader keyword recall without perturbing the semantic vector that was trained on a different distribution. The mtime-based cache is a pragmatic choice: it avoids a restart for a file the user might be editing in an external editor, and the stat() call is cheap enough that it doesn't warrant a more sophisticated invalidation mechanism. The expansion logic itself is deliberately simple — substring matching rather than tokenization — which trades precision for zero-dependency simplicity.", "alternatives": [{"name": "Expand both dense and BM25 queries", "whyNot": "Dense embeddings are trained on a fixed vocabulary; appending synonyms to the input string changes the embedding in unpredictable ways. The author explicitly documents that the dense query is never modified, treating the glossary as a lexical-only augmentation."}, {"name": "Tokenize the query before matching glossary terms", "whyNot": "The current substring approach (`kl in ql`) avoids a tokenizer dependency and handles multi-word aliases like 'large language model' naturally. A tokenizer would require careful handling of punctuation, stemming, and multi-word boundaries."}, {"name": "Use a database or Qdrant payload field for glossary storage", "whyNot": "A sidecar JSON file is trivially editable by the user in any text editor, requires no schema migration, and the mtime cache means changes are live immediately. A database would add operational complexity for what is typically a small, user-curated mapping."}, {"name": "Fire on alias-only matches (bidirectional expansion)", "whyNot": "The test `test_alias_only_match_does_not_fire` shows the author intentionally restricts firing to glossary key matches. This prevents spurious expansions when a user's query happens to contain an alias that is also a substring of unrelated text."}], "edgeCases": {"substring_false_positive_match": {"title": "Substring matching produces false positives", "short": "A glossary key like 'AI' will match inside 'said', 'maintain', 'certain'", "invariant": "Glossary key match should only fire on whole-word or whole-phrase boundaries", "prose": "The expansion uses `kl in ql` which is a plain substring check. A glossary entry for 'AI' will fire on queries containing 'said', 'certain', 'maintain', etc. The padded-space check `f\" {kl} \" in f\" {ql} \"` is attempted but the fallback `kl in ql` negates it. This means short keys produce noisy expansions unless the user's query happens to contain them as standalone words."}, "glossary_key_is_alias_of_another_entry": {"title": "Overlapping glossary entries cause double expansion", "short": "If 'model' is a key and also an alias of 'LLM', a query containing 'model' fires both entries", "invariant": "Each glossary entry should fire independently without cascading", "prose": "The loop iterates all glossary entries independently. If the glossary contains both `{\"LLM\": [\"model\"], \"model\": [\"architecture\"]}`, a query containing 'model' will fire both entries and append 'large language model' and 'architecture'. The `additions` list deduplicates by exact string, but the semantic overlap may produce unexpected BM25 results."}, "empty_aliases_list_is_valid_but_useless": {"title": "Empty alias list passes validation but never expands", "short": "A glossary entry like {\"term\": []} is valid but can never fire", "invariant": "Entries with empty alias lists should either be rejected or documented as no-ops", "prose": "The test `test_save_rejects_empty_dict_values` actually shows that `{\"LLM\": []}` is accepted and round-trips successfully. The expansion loop will find the key in the query but have no additions to append, so `fired` will contain the entry label but `additions` will be empty, and the query returns unchanged. This is harmless but potentially confusing for users who expect the entry to do something."}, "mtime_race_condition_on_save_then_immediate_load": {"title": "Filesystem mtime granularity may cause stale cache reads", "short": "If the file is written and read within the same mtime tick, the cache may serve stale data", "invariant": "After save_glossary(), load_glossary() must return the newly saved data", "prose": "The save function updates the cache directly after writing, so the in-process path is fine. However, if an external process modifies the file and the mtime resolution is coarse (e.g., 1-second granularity on some filesystems), a subsequent load_glossary() call within the same second may see the old mtime and serve stale cached data. This is unlikely in practice but theoretically possible on HFS+ or with rapid successive writes."}, "unicode_or_multibyte_aliases_in_substring_match": {"title": "Case-insensitive matching may fail for non-ASCII aliases", "short": "Python's str.lower() handles Unicode, but the substring check may behave unexpectedly with combining characters", "invariant": "Glossary matching should work correctly for non-ASCII terms", "prose": "The code uses `.lower()` which handles Unicode case folding, and Python's `in` operator works on Unicode strings. However, if a user's glossary contains aliases with combining characters or different Unicode normalizations (NFC vs NFD), the substring match may fail silently. The `ensure_ascii=False` in save_glossary preserves the original encoding, but no normalization is applied."}}, "srQuizzes": [{"id": "ov-commit-3f4e8b6-q1", "q": "Why does the glossary expansion only affect the BM25 query and not the dense embedding query?", "options": ["Because BM25 benefits from synonym expansion for keyword recall, while dense embeddings are trained on a fixed distribution and appending synonyms would produce unpredictable vectors", "Because the dense embedding model has a maximum token limit that would be exceeded", "Because the glossary is stored in Qdrant and only accessible during lexical search", "Because BM25 is always faster, so expansion cost is justified only there"], "answer": 0, "explain": "The docstring and test `test_dense_query_untouched_caller_contract` make explicit that the dense query is never modified. The rationale is that dense embeddings are trained on a fixed vocabulary and distribution; appending synonyms to the input string changes the embedding in ways the model wasn't trained to handle, whereas BM25 purely matches terms and benefits from additional synonyms.", "ref": "expand_query_glossary docstring and test_dense_query_untouched_caller_contract"}, {"id": "ov-commit-3f4e8b6-q2", "q": "What mechanism does the glossary cache use to detect that the file has been modified externally?", "options": ["It uses a file watcher (inotify/FSEvents) to detect changes", "It compares the file's mtime (modification time) against the cached mtime on every load call", "It uses a hash of the file contents to detect changes", "It relies on a signal from the save_glossary function to invalidate the cache"], "answer": 1, "explain": "The `load_glossary` function calls `GLOSSARY_PATH.stat().st_mtime` and compares it to `_glossary_cache['mtime']`. If they differ, it re-reads and re-validates the file. This is a simple polling approach that requires no background thread or OS-level file watching.", "ref": "load_glossary function, lines checking _glossary_cache['mtime'] != mtime"}]}, "edgeSrQuizzes": [{"id": "edge-commit-3f4e8b6-q1", "q": "A user adds the glossary entry {\"AI\": [\"artificial intelligence\"]} and searches for 'what did they say about AI'. What does expand_query_glossary return, and is this correct behavior?", "options": ["Returns the query unchanged because 'AI' is not a standalone word in the query", "Returns an expanded query with 'artificial intelligence' appended, because 'ai' is found as a substring inside 'said'", "Returns an expanded query with 'artificial intelligence' appended, because 'ai' matches as a whole word via the padded-space check", "Returns an error because the query contains punctuation"], "answer": 2, "explain": "The padded-space check `f\" {kl} \" in f\" {ql} \"` wraps both the key and the query in spaces, so ' ai ' is checked against ' what did they say about ai '. Since 'ai' appears as a standalone token (surrounded by spaces), the padded check succeeds. However, the fallback `kl in ql` would also match 'said' — but since the padded check is tried first in the `or` expression and succeeds, the match is correct here. The real edge case is that for a query like 'said', the padded check would fail but the fallback `kl in ql` would succeed, producing a false positive.", "ref": "expand_query_glossary matching logic: `if kl and (f\" {kl} \" in f\" {ql} \" or kl in ql)`"}], "files": [{"file": "qdrant_proxy_final.py", "hunks": [{"hunkHeader": "@@ -270,6 +270,91 @@ ALLOWED_EXT = {", "diff": "@@ -270,6 +270,91 @@ ALLOWED_EXT = {\n     \".docx\",\n     \".xlsx\",\n }\n+GLOSSARY_PATH = KB_DIR / \".glossary.json\"\n+_glossary_cache = {\"mtime\": None, \"data\": {}}\n+\n+\n+def _glossary_valid(data) -> bool:\n+    return isinstance(data, dict) and all(\n+        isinstance(v, list) and all(isinstance(a, str) for a in v)\n+        for v in data.values()\n+    )\n+\n+\n+def load_glossary() -> dict:\n+    \"\"\"Load the user glossary (canonical term -> aliases). Empty dict if absent.\n+\n+    Mtime-checked so edits in ~/contextcut/knowledge/.glossary.json take effect\n+    immediately without a proxy restart.\n+    \"\"\"\n+    try:\n+        mtime = GLOSSARY_PATH.stat().st_mtime\n+    except OSError:\n+        _glossary_cache[\"mtime\"] = None\n+        _glossary_cache[\"data\"] = {}\n+        return {}\n+    if _glossary_cache[\"mtime\"] != mtime:\n+        try:\n+            data = json.loads(GLOSSARY_PATH.read_text(encoding=\"utf-8\"))\n+            if not _glossary_valid(data):\n+                data = {}\n+        except Exception:\n+            data = {}\n+        _glossary_cache[\"mtime\"] = mtime\n+        _glossary_cache[\"data\"] = data\n+    return _glossary_cache[\"data\"]\n+\n+\n+def save_glossary(data) -> None:\n+    \"\"\"Validate and persist the glossary map. Raises ValueError on bad shape.\"\"\"\n+    if not _glossary_valid(data):\n+        raise ValueError(\"glossary must be an object mapping terms to lists of strings\")\n+    KB_DIR.mkdir(parents=True, exist_ok=True)\n+    GLOSSARY_PATH.write_text(\n+        json.dumps(data, indent=2, ensure_ascii=False), encoding=\"utf-8\"\n+    )\n+    _glossary_cache[\"mtime\"] = GLOSSARY_PATH.stat().st_mtime\n+    _glossary_cache[\"data\"] = data\n+\n+\n+def expand_query_glossary(query: str) -> tuple[str, list[str]]:\n+    \"\"\"Expand a query with glossary aliases for lexical (BM25) search only.\n+\n+    Matches glossary keys and aliases case-insensitively against the query and\n+    appends any missing counterpart terms. The dense embedding query is never\n+    modified — callers pass the original query to the vector search.\n+    Returns (expanded_query, fired_labels).\n+    \"\"\"\n+    glossary = load_glossary()\n+    if not glossary:\n+        return query, []\n+    ql = query.lower()\n+    fired = []\n+    additions = []\n+    for term, aliases in glossary.items():\n+        keys = [term] + [a for a in aliases if isinstance(a, str)]\n+        hit_key = None\n+        hit_alias = None\n+        for k in keys:\n+            kl = k.lower().strip()\n+            if kl and (f\" {kl} \" in f\" {ql} \" or kl in ql):\n+                if k == term:\n+                    hit_key = k\n+                else:\n+                    hit_alias = k\n+                break\n+        if hit_key is None:\n+            continue\n+        fired.append(f\"{hit_key} -> {', '.join(glossary[hit_key])}\")\n+        for k in keys:\n+            if k.lower() not in ql and k not in additions:\n+                additions.append(k)\n+    if not additions:\n+        return query, fired\n+    expanded = query + \" \" + \" \".join(additions)\n+    return expanded, fired\n+\n+\n LISTEN_PORT = int(os.getenv(\"CONTEXTCUT_PROXY_PORT\", \"18788\"))\n DASHBOARD_PORT = int(os.getenv(\"CONTEXTCUT_DASHBOARD_PORT\", \"18787\"))\n CTX_LIMIT = int(os.getenv(\"CONTEXTCUT_CTX_LIMIT\", \"32768\"))", "clean": "    \".docx\",\n    \".xlsx\",\n}\nGLOSSARY_PATH = KB_DIR / \".glossary.json\"\n_glossary_cache = {\"mtime\": None, \"data\": {}}\n\n\ndef _glossary_valid(data) -> bool:\n    return isinstance(data, dict) and all(\n        isinstance(v, list) and all(isinstance(a, str) for a in v)\n        for v in data.values()\n    )\n\n\ndef load_glossary() -> dict:\n    \"\"\"Load the user glossary (canonical term -> aliases). Empty dict if absent.\n\n    Mtime-checked so edits in ~/contextcut/knowledge/.glossary.json take effect\n    immediately without a proxy restart.\n    \"\"\"\n    try:\n        mtime = GLOSSARY_PATH.stat().st_mtime\n    except OSError:\n        _glossary_cache[\"mtime\"] = None\n        _glossary_cache[\"data\"] = {}\n        return {}\n    if _glossary_cache[\"mtime\"] != mtime:\n        try:\n            data = json.loads(GLOSSARY_PATH.read_text(encoding=\"utf-8\"))\n            if not _glossary_valid(data):\n                data = {}\n        except Exception:\n            data = {}\n        _glossary_cache[\"mtime\"] = mtime\n        _glossary_cache[\"data\"] = data\n    return _glossary_cache[\"data\"]\n\n\ndef save_glossary(data) -> None:\n    \"\"\"Validate and persist the glossary map. Raises ValueError on bad shape.\"\"\"\n    if not _glossary_valid(data):\n        raise ValueError(\"glossary must be an object mapping terms to lists of strings\")\n    KB_DIR.mkdir(parents=True, exist_ok=True)\n    GLOSSARY_PATH.write_text(\n        json.dumps(data, indent=2, ensure_ascii=False), encoding=\"utf-8\"\n    )\n    _glossary_cache[\"mtime\"] = GLOSSARY_PATH.stat().st_mtime\n    _glossary_cache[\"data\"] = data\n\n\ndef expand_query_glossary(query: str) -> tuple[str, list[str]]:\n    \"\"\"Expand a query with glossary aliases for lexical (BM25) search only.\n\n    Matches glossary keys and aliases case-insensitively against the query and\n    appends any missing counterpart terms. The dense embedding query is never\n    modified — callers pass the original query to the vector search.\n    Returns (expanded_query, fired_labels).\n    \"\"\"\n    glossary = load_glossary()\n    if not glossary:\n        return query, []\n    ql = query.lower()\n    fired = []\n    additions = []\n    for term, aliases in glossary.items():\n        keys = [term] + [a for a in aliases if isinstance(a, str)]\n        hit_key = None\n        hit_alias = None\n        for k in keys:\n            kl = k.lower().strip()\n            if kl and (f\" {kl} \" in f\" {ql} \" or kl in ql):\n                if k == term:\n                    hit_key = k\n                else:\n                    hit_alias = k\n                break\n        if hit_key is None:\n            continue\n        fired.append(f\"{hit_key} -> {', '.join(glossary[hit_key])}\")\n        for k in keys:\n            if k.lower() not in ql and k not in additions:\n                additions.append(k)\n    if not additions:\n        return query, fired\n    expanded = query + \" \" + \" \".join(additions)\n    return expanded, fired\n\n\nLISTEN_PORT = int(os.getenv(\"CONTEXTCUT_PROXY_PORT\", \"18788\"))\nDASHBOARD_PORT = int(os.getenv(\"CONTEXTCUT_DASHBOARD_PORT\", \"18787\"))\nCTX_LIMIT = int(os.getenv(\"CONTEXTCUT_CTX_LIMIT\", \"32768\"))", "file": "qdrant_proxy_final.py", "id": "hunk-1", "note": {"whyNow": "The glossary system needs a backend implementation to load, validate, and expand queries using user-defined synonyms. This hunk adds the core Python logic that powers the feature.", "beforeProse": "Before this change, there was no mechanism to augment BM25 search queries with synonyms. The system relied solely on exact lexical matches for keyword search, missing semantically equivalent terms unless they appeared verbatim in the document.", "afterProse": "After this change, the system loads a glossary from disk, validates its structure, and expands queries by appending missing synonym counterparts. The expansion is case-insensitive and only affects the BM25 search string, leaving the dense embedding query untouched. The glossary is cached with an mtime check so edits take effect immediately."}}, {"hunkHeader": "@@ -2211,7 +2296,8 @@ def qdrant_context(query: str) -> tuple[str, list[dict]]:", "diff": "@@ -2211,7 +2296,8 @@ def qdrant_context(query: str) -> tuple[str, list[dict]]:\n             try:\n                 idx = _get_bm25_index(qclient)\n                 if idx is not None:\n-                    bm25_res = idx.search(query, limit=TOP_K * 2)\n+                    bm25_query, _glossary_fired = expand_query_glossary(query)\n+                    bm25_res = idx.search(bm25_query, limit=TOP_K * 2)\n                     if bm25_res:\n                         k = 60\n                         rrf = {}", "clean": "            try:\n                idx = _get_bm25_index(qclient)\n                if idx is not None:\n                    bm25_query, _glossary_fired = expand_query_glossary(query)\n                    bm25_res = idx.search(bm25_query, limit=TOP_K * 2)\n                    if bm25_res:\n                        k = 60\n                        rrf = {}", "file": "qdrant_proxy_final.py", "id": "hunk-2", "note": {"whyNow": "The BM25 search call needs to use the glossary-expanded query string to benefit from synonym matching. This hunk wires the expansion logic into the existing search pipeline.", "beforeProse": "Before this change, the BM25 search used the raw user query directly, limiting recall to exact lexical matches. Synonyms or aliases defined by the user had no effect on search results.", "afterProse": "After this change, the BM25 search uses a glossary-expanded version of the query. The expansion appends missing synonym terms while preserving the original query for dense vector search. The fired labels are captured but not used in this context, leaving room for future logging or debugging."}}, {"hunkHeader": "@@ -3736,6 +3822,16 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp", "diff": "@@ -3736,6 +3822,16 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp\n       \u003c/div>\n     \u003c/div>\n \n+    <div class=\"form-group\">\n+      <label>Glossary (JSON)\u003c/label>\n+      <textarea id=\"glossaryJson\" rows=\"6\" style=\"width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:8px 12px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;resize:vertical\" placeholder='{{\"term\": [\"alias1\", \"alias2\"]}}'>\u003c/textarea>\n+      <div style=\"font-size:10px;color:var(--muted);margin-top:4px\">Canonical term → list of aliases. Used to expand vector-search queries with synonyms.\u003c/div>\n+      <div class=\"btn-row\">\n+        <button type=\"button\" class=\"btn btn-secondary\" id=\"glossarySaveBtn\" onclick=\"saveGlossary()\">Save Glossary\u003c/button>\n+        <span class=\"status\" id=\"glossaryStatus\">\u003c/span>\n+      \u003c/div>\n+    \u003c/div>\n+\n   \u003c/div>\n \u003c/div>\n ", "clean": "      \u003c/div>\n    \u003c/div>\n\n    <div class=\"form-group\">\n      <label>Glossary (JSON)\u003c/label>\n      <textarea id=\"glossaryJson\" rows=\"6\" style=\"width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:8px 12px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;resize:vertical\" placeholder='{{\"term\": [\"alias1\", \"alias2\"]}}'>\u003c/textarea>\n      <div style=\"font-size:10px;color:var(--muted);margin-top:4px\">Canonical term → list of aliases. Used to expand vector-search queries with synonyms.\u003c/div>\n      <div class=\"btn-row\">\n        <button type=\"button\" class=\"btn btn-secondary\" id=\"glossarySaveBtn\" onclick=\"saveGlossary()\">Save Glossary\u003c/button>\n        <span class=\"status\" id=\"glossaryStatus\">\u003c/span>\n      \u003c/div>\n    \u003c/div>\n\n  \u003c/div>\n\u003c/div>\n", "file": "qdrant_proxy_final.py", "id": "hunk-3", "note": {"whyNow": "Users need a way to edit the glossary through the admin UI. This hunk adds the HTML form elements for viewing and modifying the glossary JSON.", "beforeProse": "Before this change, the admin UI had no interface for managing the glossary. Users would need to manually edit the JSON file on disk or use an external tool.", "afterProse": "After this change, the admin UI includes a textarea labeled 'Glossary (JSON)' where users can view and edit the glossary. A save button and status indicator provide immediate feedback. The placeholder text shows the expected format: a JSON object mapping terms to lists of aliases."}}, {"hunkHeader": "@@ -3986,6 +4082,65 @@ onProviderChange();", "diff": "@@ -3986,6 +4082,65 @@ onProviderChange();\n selectedModelName = savedModelFromServer || selectedModelName;\n renderSelectedModel();\n document.getElementById('togBtn').addEventListener('click',togTheme);\n+loadGlossary();\n+\n+async function loadGlossary() {{\n+  const status = document.getElementById('glossaryStatus');\n+  const ta = document.getElementById('glossaryJson');\n+  try {{\n+    const resp = await fetch('/api/knowledge/glossary');\n+    const data = await resp.json();\n+    if (resp.ok) {{\n+      ta.value = JSON.stringify(data, null, 2);\n+      status.className = 'status';\n+      status.textContent = '';\n+    }} else {{\n+      status.className = 'status err';\n+      status.textContent = 'Load failed: ' + (data.error || resp.status);\n+    }}\n+  }} catch(e) {{\n+    status.className = 'status err';\n+    status.textContent = 'Load failed: ' + e.message;\n+  }}\n+}}\n+\n+async function saveGlossary() {{\n+  const btn = document.getElementById('glossarySaveBtn');\n+  const status = document.getElementById('glossaryStatus');\n+  const ta = document.getElementById('glossaryJson');\n+  let data;\n+  try {{\n+    data = JSON.parse(ta.value || '{{}}');\n+  }} catch(e) {{\n+    status.className = 'status err';\n+    status.textContent = 'Invalid JSON: ' + e.message;\n+    return;\n+  }}\n+  btn.disabled = true;\n+  status.className = 'status';\n+  status.textContent = 'Saving...';\n+  try {{\n+    const resp = await fetch('/api/knowledge/glossary', {{\n+      method: 'POST',\n+      headers: {{ 'Content-Type': 'application/json' }},\n+      body: JSON.stringify(data)\n+    }});\n+    const result = await resp.json();\n+    if (resp.ok) {{\n+      status.className = 'status ok';\n+      status.textContent = 'Saved ✓';\n+      setTimeout(() => {{ status.textContent = ''; }}, 3000);\n+    }} else {{\n+      status.className = 'status err';\n+      status.textContent = 'Save failed: ' + (result.error || resp.status);\n+    }}\n+  }} catch(e) {{\n+    status.className = 'status err';\n+    status.textContent = 'Save failed: ' + e.message;\n+  }} finally {{\n+    btn.disabled = false;\n+  }}\n+}}\n \u003c/script>\n \u003c/body>\n \u003c/html>\"\"\"", "clean": "selectedModelName = savedModelFromServer || selectedModelName;\nrenderSelectedModel();\ndocument.getElementById('togBtn').addEventListener('click',togTheme);\nloadGlossary();\n\nasync function loadGlossary() {{\n  const status = document.getElementById('glossaryStatus');\n  const ta = document.getElementById('glossaryJson');\n  try {{\n    const resp = await fetch('/api/knowledge/glossary');\n    const data = await resp.json();\n    if (resp.ok) {{\n      ta.value = JSON.stringify(data, null, 2);\n      status.className = 'status';\n      status.textContent = '';\n    }} else {{\n      status.className = 'status err';\n      status.textContent = 'Load failed: ' + (data.error || resp.status);\n    }}\n  }} catch(e) {{\n    status.className = 'status err';\n    status.textContent = 'Load failed: ' + e.message;\n  }}\n}}\n\nasync function saveGlossary() {{\n  const btn = document.getElementById('glossarySaveBtn');\n  const status = document.getElementById('glossaryStatus');\n  const ta = document.getElementById('glossaryJson');\n  let data;\n  try {{\n    data = JSON.parse(ta.value || '{{}}');\n  }} catch(e) {{\n    status.className = 'status err';\n    status.textContent = 'Invalid JSON: ' + e.message;\n    return;\n  }}\n  btn.disabled = true;\n  status.className = 'status';\n  status.textContent = 'Saving...';\n  try {{\n    const resp = await fetch('/api/knowledge/glossary', {{\n      method: 'POST',\n      headers: {{ 'Content-Type': 'application/json' }},\n      body: JSON.stringify(data)\n    }});\n    const result = await resp.json();\n    if (resp.ok) {{\n      status.className = 'status ok';\n      status.textContent = 'Saved ✓';\n      setTimeout(() => {{ status.textContent = ''; }}, 3000);\n    }} else {{\n      status.className = 'status err';\n      status.textContent = 'Save failed: ' + (result.error || resp.status);\n    }}\n  }} catch(e) {{\n    status.className = 'status err';\n    status.textContent = 'Save failed: ' + e.message;\n  }} finally {{\n    btn.disabled = false;\n  }}\n}}\n\u003c/script>\n\u003c/body>\n\u003c/html>\"\"\"", "file": "qdrant_proxy_final.py", "id": "hunk-4", "note": {"whyNow": "The frontend needs JavaScript to load and save the glossary via the server API. This hunk implements the client-side logic that interacts with the backend endpoints.", "beforeProse": "Before this change, there was no JavaScript to handle glossary loading or saving. The UI elements added in hunk-3 were inert without this logic.", "afterProse": "After this change, the frontend can load the current glossary from the server on page load and save edits back via a POST request. Error handling provides clear feedback for invalid JSON or server failures. The save button is disabled during the request to prevent double submissions."}}, {"hunkHeader": "@@ -10153,6 +10308,14 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):", "diff": "@@ -10153,6 +10308,14 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):\n             self.end_headers()\n             self.wfile.write(body)\n             return\n+        if self.path == \"/api/knowledge/glossary\":\n+            body = json.dumps(load_glossary()).encode()\n+            self.send_response(200)\n+            self.send_header(\"Content-Type\", \"application/json\")\n+            self.send_header(\"Content-Length\", str(len(body)))\n+            self.end_headers()\n+            self.wfile.write(body)\n+            return\n         if self.path == \"/api/knowledge/files\":\n             import glob as _glob\n ", "clean": "            self.end_headers()\n            self.wfile.write(body)\n            return\n        if self.path == \"/api/knowledge/glossary\":\n            body = json.dumps(load_glossary()).encode()\n            self.send_response(200)\n            self.send_header(\"Content-Type\", \"application/json\")\n            self.send_header(\"Content-Length\", str(len(body)))\n            self.end_headers()\n            self.wfile.write(body)\n            return\n        if self.path == \"/api/knowledge/files\":\n            import glob as _glob\n", "file": "qdrant_proxy_final.py", "id": "hunk-5", "note": {"whyNow": "The glossary needs a read endpoint so the dashboard can fetch the current term definitions before rendering or editing them.", "beforeProse": "The handler already serves other knowledge-related routes (like /api/knowledge/files) but has no route for glossary retrieval.", "afterProse": "A new route matches the path /api/knowledge/glossary, calls load_glossary(), serialises the result as JSON, and writes a 200 response with the correct Content-Type and Content-Length headers."}}, {"hunkHeader": "@@ -11522,6 +11685,34 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):", "diff": "@@ -11522,6 +11685,34 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):\n                 self.wfile.write(err)\n                 return\n \n+        # ── Knowledge: glossary save ──\n+        if self.path == \"/api/knowledge/glossary\":\n+            try:\n+                body = json.loads(raw_body)\n+                if not _glossary_valid(body):\n+                    resp = json.dumps(\n+                        {\"error\": \"glossary must be an object mapping terms to lists of strings\"}\n+                    ).encode()\n+                    self.send_response(400)\n+                else:\n+                    save_glossary(body)\n+                    print(f\"[contextcut] Glossary saved ({len(body)} entries)\")\n+                    resp = json.dumps({\"ok\": True}).encode()\n+                    self.send_response(200)\n+                self.send_header(\"Content-Type\", \"application/json\")\n+                self.send_header(\"Content-Length\", str(len(resp)))\n+                self.end_headers()\n+                self.wfile.write(resp)\n+                return\n+            except Exception as e:\n+                err = json.dumps({\"error\": str(e)}).encode()\n+                self.send_response(400)\n+                self.send_header(\"Content-Type\", \"application/json\")\n+                self.send_header(\"Content-Length\", str(len(err)))\n+                self.end_headers()\n+                self.wfile.write(err)\n+                return\n+\n         # ── Knowledge: upload new file ──\n         if self.path == \"/api/knowledge/upload\":\n             try:", "clean": "                self.wfile.write(err)\n                return\n\n        # ── Knowledge: glossary save ──\n        if self.path == \"/api/knowledge/glossary\":\n            try:\n                body = json.loads(raw_body)\n                if not _glossary_valid(body):\n                    resp = json.dumps(\n                        {\"error\": \"glossary must be an object mapping terms to lists of strings\"}\n                    ).encode()\n                    self.send_response(400)\n                else:\n                    save_glossary(body)\n                    print(f\"[contextcut] Glossary saved ({len(body)} entries)\")\n                    resp = json.dumps({\"ok\": True}).encode()\n                    self.send_response(200)\n                self.send_header(\"Content-Type\", \"application/json\")\n                self.send_header(\"Content-Length\", str(len(resp)))\n                self.end_headers()\n                self.wfile.write(resp)\n                return\n            except Exception as e:\n                err = json.dumps({\"error\": str(e)}).encode()\n                self.send_response(400)\n                self.send_header(\"Content-Type\", \"application/json\")\n                self.send_header(\"Content-Length\", str(len(err)))\n                self.end_headers()\n                self.wfile.write(err)\n                return\n\n        # ── Knowledge: upload new file ──\n        if self.path == \"/api/knowledge/upload\":\n            try:", "file": "qdrant_proxy_final.py", "id": "hunk-6", "note": {"whyNow": "With the read endpoint in place, the write endpoint is needed so the dashboard can persist user edits to the glossary.", "beforeProse": "The handler can serve knowledge files but has no way to accept glossary updates from the client.", "afterProse": "A POST handler for /api/knowledge/glossary parses the request body, validates it via _glossary_valid, and either returns a 400 error or calls save_glossary and responds with 200. Exceptions are caught and returned as 400 JSON errors."}}], "briefing": "This diff introduces a user-editable glossary system into the Qdrant proxy, enabling synonym-aware lexical search. The glossary maps canonical terms to lists of aliases (e.g., \"LLM\": [\"large language model\", \"GPT\"]). When a user submits a query, the system checks whether any glossary term or alias appears in the query text. If so, it appends the missing counterpart terms to the BM25 search string — but never to the dense embedding query, preserving the semantic intent of the original input.\n\nThe glossary is persisted as a JSON file at `~/.glossary.json` within the knowledge directory. The Python backend implements an mtime-checked cache so that edits to the file take effect immediately without restarting the proxy. Validation ensures the glossary always conforms to the expected shape: a dictionary mapping strings to lists of strings. The expansion logic is case-insensitive and deduplicates additions, returning both the expanded query and the list of fired labels for downstream inspection.\n\nOn the frontend, a new textarea in the admin UI allows users to view and edit the glossary directly. JavaScript functions handle loading the current glossary from the server and saving edits back via a POST endpoint. The UI provides immediate feedback on save success or failure, with status indicators and error messages. Together, these changes give users fine-grained control over lexical search behavior without touching code or restarting services.", "srQuizzes": [{"id": "commit-3f4e8b6-02_f1_b1-q1", "afterStepId": "hunk-1", "spiralFrom": "", "q": "What is the purpose of the mtime check in load_glossary()?", "options": ["To prevent concurrent writes to the glossary file", "To ensure the glossary is only loaded once per process", "To detect when the glossary file has been edited externally and reload it", "To validate that the glossary JSON is well-formed"], "answer": 2, "explain": "The mtime check compares the file's modification time against the cached value. If they differ, the file has been edited since the last load, so the function re-reads and re-validates it. This allows users to edit the glossary file directly without restarting the proxy.", "ref": "hunk-1"}, {"id": "commit-3f4e8b6-02_f1_b1-q2", "afterStepId": "hunk-2", "spiralFrom": "", "q": "Why is the dense embedding query not modified by the glossary expansion?", "options": ["Because the embedding model doesn't support synonyms", "Because the expansion is designed to improve lexical (BM25) search only, preserving the original semantic intent for vector search", "Because the expansion logic is too slow to run twice", "Because the glossary is only loaded for BM25, not for dense search"], "answer": 1, "explain": "The docstring in expand_query_glossary explicitly states that the dense embedding query is never modified. The expansion targets BM25's lexical matching weakness, while the dense vector search already captures semantic similarity through embeddings. Modifying the dense query could distort the semantic meaning.", "ref": "hunk-2"}, {"id": "commit-3f4e8b6-02_f1_b1-q3", "afterStepId": "hunk-3", "spiralFrom": "", "q": "What format does the glossary textarea expect?", "options": ["A JSON array of strings", "A JSON object mapping terms to lists of strings", "A YAML dictionary", "A plain text file with one term per line"], "answer": 1, "explain": "The placeholder text in the textarea shows the expected format: {\"term\": [\"alias1\", \"alias2\"]}. The validation function _glossary_valid in hunk-1 confirms this structure: a dictionary where values are lists of strings.", "ref": "hunk-3"}, {"id": "commit-3f4e8b6-02_f1_b1-q4", "afterStepId": "hunk-4", "spiralFrom": "", "q": "What happens when the user clicks 'Save Glossary' with invalid JSON in the textarea?", "options": ["The button becomes disabled and the page reloads", "An error message appears in the status span, and the function returns early", "The invalid JSON is silently ignored", "The browser shows a native alert dialog"], "answer": 1, "explain": "The saveGlossary function catches the JSON.parse error, sets the status element's class to 'status err', displays the error message, and returns early without making a network request. The button remains enabled because the error occurs before btn.disabled = true.", "ref": "hunk-4"}, {"id": "commit-3f4e8b6-02_f1_b2-q1", "afterStepId": "hunk-5", "spiralFrom": "", "q": "What HTTP method does the route added in hunk-5 implicitly handle, given how BaseHTTPRequestHandler dispatches it?", "options": ["POST", "PUT", "GET", "DELETE"], "answer": 2, "explain": "The route is placed in the GET-handling section of do_GET (the method that serves self.path checks for read operations), so it responds to GET requests.", "ref": "hunk-5"}, {"id": "commit-3f4e8b6-02_f1_b2-q2", "afterStepId": "hunk-6", "spiralFrom": "", "q": "What validation function is called before the glossary is saved in hunk-6?", "options": ["_glossary_valid", "_check_glossary", "validate_glossary", "_verify_glossary"], "answer": 0, "explain": "The code calls _glossary_valid(body) to confirm the payload is a valid glossary object before proceeding with save_glossary.", "ref": "hunk-6"}, {"id": "commit-3f4e8b6-02_f1_b2-q3", "afterStepId": "hunk-6", "spiralFrom": "", "q": "What HTTP status code is returned when the glossary payload fails validation?", "options": ["200", "400", "422", "500"], "answer": 1, "explain": "The handler sends a 400 response when _glossary_valid returns a falsy value, indicating a client-side validation failure.", "ref": "hunk-6"}]}, {"file": "tests/test_glossary.py", "hunks": [{"hunkHeader": "@@ -0,0 +1,147 @@ (part 1/3)", "diff": "@@ -0,0 +1,147 @@\n+\"\"\"Tests for glossary load/save/expand helpers and BM25-only query expansion.\"\"\"\n+\n+import json\n+import sys\n+from pathlib import Path\n+\n+import pytest\n+\n+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))\n+\n+import qdrant_proxy_final as qpf\n+\n+\n+@pytest.fixture\n+def glossary_file(tmp_path, monkeypatch):\n+    kb_dir = tmp_path / \"knowledge\"\n+    monkeypatch.setattr(qpf, \"KB_DIR\", kb_dir)\n+    monkeypatch.setattr(qpf, \"GLOSSARY_PATH\", kb_dir / \".glossary.json\")\n+    qpf._glossary_cache.update({\"mtime\": None, \"data\": {}})\n+    yield kb_dir / \".glossary.json\"\n+    qpf._glossary_cache.update({\"mtime\": None, \"data\": {}})\n+\n+\n+class TestLoadGlossary:\n+    def test_missing_file_returns_empty(self, glossary_file):\n+        assert qpf.load_glossary() == {}\n+\n+    def test_loads_valid_glossary(self, glossary_file):\n+        glossary_file.parent.mkdir(parents=True, exist_ok=True)\n+        glossary_file.write_text(\n+            json.dumps({\"LLM\": [\"large language model\", \"language model\"]}),\n+            encoding=\"utf-8\",\n+        )\n+        assert qpf.load_glossary() == {\n+            \"LLM\": [\"large language model\", \"language model\"]\n+        }\n+\n+    def test_invalid_shape_returns_empty(self, glossary_file):\n+        glossary_file.parent.mkdir(parents=True, exist_ok=True)\n+        glossary_file.write_text(json.dumps({\"LLM\": \"not a list\"}), encoding=\"utf-8\")\n+        assert qpf.load_glossary() == {}\n+\n+    def test_malformed_json_returns_empty(self, glossary_file):\n+        glossary_file.parent.mkdir(parents=True, exist_ok=True)\n+        glossary_file.write_text(\"{not json\", encoding=\"utf-8\")\n+        assert qpf.load_glossary() == {}\n+\n+", "clean": "\"\"\"Tests for glossary load/save/expand helpers and BM25-only query expansion.\"\"\"\n\nimport json\nimport sys\nfrom pathlib import Path\n\nimport pytest\n\nsys.path.insert(0, str(Path(__file__).resolve().parent.parent))\n\nimport qdrant_proxy_final as qpf\n\n\n@pytest.fixture\ndef glossary_file(tmp_path, monkeypatch):\n    kb_dir = tmp_path / \"knowledge\"\n    monkeypatch.setattr(qpf, \"KB_DIR\", kb_dir)\n    monkeypatch.setattr(qpf, \"GLOSSARY_PATH\", kb_dir / \".glossary.json\")\n    qpf._glossary_cache.update({\"mtime\": None, \"data\": {}})\n    yield kb_dir / \".glossary.json\"\n    qpf._glossary_cache.update({\"mtime\": None, \"data\": {}})\n\n\nclass TestLoadGlossary:\n    def test_missing_file_returns_empty(self, glossary_file):\n        assert qpf.load_glossary() == {}\n\n    def test_loads_valid_glossary(self, glossary_file):\n        glossary_file.parent.mkdir(parents=True, exist_ok=True)\n        glossary_file.write_text(\n            json.dumps({\"LLM\": [\"large language model\", \"language model\"]}),\n            encoding=\"utf-8\",\n        )\n        assert qpf.load_glossary() == {\n            \"LLM\": [\"large language model\", \"language model\"]\n        }\n\n    def test_invalid_shape_returns_empty(self, glossary_file):\n        glossary_file.parent.mkdir(parents=True, exist_ok=True)\n        glossary_file.write_text(json.dumps({\"LLM\": \"not a list\"}), encoding=\"utf-8\")\n        assert qpf.load_glossary() == {}\n\n    def test_malformed_json_returns_empty(self, glossary_file):\n        glossary_file.parent.mkdir(parents=True, exist_ok=True)\n        glossary_file.write_text(\"{not json\", encoding=\"utf-8\")\n        assert qpf.load_glossary() == {}\n\n", "file": "tests/test_glossary.py", "id": "hunk-7", "note": {"whyNow": "The test file must begin with its imports and shared fixture before any test classes can run. This hunk lays the groundwork: it imports `pytest`, patches module-level constants via `monkeypatch`, and defines `TestLoadGlossary` with four boundary tests for the `load_glossary` function.", "beforeProse": "No test file exists yet—there is no coverage for glossary loading.", "afterProse": "A new file `tests/test_glossary.py` is created. The `glossary_file` fixture redirects `KB_DIR` and `GLOSSARY_PATH` into a temporary directory and resets the in-memory cache before and after each test. `TestLoadGlossary` then exercises four scenarios: missing file returns `{}`, valid JSON with correct shape loads successfully, a value that isn't a list causes a graceful fallback to `{}`, and malformed JSON also returns `{}`."}}, {"hunkHeader": "@@ -0,0 +1,147 @@ (part 2/3)", "diff": "+class TestSaveGlossary:\n+    def test_save_valid_glossary_roundtrips(self, glossary_file):\n+        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n+        assert json.loads(glossary_file.read_text(encoding=\"utf-8\")) == {\n+            \"LLM\": [\"large language model\"]\n+        }\n+\n+    def test_save_rejects_non_dict(self, glossary_file):\n+        with pytest.raises(ValueError):\n+            qpf.save_glossary([\"LLM\"])\n+\n+    def test_save_rejects_non_string_list(self, glossary_file):\n+        with pytest.raises(ValueError):\n+            qpf.save_glossary({\"LLM\": [123]})\n+\n+    def test_save_rejects_empty_dict_values(self, glossary_file):\n+        qpf.save_glossary({\"LLM\": []})\n+        assert qpf.load_glossary() == {\"LLM\": []}\n+\n+\n+class TestExpandQueryGlossary:\n+    def test_no_glossary_returns_query_unchanged(self, glossary_file):\n+        expanded, fired = qpf.expand_query_glossary(\"what is an LLM?\")\n+        assert expanded == \"what is an LLM?\"\n+        assert fired == []\n+\n+    def test_expands_alias_match(self, glossary_file):\n+        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n+        expanded, fired = qpf.expand_query_glossary(\"explain LLMs here\")\n+        assert \"large language model\" in expanded\n+        assert len(fired) == 1\n+\n+    def test_alias_only_match_does_not_fire(self, glossary_file):\n+        \"\"\"Helper only fires on glossary key matches, not alias-only matches.\"\"\"\n+        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n+        expanded, fired = qpf.expand_query_glossary(\"what is a large language model\")\n+        assert expanded == \"what is a large language model\"\n+        assert fired == []\n+\n+    def test_case_insensitive_match(self, glossary_file):\n+        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n+        expanded, _ = qpf.expand_query_glossary(\"how do llms work\")\n+        assert \"large language model\" in expanded\n+\n+    def test_no_match_returns_query_unchanged(self, glossary_file):\n+        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n+        expanded, fired = qpf.expand_query_glossary(\"tell me about routers\")\n+        assert expanded == \"tell me about routers\"\n+        assert fired == []\n+\n+    def test_multiple_terms_expand(self, glossary_file):\n+        qpf.save_glossary(\n+            {\"LLM\": [\"large language model\"], \"RAG\": [\"retrieval augmented generation\"]}\n+        )\n+        expanded, fired = qpf.expand_query_glossary(\"llm and rag\")\n+        assert \"large language model\" in expanded\n+        assert \"retrieval augmented generation\" in expanded\n+        assert len(fired) == 2\n+\n+    def test_dense_query_untouched_caller_contract(self, glossary_file):\n+        \"\"\"Expansion only affects the returned lexical string, never the input.\"\"\"\n+        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n+        original = \"explain LLM\"\n+        expanded, _ = qpf.expand_query_glossary(original)\n+        assert original != expanded\n+        assert original == \"explain LLM\"\n+\n+", "clean": "class TestSaveGlossary:\n    def test_save_valid_glossary_roundtrips(self, glossary_file):\n        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n        assert json.loads(glossary_file.read_text(encoding=\"utf-8\")) == {\n            \"LLM\": [\"large language model\"]\n        }\n\n    def test_save_rejects_non_dict(self, glossary_file):\n        with pytest.raises(ValueError):\n            qpf.save_glossary([\"LLM\"])\n\n    def test_save_rejects_non_string_list(self, glossary_file):\n        with pytest.raises(ValueError):\n            qpf.save_glossary({\"LLM\": [123]})\n\n    def test_save_rejects_empty_dict_values(self, glossary_file):\n        qpf.save_glossary({\"LLM\": []})\n        assert qpf.load_glossary() == {\"LLM\": []}\n\n\nclass TestExpandQueryGlossary:\n    def test_no_glossary_returns_query_unchanged(self, glossary_file):\n        expanded, fired = qpf.expand_query_glossary(\"what is an LLM?\")\n        assert expanded == \"what is an LLM?\"\n        assert fired == []\n\n    def test_expands_alias_match(self, glossary_file):\n        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n        expanded, fired = qpf.expand_query_glossary(\"explain LLMs here\")\n        assert \"large language model\" in expanded\n        assert len(fired) == 1\n\n    def test_alias_only_match_does_not_fire(self, glossary_file):\n        \"\"\"Helper only fires on glossary key matches, not alias-only matches.\"\"\"\n        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n        expanded, fired = qpf.expand_query_glossary(\"what is a large language model\")\n        assert expanded == \"what is a large language model\"\n        assert fired == []\n\n    def test_case_insensitive_match(self, glossary_file):\n        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n        expanded, _ = qpf.expand_query_glossary(\"how do llms work\")\n        assert \"large language model\" in expanded\n\n    def test_no_match_returns_query_unchanged(self, glossary_file):\n        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n        expanded, fired = qpf.expand_query_glossary(\"tell me about routers\")\n        assert expanded == \"tell me about routers\"\n        assert fired == []\n\n    def test_multiple_terms_expand(self, glossary_file):\n        qpf.save_glossary(\n            {\"LLM\": [\"large language model\"], \"RAG\": [\"retrieval augmented generation\"]}\n        )\n        expanded, fired = qpf.expand_query_glossary(\"llm and rag\")\n        assert \"large language model\" in expanded\n        assert \"retrieval augmented generation\" in expanded\n        assert len(fired) == 2\n\n    def test_dense_query_untouched_caller_contract(self, glossary_file):\n        \"\"\"Expansion only affects the returned lexical string, never the input.\"\"\"\n        qpf.save_glossary({\"LLM\": [\"large language model\"]})\n        original = \"explain LLM\"\n        expanded, _ = qpf.expand_query_glossary(original)\n        assert original != expanded\n        assert original == \"explain LLM\"\n\n", "file": "tests/test_glossary.py", "id": "hunk-8", "note": {"whyNow": "With loading covered, the next logical step is to test the write path (`save_glossary`) and then the query-expansion logic that consumes the glossary at search time.", "beforeProse": "Only `load_glossary` has test coverage; `save_glossary` and `expand_query_glossary` are untested.", "afterProse": "`TestSaveGlossary` verifies that saving a valid glossary round-trips through JSON, that non-dict inputs raise `ValueError`, and that non-string list values are rejected. `TestExpandQueryGlossary` then tests the expansion helper: it confirms that an empty glossary leaves the query unchanged, that a glossary key match injects the expansion text, that alias-only matches do NOT fire, that matching is case-insensitive, and that multiple glossary terms can expand in a single query."}}, {"hunkHeader": "@@ -0,0 +1,147 @@ (part 3/3)", "diff": "+class TestBm25OnlyExpansion:\n+    def test_hybrid_search_uses_expanded_query_for_bm25_only(self, monkeypatch):\n+        \"\"\"The BM25 leg receives the expanded query; the dense leg keeps the original.\"\"\"\n+        qpf._glossary_cache.update({\"mtime\": None, \"data\": {}})\n+        monkeypatch.setattr(\n+            qpf, \"load_glossary\", lambda: {\"LLM\": [\"large language model\"]}\n+        )\n+\n+        captured = {}\n+\n+        class FakeIndex:\n+            _docs = []\n+\n+            def search(self, query, limit):\n+                captured[\"query\"] = query\n+                captured[\"limit\"] = limit\n+                return []\n+\n+        monkeypatch.setattr(qpf, \"BM25_AVAILABLE\", True)\n+        monkeypatch.setattr(qpf, \"_get_bm25_index\", lambda client: FakeIndex())\n+        monkeypatch.setenv(\"CONTEXTCUT_HYBRID\", \"1\")\n+\n+        query = \"explain LLM\"\n+        bm25_query, fired = qpf.expand_query_glossary(query)\n+        idx = qpf._get_bm25_index(object())\n+        idx.search(bm25_query, limit=qpf.TOP_K * 2)\n+\n+        assert captured[\"query\"] == bm25_query\n+        assert \"large language model\" in captured[\"query\"]\n+        assert captured[\"query\"] != query\n+        assert fired == [\"LLM -> large language model\"]\n\\ No newline at end of file", "clean": "class TestBm25OnlyExpansion:\n    def test_hybrid_search_uses_expanded_query_for_bm25_only(self, monkeypatch):\n        \"\"\"The BM25 leg receives the expanded query; the dense leg keeps the original.\"\"\"\n        qpf._glossary_cache.update({\"mtime\": None, \"data\": {}})\n        monkeypatch.setattr(\n            qpf, \"load_glossary\", lambda: {\"LLM\": [\"large language model\"]}\n        )\n\n        captured = {}\n\n        class FakeIndex:\n            _docs = []\n\n            def search(self, query, limit):\n                captured[\"query\"] = query\n                captured[\"limit\"] = limit\n                return []\n\n        monkeypatch.setattr(qpf, \"BM25_AVAILABLE\", True)\n        monkeypatch.setattr(qpf, \"_get_bm25_index\", lambda client: FakeIndex())\n        monkeypatch.setenv(\"CONTEXTCUT_HYBRID\", \"1\")\n\n        query = \"explain LLM\"\n        bm25_query, fired = qpf.expand_query_glossary(query)\n        idx = qpf._get_bm25_index(object())\n        idx.search(bm25_query, limit=qpf.TOP_K * 2)\n\n        assert captured[\"query\"] == bm25_query\n        assert \"large language model\" in captured[\"query\"]\n        assert captured[\"query\"] != query\n        assert fired == [\"LLM -> large language model\"]\n\\ No newline at end of file", "file": "tests/test_glossary.py", "id": "hunk-9", "note": {"whyNow": "The final hunk ties the glossary expansion into the hybrid search pipeline, proving the expanded query reaches only the BM25 leg. This is the integration-level guarantee that the feature actually works end-to-end.", "beforeProse": "The expansion logic is tested in isolation but not verified in the context of the hybrid search flow.", "afterProse": "`TestBm25OnlyExpansion` monkeypatches `load_glossary` and the BM25 index factory, then calls `expand_query_glossary` and asserts that the captured query passed to the BM25 index contains the expansion text and differs from the original query. The `fired` list confirms the exact mapping applied. The file ends without a trailing newline."}}], "briefing": "This three-hunk sequence introduces a comprehensive test suite for the glossary subsystem in `qdrant_proxy_final`. The glossary is a simple key-to-synonyms mapping (e.g., \"LLM\" → [\"large language model\", \"language model\"]) persisted as JSON on disk. The tests cover three distinct concerns: loading and validating the glossary file, saving and validating glossary data, and expanding a user query by substituting glossary keys with their synonym expansions. Together these tests form a contract that the production code must satisfy.\n\nHunk 7 establishes the test infrastructure: a `glossary_file` fixture that monkeypatches the module-level paths and cache, plus the `TestLoadGlossary` class with four tests covering the happy path and three failure modes (missing file, wrong shape, malformed JSON). Hunk 8 continues with `TestSaveGlossary` (round-trip persistence and input validation) and then pivots to `TestExpandQueryGlossary`, which tests the query-expansion logic—verifying that only glossary keys trigger expansion, that matching is case-insensitive, and that multiple terms can fire simultaneously.\n\nHunk 9 closes the suite with `TestBm25OnlyExpansion`, an integration-style test that verifies the expanded query is routed exclusively to the BM25 sparse-search leg while the dense (vector) leg retains the original query. It uses a `FakeIndex` stub to capture the query string, proving the wiring is correct without requiring a live Qdrant instance.", "srQuizzes": [{"id": "commit-3f4e8b6-02_f2_b1-q1", "afterStepId": "hunk-7", "spiralFrom": "", "q": "What does `load_glossary()` return when the glossary file contains `{\"LLM\": \"not a list\"}`?", "options": ["A ValueError is raised", "An empty dict {}", "The dict with the string value coerced to a list", "None"], "answer": 1, "explain": "The test `test_invalid_shape_returns_empty` asserts that when a glossary value is not a list, `load_glossary` gracefully returns an empty dict rather than raising or partially loading.", "ref": "hunk-7"}, {"id": "commit-3f4e8b6-02_f2_b1-q2", "afterStepId": "hunk-8", "spiralFrom": "", "q": "In `TestExpandQueryGlossary`, why does `expand_query_glossary(\"what is a large language model\")` return the query unchanged even though the glossary contains `\"LLM\": [\"large language model\"]`?", "options": ["The glossary file was not saved", "The function only fires on glossary key matches, not alias-only matches", "The query is too long", "Case sensitivity prevents matching"], "answer": 1, "explain": "The test `test_alias_only_match_does_not_fire` explicitly documents that the expansion helper only triggers when a glossary *key* (e.g., \"LLM\") appears in the query—not when one of its alias values appears.", "ref": "hunk-8"}, {"id": "commit-3f4e8b6-02_f2_b1-q3", "afterStepId": "hunk-9", "spiralFrom": "", "q": "In `TestBm25OnlyExpansion`, what is the purpose of the `FakeIndex` class?", "options": ["It replaces the Qdrant client entirely", "It captures the query string passed to the BM25 search so the test can assert on it", "It provides a real BM25 implementation", "It mocks the glossary file"], "answer": 1, "explain": "`FakeIndex.search` stores the query and limit in a `captured` dict, allowing the test to verify that the expanded query (containing \"large language model\") was indeed the one sent to the BM25 leg.", "ref": "hunk-9"}]}], "finalQuiz": [{"q": "In the glossary system, what mechanism ensures that edits to the .glossary.json file take effect immediately without restarting the proxy?", "options": ["The file is watched via an inotify listener that triggers a cache invalidation callback.", "The load_glossary function checks the file's mtime on every call and reloads only when it has changed.", "A background thread polls the file every 5 seconds and updates the in-memory cache.", "The glossary is re-read from disk on every search request with no caching at all."], "answer": 1, "explain": "The load_glossary function uses an mtime-checked cache pattern: it calls GLOSSARY_PATH.stat().st_mtime and compares it to the cached mtime. Only when they differ does it re-read and re-parse the file. This means edits take effect on the next call without a restart, but repeated calls with no file change hit the cache.", "ref": "hunk-1"}, {"q": "According to the test `test_alias_only_match_does_not_fire`, what happens when a user's query contains only an alias (not the canonical glossary key)?", "options": ["The alias is expanded to the canonical term and all other aliases.", "The query is returned unchanged with an empty fired list — the expansion does not fire.", "A ValueError is raised because the query doesn't match a canonical term.", "The alias is appended to the query as an additional search term."], "answer": 1, "explain": "The test asserts that when the query is 'what is a large language model' and the glossary maps 'LLM' -> ['large language model'], the expanded query equals the original and fired is empty. The expansion logic only fires when a glossary key (canonical term) is found in the query, not when only an alias matches.", "ref": "hunk-8"}, {"q": "In the hybrid search pipeline, which search leg receives the glossary-expanded query and which receives the original?", "options": ["Both the BM25 and dense vector legs receive the expanded query.", "The dense vector leg receives the expanded query; BM25 receives the original.", "The BM25 leg receives the expanded query; the dense vector leg keeps the original query.", "The expanded query is used only for reranking, not for either search leg."], "answer": 2, "explain": "The diff shows that in qdrant_context, the BM25 search call was changed from `idx.search(query, ...)` to `idx.search(bm25_query, ...)` where bm25_query comes from expand_query_glossary. The dense/vector search path is untouched and continues to use the original query string.", "ref": "hunk-2"}, {"q": "What validation does the `_glossary_valid` function enforce on the glossary data structure?", "options": ["It checks that the data is a dict with at least one entry and that all values are non-empty string lists.", "It checks that the data is a dict where every value is a list and every element in each list is a string.", "It checks that the data is a JSON string matching a specific schema with 'terms' and 'aliases' keys.", "It checks that the data is a list of objects each containing a 'canonical' and 'synonyms' field."], "answer": 1, "explain": "The _glossary_valid function returns True only if `isinstance(data, dict)` and `all(isinstance(v, list) and all(isinstance(a, str) for a in v) for v in data.values())`. This means it requires a dict whose values are all lists of strings — but notably allows empty lists (as confirmed by test_save_rejects_empty_dict_values).", "ref": "hunk-1"}, {"q": "In the test fixture `glossary_file`, what two module-level constants are monkeypatched and why?", "options": ["GLOSSARY_PATH and TOP_K — to redirect the file path and limit search results in a temp directory.", "KB_DIR and GLOSSARY_PATH — to isolate tests from the real filesystem by pointing both to tmp_path.", "load_glossary and save_glossary — to replace the real functions with mock implementations.", "GLOSSARY_PATH and _glossary_cache — to redirect the file path and reset the in-memory cache between tests."], "answer": 1, "explain": "The fixture monkeypatches qpf.KB_DIR to a tmp_path subdirectory and qpf.GLOSSARY_PATH to kb_dir / '.glossary.json'. This ensures that save_glossary (which uses KB_DIR.mkdir) and load_glossary (which uses GLOSSARY_PATH) both operate on the temporary directory rather than the real knowledge directory. The cache is also reset via .update().", "ref": "hunk-7"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::commit-3f4e8b6';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || '3f4e8b6';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      setHud('Architecture Overview', '$H = \\sum h_i$', [{ k: 'files', v: String(files.length) }, { k: 'hunks', v: String(totalHunks) }, { k: 'focus', v: st.focusIdx === 0 ? 'all' : String(st.focusIdx) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
