@@ -511,6 +511,31 @@ def _sha256_to_uuid(sha256_hex: str) -> str:
     h = (sha256_hex or "0" * 64).lower().ljust(32, "0")[:32]
     return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
 
+
+_JEPA_ARTIFACT_PATH_RE = re.compile(
+    r"(?:https?://[^\s'\"<>]+)?/api/jepa/artifact/[a-zA-Z0-9_-]+"
+)
+
+
+def artifact_link(artifact_id: str) -> str:
+    """Canonical same-origin relative link for a JEPA artifact."""
+    return f"/api/jepa/artifact/{_sha256_to_uuid(artifact_id)}"
+
+
+def canonical_jepa_artifact_url(raw: str) -> str:
+    """Normalize any artifact URL (relative or full-origin) to a same-origin
+    relative /api/jepa/artifact/<id> path so browser cookies attach reliably."""
+    m = _JEPA_ARTIFACT_PATH_RE.search(str(raw or ""))
+    if not m:
+        return ""
+    tail = m.group(0).split("/api/jepa/artifact/", 1)[1].strip("/")
+    return f"/api/jepa/artifact/{tail}" if tail else ""
+
+
+def strip_jepa_visual_brackets(text: str) -> str:
+    """Remove stray ``jepa_visual]`` bracket artifacts from displayed text."""
+    return re.sub(r"jepa_visual[\]\[]*", "", str(text or ""))
+
 # ---------------------------------------------------------------------------
 # Lazy on-demand VLM/OCR decode
 # ---------------------------------------------------------------------------
@@ -708,17 +733,19 @@ def format_visual_recall_block(hits: list[dict[str, Any]]) -> str:
     """Format decoded visual hits for injection into prompt context."""
     lines: list[str] = []
     for hit in hits or []:
-        text = hit.get("decoded_text")
-        if not isinstance(text, str) or not text.strip():
-            continue
         aid = hit.get("artifact_id", "?")
         score = hit.get("score", 0.0)
         cached = "cache" if hit.get("cache_hit") else "lazy-decoded"
-        # keep each block bounded
-        body = text.strip()
-        if len(body) > 1200:
-            body = body[:1200] + "\n[...truncated...]"
-        lines.append(f"[Visual recall {aid[:12]} score={score} {cached}]\n{body}")
+        text = hit.get("decoded_text")
+        link = artifact_link(aid)
+        if isinstance(text, str) and text.strip():
+            # keep each block bounded
+            body = text.strip()
+            if len(body) > 1200:
+                body = body[:1200] + "\n[...truncated...]"
+            lines.append(f"[Visual recall {aid[:12]} score={score} {cached}]\n{body}\nImage: {link}")
+        else:
+            lines.append(f"[Visual recall {aid[:12]} score={score} {cached}]\n(no decoded text)\nImage: {link}")
     if not lines:
         return ""
     inner = "## Visual memory recall (JEPA, lazy-decoded)\n\n" + "\n\n---\n\n".join(lines)

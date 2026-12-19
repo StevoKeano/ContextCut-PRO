@@ -1134,6 +1134,9 @@ tr:hover td{{background:var(--surf2)}}
 .msg.assistant .bubble{{background:var(--surf2);border:1px solid var(--border)}}
 .generated-images{{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}}
 .generated-image{{max-width:100%;max-height:360px;border:1px solid var(--border);border-radius:6px;display:block;cursor:zoom-in}}
+.jepa-recall-row{{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}}
+.jepa-recall-badge{{font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:2px 8px;background:var(--surf);white-space:nowrap}}
+.jepa-recall-img{{max-width:220px;max-height:220px;object-fit:cover;border:1px solid var(--border);border-radius:6px;cursor:zoom-in;background:#000}}
 .gen-progress{{border-left:3px solid var(--yellow);padding:10px 13px;background:var(--surf2);border:1px solid var(--border);border-radius:var(--r);max-width:min(620px,90%);margin:6px 0}}
 .gen-progress.done{{border-left-color:var(--green)}}
 .gen-head{{display:flex;align-items:center;gap:8px;font-size:12px}}
@@ -2067,6 +2070,62 @@ function renderInlineText(raw) {{
   return restoreMath(stripDeadKnowledgeLinks(linkCitations(esc(protectMath(stripFontTags(raw))))));
 }}
 
+function jepaArtifactUrls(text) {{
+  const re = /(?:https?:\\/\\/[^\\s"'<>]+|\\/api\\/jepa\\/artifact\\/[a-zA-Z0-9_-]+)/g;
+  const seen = new Set();
+  const out = [];
+  let m;
+  const src = String(text || '');
+  while ((m = re.exec(src)) !== null) {{
+    const tail = m[0].split('/api/jepa/artifact/')[1];
+    if (!tail) continue;
+    const rel = '/api/jepa/artifact/' + tail.replace(/[\\s"'<>).,;]+$/, '');
+    if (!seen.has(rel)) {{ seen.add(rel); out.push(rel); }}
+  }}
+  return out;
+}}
+
+function jepaRecallBadgeHtml(text) {{
+  const src = String(text || '');
+  if (!/jepa_visual|\\/api\\/jepa\\/artifact\\//.test(src)) return '';
+  const urls = jepaArtifactUrls(src);
+  const badge = '<span class="jepa-recall-badge" title="JEPA visual memory recall">🧠 JEPA recall</span>';
+  if (!urls.length) return badge;
+  let imgs = '';
+  for (const rel of urls) {{
+    const u = escAttr(rel);
+    imgs += '<a href="' + u + '" target="_blank" rel="noopener">' +
+      '<img class="jepa-recall-img" loading="lazy" src="' + u + '" alt="JEPA visual memory recall" ' +
+      'onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement(\'a\'),' +
+      '{href:\'' + u + '\',target:\'_blank\',rel:\'noopener\',textContent:\'🖼 artifact: ' + u + '\'}));" /></a>';
+  }}
+  return '<span class="jepa-recall-row">' + badge + imgs + '</span>';
+}}
+
+function stripJepaVisualBrackets(text) {{
+  return String(text || '')
+    .replace(/<\\/?session_recall[^>]*>/g, '')
+    .replace(/jepa_visual[\\]\\[]*/g, '');
+}}
+
+function stripJepaArtifactProse(text) {{
+  return String(text || '')
+    .replace(/^\\s*Image(?: artifact)?:\\s*(?:https?:\\/\\/[^\\s"']+|\\/api\\/jepa\\/artifact\\/[a-zA-Z0-9_-]+)\\s*$/gm, '')
+    .replace(/\\n{{3,}}/g, '\\n\\n');
+}}
+
+function attachJepaRecallImages(root, text) {{
+  if (!root) return;
+  const old = root.querySelector('.jepa-recall-row');
+  if (old) old.remove();
+  const html = jepaRecallBadgeHtml(stripJepaVisualBrackets(text));
+  if (!html) return;
+  const wrap = document.createElement('span');
+  wrap.className = 'jepa-recall-row';
+  wrap.innerHTML = html;
+  root.appendChild(wrap);
+}}
+
 function setAssistantHtml(el, raw, final) {{
   if (!el) return;
   el.innerHTML = final ? renderChatText(raw) : renderInlineText(raw);
@@ -2174,7 +2233,7 @@ function attachAgentTrace(msgDiv, traceText) {{
 }}
 
 function renderChatText(raw) {{
-  const text = stripFontTags(raw);
+  const text = stripJepaArtifactProse(stripJepaVisualBrackets(stripFontTags(raw)));
   const blocks = extractCodeBlocks(text);
   let html = '';
   let cursor = 0;
@@ -2184,6 +2243,7 @@ function renderChatText(raw) {{
     cursor = b.end;
   }}
   html += renderInlineText(text.slice(cursor));
+  html += jepaRecallBadgeHtml(text);
   return html;
 }}
 
