@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Commit a82a7e5 - Test: align test_curations.py with OntoRank dict schema</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { max-width:74ch; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; max-width:920px; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { max-width:960px; margin:0 auto; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; max-width:780px; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { max-width:780px; margin:0 auto; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+  #sidebar.is-collapsed { display:none !important; }
+  body.sidebar-collapsed #app { grid-template-columns:1fr !important; }
+  #threeHost.is-collapsed { display:none !important; }
+  body.three-collapsed #proseTray { flex:1 1 auto !important; max-height:none !important; height:100% !important; border-top:none !important; }
+  #threeToggleBtn {
+    position:fixed;
+    top:10px;
+    right:12px;
+    z-index:9999;
+  }
+  #hudShowBtn {
+    display:none;
+    position:fixed;
+    top:10px;
+    left:10px;
+    z-index:9999;
+  }
+  body.sidebar-collapsed #hudShowBtn { display:inline-block; }
+  .side-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .side-head h1 { margin:0; flex:1 1 auto; min-width:0; }
+  #hudHideBtn { flex:0 0 auto; white-space:nowrap; }
+
+.quiz-answered-saved {
+  outline: 2px solid #4ade80;
+  outline-offset: 1px;
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- right after <div id="app"> (outside #sidebar) -->
+  <button id="hudShowBtn" type="button" class="pill-btn" title="Show side panel">Show &gt;&gt;&gt;</button>
+  <button id="threeToggleBtn" type="button" class="pill-btn" title="Toggle 3D view">Hide 3D</button>
+  <aside id="sidebar">
+    <div>
+      <div class="side-head">
+      <h1>Commit a82a7e5 - Test: align test_curations.py with OntoRank dict schema</h1>
+      <button id="hudHideBtn" type="button" class="pill-btn" title="Hide side panel">Hide &lt;&lt;&lt;</button>
+    </div>
+      <div class="sub">ContextCut-PRO | tests/test_curations.py</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" id="backTutorialsBtn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+      <!-- inside #sidebar button row -->
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "a82a7e5", "overview": {"backgroundProse": "The production code in qdrant_proxy_final was refactored to change the curation data structure from a flat list of {id, query, response} dictionaries to a structured dictionary with four named keys: domains (mapping domain names to lists of file paths), pinned (a list of file paths), excluded (a list of glob patterns), and authority (mapping file paths to numeric scores). The test file test_curations.py still exercised the old list-based schema, so every test that touched load_curations, save_curations, or _curations_valid was testing against a contract that no longer matched the implementation. This commit rewrites the test expectations to match the new OntoRank dict schema, introducing a module-level EMPTY_CURATIONS constant and updating all assertions accordingly.", "intuitionProse": "When the data model changes shape, the tests must change shape with it. The old schema was a flat list of curation entries; the new schema is a single dictionary with four typed sub-fields. The test rewrite is mechanical in spirit—swap list literals for dict literals, swap 'empty list' for 'empty dict'—but each individual test case still needs careful thought about what constitutes a valid or invalid instance of the new structure. The EMPTY_CURATIONS constant is introduced to avoid repeating the four-key empty structure in multiple places, following the DRY principle. The validation tests are restructured to probe each sub-field independently (bad domains value, bad pinned type, bad authority value), which is a more granular decomposition than the old tests that probed individual list-entry fields.", "alternatives": [{"name": "Keep backward-compatible list schema alongside new dict schema", "whyNot": "The production code already committed to the dict schema; maintaining two shapes in tests would add complexity without value since the old shape is dead in production."}, {"name": "Use a dataclass or named tuple for the curation structure", "whyNot": "The production code uses plain dicts (likely for JSON serialization), so introducing a richer type in tests only would create a mismatch between test and production representations."}, {"name": "Generate test data via a factory function or hypothesis strategies", "whyNot": "While property-based testing could be valuable, the commit's scope is a straightforward schema migration; adding a generation layer would expand the diff unnecessarily."}], "edgeCases": {"shallow_copy_shares_mutable_substructures": {"title": "dict(EMPTY_CURATIONS) is a shallow copy", "short": "dict() copies only the top-level keys; nested lists and dicts are shared references.", "invariant": "Mutating EMPTY_CURATIONS['pinned'] in one test leaks into the next test that uses dict(EMPTY_CURATIONS).", "prose": "The fixture uses dict(EMPTY_CURATIONS) to reset the cache, but this creates a shallow copy. The lists inside (pinned, excluded) and the nested dicts (domains, authority) are the same objects across tests. If any test mutates one of those sub-structures in place, the mutation persists into subsequent tests. The tests as written do not mutate in place, so this is latent rather than active, but it is a trap for future test authors."}, "empty_dict_passes_validation_but_lacks_all_keys": {"title": "_curations_valid({}) returns True despite missing keys", "short": "An empty dict passes validation even though it lacks domains, pinned, excluded, and authority.", "invariant": "The validator treats a missing key as equivalent to an empty default, so {} is valid but semantically different from the full EMPTY_CURATIONS.", "prose": "The test test_empty_dict_is_valid asserts that _curations_valid({}) is True. This means the validator does not require all four keys to be present. A caller could save {} and later load it, getting back {} rather than EMPTY_CURATIONS, unless load_curations normalizes. The test does not verify whether load_curations normalizes partial dicts to the full EMPTY_CURATIONS shape."}, "authority_accepts_integer_but_rejects_string": {"title": "Authority values accept int but reject str", "short": "The validator allows numeric authority scores (int or float) but rejects string representations.", "invariant": "Authority values must be int or float, not str, and the validator enforces this type distinction.", "prose": "The test test_bad_authority_value_is_invalid checks that {'authority': {'a.py': 'high'}} is invalid, while test_full_valid_dict includes {'a.py': 2.0, 'b.py': 1} as valid. This confirms the validator accepts both int and float for authority scores. An edge case is whether a boolean (which is a subclass of int in Python) would pass—True would be accepted as 1, which may be unintended."}, "save_rejects_list_but_accepts_partial_dict": {"title": "save_curations rejects a list but may accept a partial dict", "short": "The bad-shape test only checks that a list is rejected; it does not test whether a partial dict is accepted.", "invariant": "save_curations should reject any input that _curations_valid returns False for, but the test only probes one invalid shape (a list).", "prose": "The test test_save_rejects_bad_shape was changed from passing a dict to passing a list. It does not test whether save_curations rejects other invalid shapes like {'domains': 'not-a-dict'} or {'pinned': [42]}. The validation logic may be more nuanced than a single test case reveals, and the test coverage for the rejection path is thin."}, "json_round_trip_with_non_string_keys": {"title": "JSON serialization coerces non-string dict keys", "short": "JSON only supports string keys; if domains had integer keys, json.dumps would convert them to strings.", "invariant": "After a save/load round trip, dict keys that were not originally strings would be silently converted to strings.", "prose": "The round-trip test uses string keys throughout, so this edge case is not exercised. If a caller constructed domains with integer keys like {1: ['a.py']}, json.dumps would produce {'1': ['a.py']}, and the round-trip assertion would fail. The validator and tests do not guard against this."}}, "srQuizzes": [{"id": "ov-tests-align-curations-ontorank-schema-q1", "q": "Why does the test file replace the empty curation representation from [] to EMPTY_CURATIONS (a dict with four keys)?", "options": ["Because the production code changed its curation data model from a flat list of entries to a structured dict with domains, pinned, excluded, and authority keys, and the tests must match the new contract.", "Because pytest requires fixtures to return dicts rather than lists for proper teardown.", "Because json.dumps does not support serializing lists of dicts.", "Because the _curations_valid function was rewritten to only accept dicts with exactly four keys."], "answer": 0, "explain": "The commit message says 'align test_curations.py with OntoRank dict schema.' The production code's curation structure changed from a list of {id, query, response} entries to a dict with four named sub-fields. The tests are updated to match this new shape, and EMPTY_CURATIONS is introduced as the canonical empty representation.", "ref": "tests/test_curations.py: EMPTY_CURATIONS definition and all test assertions"}, {"id": "ov-tests-align-curations-ontorank-schema-q2", "q": "How did the validation tests change in structure between the old and new schema?", "options": ["They went from testing a single invalid shape to testing multiple invalid shapes.", "They went from testing individual fields within list entries (missing id, non-string response) to testing individual sub-fields of the dict (bad domains value, bad pinned type, bad authority value), reflecting the new schema's structure.", "They were removed entirely because validation moved to a separate module.", "They stayed structurally identical, only changing the literal values."], "answer": 1, "explain": "The old tests probed list-entry-level concerns (missing id, non-string response, non-dict entry). The new tests probe dict sub-field concerns (bad domains value type, bad pinned/excluded element types, bad authority value type). This mirrors the structural change in the data model.", "ref": "tests/test_curations.py: TestCurationsValid class"}]}, "edgeSrQuizzes": [{"id": "edge-tests-align-curations-ontorank-schema-q1", "q": "The fixture resets the cache with dict(EMPTY_CURATIONS). What subtle bug could this introduce if a future test mutates the curation data in place?", "options": ["dict() raises a TypeError when the argument has nested mutable values.", "The shallow copy shares the same nested list and dict objects across tests, so in-place mutations in one test leak into subsequent tests.", "dict() creates a deep copy automatically, so there is no issue.", "The shallow copy causes the mtime cache to not reset properly."], "answer": 1, "explain": "dict(EMPTY_CURATIONS) only copies the top-level key-value pairs. The values (lists like pinned, excluded, and dicts like domains, authority) are shared references. If a test does data['pinned'].append('x'), that mutation is visible in EMPTY_CURATIONS itself and thus in all subsequent tests. Using copy.deepcopy or constructing a fresh dict literal each time would avoid this.", "ref": "tests/test_curations.py: _fresh_curations fixture, dict(EMPTY_CURATIONS)"}], "files": [{"file": "tests/test_curations.py", "hunks": [{"hunkHeader": "@@ -6,6 +6,8 @@ import pytest", "diff": "@@ -6,6 +6,8 @@ import pytest\n \n import qdrant_proxy_final as qpf\n \n+EMPTY_CURATIONS = {\"domains\": {}, \"pinned\": [], \"excluded\": [], \"authority\": {}}\n+\n \n @pytest.fixture(autouse=True)\n def _fresh_curations(tmp_path, monkeypatch):", "clean": "\nimport qdrant_proxy_final as qpf\n\nEMPTY_CURATIONS = {\"domains\": {}, \"pinned\": [], \"excluded\": [], \"authority\": {}}\n\n\n@pytest.fixture(autouse=True)\ndef _fresh_curations(tmp_path, monkeypatch):", "file": "tests/test_curations.py", "id": "hunk-1", "note": {"whyNow": "A canonical empty-state constant is needed before the fixture and tests can reference the new dictionary shape. Defining it at module level avoids repeating the literal in every test.", "beforeProse": "No empty-state constant exists. Tests previously used the bare literal `[]` to represent an empty curations store.", "afterProse": "A module-level constant `EMPTY_CURATIONS` is added with the value `{\"domains\": {}, \"pinned\": [], \"excluded\": [], \"authority\": {}}`. This becomes the single source of truth for the empty curations dictionary, used by the fixture and multiple test assertions."}}, {"hunkHeader": "@@ -13,73 +15,79 @@ def _fresh_curations(tmp_path, monkeypatch): (part 1/3)", "diff": "@@ -13,73 +15,79 @@ def _fresh_curations(tmp_path, monkeypatch):\n     p = tmp_path / \".curations.json\"\n     monkeypatch.setattr(qpf, \"CURATIONS_PATH\", p)\n     qpf._curations_cache[\"mtime\"] = None\n-    qpf._curations_cache[\"data\"] = []\n+    qpf._curations_cache[\"data\"] = dict(EMPTY_CURATIONS)\n     yield\n     qpf._curations_cache[\"mtime\"] = None\n-    qpf._curations_cache[\"data\"] = []\n+    qpf._curations_cache[\"data\"] = dict(EMPTY_CURATIONS)\n \n \n class TestLoadSaveCurations:\n-    def test_load_missing_returns_empty_list(self):\n-        assert qpf.load_curations() == []\n+    def test_load_missing_returns_empty_defaults(self):\n+        assert qpf.load_curations() == EMPTY_CURATIONS\n \n     def test_load_empty_after_missing(self):\n         qpf.load_curations()\n-        assert qpf.load_curations() == []\n+        assert qpf.load_curations() == EMPTY_CURATIONS\n \n     def test_save_then_load_round_trip(self):\n-        data = [\n-            {\"id\": \"c1\", \"query\": \"what is ContextCut?\", \"response\": \"A RAG proxy.\"},\n-            {\"id\": \"c2\", \"query\": \"how to add files?\", \"response\": \"Use the KB upload.\"},\n-        ]\n+        data = {\n+            \"domains\": {\"rag\": [\"docs/readme.md\"]},\n+            \"pinned\": [\"docs/notes.md\"],\n+            \"excluded\": [\"junk/*\"],\n+            \"authority\": {\"docs/readme.md\": 2.0},\n+        }\n         qpf.save_curations(data)\n         assert qpf.load_curations() == data\n \n     def test_save_writes_valid_json_file(self):\n-        data = [{\"id\": \"x\", \"query\": \"q\", \"response\": \"a\"}]\n+        data = {\n+            \"domains\": {\"core\": [\"a.py\"]},\n+            \"pinned\": [\"a.py\"],\n+            \"excluded\": [],\n+            \"authority\": {\"a.py\": 1.5},\n+        }\n         qpf.save_curations(data)\n         assert json.loads(qpf.CURATIONS_PATH.read_text(encoding=\"utf-8\")) == data\n \n     def test_save_rejects_bad_shape(self):\n         with pytest.raises(ValueError):\n-            qpf.save_curations({\"not\": \"a list\"})\n+            qpf.save_curations([\"not\", \"a\", \"dict\"])\n \n     def test_load_invalid_file_falls_back_to_empty(self):\n         qpf.CURATIONS_PATH.write_text(\n-            json.dumps({\"wrong\": \"shape\"}), encoding=\"utf-8\"\n+            json.dumps([\"wrong\", \"shape\"]), encoding=\"utf-8\"\n         )\n-        assert qpf.load_curations() == []\n+        assert qpf.load_curations() == EMPTY_CURATIONS\n \n ", "clean": "    p = tmp_path / \".curations.json\"\n    monkeypatch.setattr(qpf, \"CURATIONS_PATH\", p)\n    qpf._curations_cache[\"mtime\"] = None\n    qpf._curations_cache[\"data\"] = dict(EMPTY_CURATIONS)\n    yield\n    qpf._curations_cache[\"mtime\"] = None\n    qpf._curations_cache[\"data\"] = dict(EMPTY_CURATIONS)\n\n\nclass TestLoadSaveCurations:\n    def test_load_missing_returns_empty_defaults(self):\n        assert qpf.load_curations() == EMPTY_CURATIONS\n\n    def test_load_empty_after_missing(self):\n        qpf.load_curations()\n        assert qpf.load_curations() == EMPTY_CURATIONS\n\n    def test_save_then_load_round_trip(self):\n        data = {\n            \"domains\": {\"rag\": [\"docs/readme.md\"]},\n            \"pinned\": [\"docs/notes.md\"],\n            \"excluded\": [\"junk/*\"],\n            \"authority\": {\"docs/readme.md\": 2.0},\n        }\n        qpf.save_curations(data)\n        assert qpf.load_curations() == data\n\n    def test_save_writes_valid_json_file(self):\n        data = {\n            \"domains\": {\"core\": [\"a.py\"]},\n            \"pinned\": [\"a.py\"],\n            \"excluded\": [],\n            \"authority\": {\"a.py\": 1.5},\n        }\n        qpf.save_curations(data)\n        assert json.loads(qpf.CURATIONS_PATH.read_text(encoding=\"utf-8\")) == data\n\n    def test_save_rejects_bad_shape(self):\n        with pytest.raises(ValueError):\n            qpf.save_curations([\"not\", \"a\", \"dict\"])\n\n    def test_load_invalid_file_falls_back_to_empty(self):\n        qpf.CURATIONS_PATH.write_text(\n            json.dumps([\"wrong\", \"shape\"]), encoding=\"utf-8\"\n        )\n        assert qpf.load_curations() == EMPTY_CURATIONS\n\n", "file": "tests/test_curations.py", "id": "hunk-2", "note": {"whyNow": "The fixture and load/save tests must be updated to use the new dictionary schema so they exercise the production code's actual data format.", "beforeProse": "The fixture reset `_curations_cache[\"data\"]` to `[]`. The load tests asserted `load_curations() == []`. The save-then-load round-trip used a list of `{id, query, response}` dicts. The bad-shape rejection test passed `{\"not\": \"a list\"}` (a dict) and expected a ValueError. The invalid-file fallback test wrote `{\"wrong\": \"shape\"}` and expected `[]`.", "afterProse": "The fixture now resets to `dict(EMPTY_CURATIONS)`. Load tests assert equality with `EMPTY_CURATIONS`. The round-trip test uses a dictionary with `domains`, `pinned`, `excluded`, and `authority` keys. The bad-shape test now passes a list `[\"not\", \"a\", \"dict\"]` (the inverse of before). The invalid-file fallback writes a list and expects `EMPTY_CURATIONS`."}}, {"hunkHeader": "@@ -13,73 +15,79 @@ def _fresh_curations(tmp_path, monkeypatch): (part 2/3)", "diff": " class TestCurationsValid:\n-    def test_empty_list_is_valid(self):\n-        assert qpf._curations_valid([]) is True\n-\n-    def test_valid_entries(self):\n-        data = [\n-            {\"id\": \"a\", \"query\": \"q\", \"response\": \"r\"},\n-            {\"id\": \"b\", \"query\": \"q2\", \"response\": \"r2\"},\n-        ]\n+    def test_empty_dict_is_valid(self):\n+        assert qpf._curations_valid({}) is True\n+\n+    def test_full_valid_dict(self):\n+        data = {\n+            \"domains\": {\"core\": [\"a.py\", \"b.py\"]},\n+            \"pinned\": [\"a.py\"],\n+            \"excluded\": [\"tmp/*\"],\n+            \"authority\": {\"a.py\": 2.0, \"b.py\": 1},\n+        }\n         assert qpf._curations_valid(data) is True\n \n-    def test_dict_is_invalid(self):\n-        assert qpf._curations_valid({\"id\": \"a\"}) is False\n+    def test_list_is_invalid(self):\n+        assert qpf._curations_valid([{\"id\": \"a\"}]) is False\n \n-    def test_missing_id_is_invalid(self):\n-        assert qpf._curations_valid([{\"query\": \"q\", \"response\": \"r\"}]) is False\n-\n-    def test_non_string_response_is_invalid(self):\n-        assert (\n-            qpf._curations_valid([{\"id\": \"a\", \"query\": \"q\", \"response\": 42}])\n-            is False\n-        )\n+    def test_bad_domains_value_is_invalid(self):\n+        assert qpf._curations_valid({\"domains\": {\"core\": \"not-a-list\"}}) is False\n+        assert qpf._curations_valid({\"domains\": {\"core\": [123]}}) is False\n \n-    def test_non_dict_entry_is_invalid(self):\n-        assert qpf._curations_valid([\"just a string\"]) is False\n+    def test_bad_pinned_or_excluded_is_invalid(self):\n+        assert qpf._curations_valid({\"pinned\": \"a.py\"}) is False\n+        assert qpf._curations_valid({\"pinned\": [42]}) is False\n+        assert qpf._curations_valid({\"excluded\": [None]}) is False\n \n-    def test_mixed_valid_invalid_is_invalid(self):\n-        data = [{\"id\": \"a\", \"query\": \"q\", \"response\": \"r\"}, \"nope\"]\n-        assert qpf._curations_valid(data) is False\n+    def test_bad_authority_value_is_invalid(self):\n+        assert qpf._curations_valid({\"authority\": {\"a.py\": \"high\"}}) is False\n+        assert qpf._curations_valid({\"authority\": [\"a.py\"]}) is False\n \n ", "clean": "class TestCurationsValid:\n    def test_empty_dict_is_valid(self):\n        assert qpf._curations_valid({}) is True\n\n    def test_full_valid_dict(self):\n        data = {\n            \"domains\": {\"core\": [\"a.py\", \"b.py\"]},\n            \"pinned\": [\"a.py\"],\n            \"excluded\": [\"tmp/*\"],\n            \"authority\": {\"a.py\": 2.0, \"b.py\": 1},\n        }\n        assert qpf._curations_valid(data) is True\n\n    def test_list_is_invalid(self):\n        assert qpf._curations_valid([{\"id\": \"a\"}]) is False\n\n    def test_bad_domains_value_is_invalid(self):\n        assert qpf._curations_valid({\"domains\": {\"core\": \"not-a-list\"}}) is False\n        assert qpf._curations_valid({\"domains\": {\"core\": [123]}}) is False\n\n    def test_bad_pinned_or_excluded_is_invalid(self):\n        assert qpf._curations_valid({\"pinned\": \"a.py\"}) is False\n        assert qpf._curations_valid({\"pinned\": [42]}) is False\n        assert qpf._curations_valid({\"excluded\": [None]}) is False\n\n    def test_bad_authority_value_is_invalid(self):\n        assert qpf._curations_valid({\"authority\": {\"a.py\": \"high\"}}) is False\n        assert qpf._curations_valid({\"authority\": [\"a.py\"]}) is False\n\n", "file": "tests/test_curations.py", "id": "hunk-3", "note": {"whyNow": "The validation tests must be rewritten to match the new schema's structure, checking each field's type constraints independently rather than testing a uniform Q&A entry shape.", "beforeProse": "Validation tests checked: empty list is valid, list of `{id, query, response}` dicts is valid, a bare dict is invalid, missing `id` is invalid, non-string response is invalid, non-dict entry is invalid, and mixed valid/invalid is invalid.", "afterProse": "Validation tests now check: empty dict `{}` is valid, a full dict with all four fields is valid, a list is invalid, bad domains value (non-list or non-string elements) is invalid, bad pinned/excluded (non-list or non-string elements) is invalid, and bad authority value (non-numeric or wrong container type) is invalid. Each field is tested independently for type correctness."}}, {"hunkHeader": "@@ -13,73 +15,79 @@ def _fresh_curations(tmp_path, monkeypatch): (part 3/3)", "diff": " def _apply_curations(fused, cur):", "clean": "def _apply_curations(fused, cur):", "file": "tests/test_curations.py", "id": "hunk-4", "note": {"whyNow": "This is a context-only hunk that marks the boundary between the curations test class and the next section of the file, anchoring the diff region.", "beforeProse": "The function `_apply_curations` follows the test classes.", "afterProse": "No change to the function signature or body; this hunk simply provides surrounding context for the diff."}}], "briefing": "This diff migrates the curations data model from a flat list of Q&A pairs to a structured dictionary with four named fields: domains, pinned, excluded, and authority. The old model stored simple query-response entries; the new model organizes curations by domain groupings, pinned file paths, excluded glob patterns, and numeric authority scores. Every test fixture, assertion, and validation case is rewritten to reflect this richer schema.\n\nThe module-level constant EMPTY_CURATIONS is introduced in hunk-1 as the canonical empty-state sentinel, replacing the bare empty list `[]` that previously served the same purpose. Hunk-2 updates the fixture teardown and the TestLoadSaveCurations class to use the new dictionary shape for round-trip serialization tests and to invert the bad-shape rejection test (now a list is invalid, not a dict). Hunk-3 rewrites TestCurationsValid to exercise the new validation logic: domain values must be lists of strings, pinned/excluded must be lists of strings, and authority values must be numeric. Hunk-4 is a context-only hunk that anchors the boundary of the changed region.\n\nThe overall effect is a clean schema migration: the tests now enforce that curations are a structured knowledge-base configuration object rather than a flat list of Q&A pairs. The validation tests are more granular, checking each field independently rather than testing a single uniform entry shape.", "srQuizzes": [{"id": "tests-align-curations-ontorank-schema-02_f1_b1-q1", "afterStepId": "hunk-1", "spiralFrom": "", "q": "Why is `dict(EMPTY_CURATIONS)` used in the fixture reset rather than just `EMPTY_CURATIONS`?", "options": ["Because EMPTY_CURATIONS is a tuple, not a dict", "Because a shallow copy is needed to prevent mutation of the module-level constant across tests", "Because dict() performs a deep copy automatically", "Because the fixture needs to serialize the value to JSON"], "answer": 1, "explain": "dict(EMPTY_CURATIONS) creates a shallow copy. Without it, if any test mutates the cached data in place, the module-level EMPTY_CURATIONS constant would be permanently altered, causing subsequent tests to see stale or corrupted state.", "ref": "hunk-1"}, {"id": "tests-align-curations-ontorank-schema-02_f1_b1-q2", "afterStepId": "hunk-2", "spiralFrom": "", "q": "In the bad-shape rejection test, what input now triggers a ValueError?", "options": ["A dict with unexpected keys like {\"not\": \"a list\"}", "A list like [\"not\", \"a\", \"dict\"]", "An empty list []", "A string like \"invalid\""], "answer": 1, "explain": "The schema migrated from list-based to dict-based. The bad-shape test was inverted: previously a dict was rejected, now a list is rejected because the production code expects a dictionary with the four recognized keys.", "ref": "hunk-2"}, {"id": "tests-align-curations-ontorank-schema-02_f1_b1-q3", "afterStepId": "hunk-3", "spiralFrom": "", "q": "Which of the following is NOT a valid curations dictionary according to the updated validation tests?", "options": ["{\"domains\": {\"core\": [\"a.py\"]}, \"pinned\": [], \"excluded\": [], \"authority\": {}}", "{\"pinned\": [\"a.py\"], \"excluded\": [], \"authority\": {}}", "{\"domains\": {\"core\": \"not-a-list\"}}", "{}"], "answer": 2, "explain": "The test `test_bad_domains_value_is_invalid` explicitly checks that `{\"domains\": {\"core\": \"not-a-list\"}}` is invalid because domain values must be lists of strings, not bare strings.", "ref": "hunk-3"}]}], "finalQuiz": [{"q": "What is the value of the new module-level constant EMPTY_CURATIONS introduced in hunk-1?", "options": ["{\"domains\": {}, \"pinned\": [], \"excluded\": [], \"authority\": {}}", "[]", "{\"curations\": [], \"version\": 1}", "{\"domains\": [], \"pinned\": [], \"excluded\": [], \"authority\": []}"], "answer": 0, "explain": "The diff adds EMPTY_CURATIONS as a dict with four keys: 'domains' (empty dict), 'pinned' (empty list), 'excluded' (empty list), and 'authority' (empty dict). This replaces the previous empty-list sentinel and is used throughout the fixture and tests via dict(EMPTY_CURATIONS).", "ref": "hunk-1: +EMPTY_CURATIONS = {\"domains\": {}, \"pinned\": [], \"excluded\": [], \"authority\": {}}"}, {"q": "In the updated TestLoadSaveCurations class, what shape does the round-trip test (test_save_then_load_round_trip) now use for its test data?", "options": ["A list of dicts with 'id', 'query', and 'response' keys", "A dict with 'domains', 'pinned', 'excluded', and 'authority' keys", "A single dict with 'id' and 'query' keys", "A list of file path strings"], "answer": 1, "explain": "The old test data was a list of Q&A dicts. The updated test now uses a dict with keys 'domains', 'pinned', 'excluded', and 'authority', matching the OntoRank schema. For example: {\"domains\": {\"rag\": [\"docs/readme.md\"]}, \"pinned\": [\"docs/notes.md\"], ...}.", "ref": "hunk-2: test_save_then_load_round_trip data changed from list of Q&A dicts to OntoRank dict schema"}, {"q": "In the updated validation tests, what does test_bad_domains_value_is_invalid check?", "options": ["That a domains value which is a plain string or contains non-string list elements is rejected", "That domains must be a list of strings", "That domains must be a list of dicts", "That an empty domains dict is invalid"], "answer": 0, "explain": "The test asserts that {\"domains\": {\"core\": \"not-a-list\"}} is invalid (value should be a list, not a string) and {\"domains\": {\"core\": [123]}} is invalid (list elements should be strings, not integers). This validates the type constraints on the 'domains' field independently.", "ref": "hunk-3: test_bad_domains_value_is_invalid checks domains value type constraints"}, {"q": "Why does the fixture use dict(EMPTY_CURATIONS) rather than assigning EMPTY_CURATIONS directly?", "options": ["To create a shallow copy so mutations in one test don't affect the module-level constant", "Because dict() is faster than copy.deepcopy()", "To convert the dict into a tuple for immutability", "Because EMPTY_CURATIONS is actually a list, not a dict"], "answer": 0, "explain": "dict(EMPTY_CURATIONS) creates a shallow copy of the constant. If the constant were assigned directly, any in-place mutation during a test would corrupt the module-level sentinel for subsequent tests. The copy ensures each test gets a fresh instance.", "ref": "hunk-1 & hunk-2: qpf._curations_cache[\"data\"] = dict(EMPTY_CURATIONS)"}, {"q": "Which of the following was a validation test in the OLD schema that has NO direct counterpart in the NEW schema's validation tests?", "options": ["test_missing_id_is_invalid", "test_empty_dict_is_valid", "test_full_valid_dict", "test_list_is_invalid"], "answer": 0, "explain": "The old schema had test_missing_id_is_invalid (checking that a Q&A entry without an 'id' key is rejected). The new OntoRank dict schema has no concept of individual entry IDs, so this test has no counterpart. The other three options are all present in the new schema's validation tests.", "ref": "hunk-3: old test_missing_id_is_invalid removed; new tests check domains, pinned, excluded, and authority field types"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::tests-align-curations-ontorank-schema';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+const sidebarEl = document.getElementById('sidebar');
+const hudHideBtn = document.getElementById('hudHideBtn');
+const hudShowBtn = document.getElementById('hudShowBtn');
+
+function setSidebarHidden(hidden) {
+  sidebarEl.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('sidebar-collapsed', hidden);
+
+  // Re-measure the 3D viewport when the stage width changes
+  if (threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+
+hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
+hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
+
+// --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
+const backTutorialsBtn = document.getElementById('backTutorialsBtn');
+if (backTutorialsBtn) {
+  try {
+    const backParam = new URLSearchParams(window.location.search).get('back');
+    if (backParam) {
+      const u = new URL(backParam);
+      if (u.protocol === 'https:' && u.hostname === 'stevokeano.github.io') {
+        backTutorialsBtn.href = u.href;
+      }
+    }
+  } catch (_) {}
+  backTutorialsBtn.addEventListener('click', (e) => {
+    if (backTutorialsBtn.getAttribute('href') !== 'tutorials.html') return;
+    try {
+      if (document.referrer && new URL(document.referrer).href !== window.location.href && window.history.length > 1) {
+        e.preventDefault();
+        window.history.back();
+      }
+    } catch (_) {}
+  });
+}
+
+// --- 3D viewport hide/show toggle ---
+const threeToggleBtn = document.getElementById('threeToggleBtn');
+let threeHidden = false;
+function setThreeHidden(hidden) {
+  threeHidden = hidden;
+  if (threeHost) threeHost.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('three-collapsed', hidden);
+  if (threeToggleBtn) {
+    threeToggleBtn.textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    threeToggleBtn.setAttribute('aria-pressed', String(!hidden));
+  }
+  if (!hidden && threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+if (threeToggleBtn) threeToggleBtn.addEventListener('click', () => setThreeHidden(!threeHidden));
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { ...prev, box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function _fmtSrTs(ms) {
+  try { return new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch (_) { return String(ms); }
+}
+function saveSrAnswer(card, idx) {
+  const prev = srState[card.id] || { box: 0, reps: 0 };
+  srState[card.id] = { ...prev, lastAnswer: idx, answeredAt: Date.now() };
+  saveSr();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const _savedSr = srState[card.id] || {};
+  if (_savedSr.answeredAt) { el.title = `Answered: ${_fmtSrTs(_savedSr.answeredAt)}`; }
+  el.addEventListener('click', (ev) => {
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const idx = btns.indexOf(ev.target.closest('button'));
+    if (idx < 0 || idx >= (card.options || []).length) return;
+    saveSrAnswer(card, idx);
+    const tsLabel = `Answered: ${_fmtSrTs(srState[card.id].answeredAt)}`;
+    el.title = tsLabel;
+    btns.forEach((b, bi) => {
+      b.classList.toggle('quiz-answered-saved', bi === idx);
+      if (bi === idx) b.title = tsLabel; else b.removeAttribute('title');
+    });
+  }, true);
+  setTimeout(() => {
+    const s = srState[card.id];
+    if (!s || s.lastAnswer == null) return;
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const b = btns[s.lastAnswer];
+    if (b) {
+      b.classList.add('quiz-answered-saved');
+      if (s.answeredAt) b.title = `Answered: ${_fmtSrTs(s.answeredAt)}`;
+    }
+  }, 0);
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || 'a82a7e5';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      // HUD removed: Architecture Overview (H = sum h_i)
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); if (trayToggleBtn) trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+if (trayToggleBtn) trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>

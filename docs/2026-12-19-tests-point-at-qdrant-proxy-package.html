@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Commit d1bd6c1 - Test: point disk-reading and reload tests at qdrant_proxy_final package</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { max-width:74ch; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; max-width:920px; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { max-width:960px; margin:0 auto; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; max-width:780px; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { max-width:780px; margin:0 auto; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+  #sidebar.is-collapsed { display:none !important; }
+  body.sidebar-collapsed #app { grid-template-columns:1fr !important; }
+  #threeHost.is-collapsed { display:none !important; }
+  body.three-collapsed #proseTray { flex:1 1 auto !important; max-height:none !important; height:100% !important; border-top:none !important; }
+  #threeToggleBtn {
+    position:fixed;
+    top:10px;
+    right:12px;
+    z-index:9999;
+  }
+  #hudShowBtn {
+    display:none;
+    position:fixed;
+    top:10px;
+    left:10px;
+    z-index:9999;
+  }
+  body.sidebar-collapsed #hudShowBtn { display:inline-block; }
+  .side-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .side-head h1 { margin:0; flex:1 1 auto; min-width:0; }
+  #hudHideBtn { flex:0 0 auto; white-space:nowrap; }
+
+.quiz-answered-saved {
+  outline: 2px solid #4ade80;
+  outline-offset: 1px;
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- right after <div id="app"> (outside #sidebar) -->
+  <button id="hudShowBtn" type="button" class="pill-btn" title="Show side panel">Show &gt;&gt;&gt;</button>
+  <button id="threeToggleBtn" type="button" class="pill-btn" title="Toggle 3D view">Hide 3D</button>
+  <aside id="sidebar">
+    <div>
+      <div class="side-head">
+      <h1>Commit d1bd6c1 - Test: point disk-reading and reload tests at qdrant_proxy_final package</h1>
+      <button id="hudHideBtn" type="button" class="pill-btn" title="Hide side panel">Hide &lt;&lt;&lt;</button>
+    </div>
+      <div class="sub">ContextCut-PRO | tests/test_context_mode_doctor.py &amp; tests/test_count_tokens.py &amp; tests/test_embed_config_api.py (+3 more)</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" id="backTutorialsBtn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+      <!-- inside #sidebar button row -->
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "d1bd6c1", "overview": {"backgroundProse": "The project previously shipped its entire proxy logic as a single monolithic module, qdrant_proxy_final.py. It has since been refactored into a package directory qdrant_proxy_final/ with submodules such as legacy.py and pages.py. Six test files still pointed at the old single-file layout—either by reading qdrant_proxy_final.py from disk, using importlib.util.spec_from_file_location to load it, or calling inspect.getsource(qp) on the top-level package. This commit mechanically redirects every one of those references to the correct new submodule: inspect.getsource(qp._legacy) for source inspection, import qdrant_proxy_final.legacy for module loading, Path(...)/\"qdrant_proxy_final\"/\"pages.py\" for dashboard HTML source, and a glob over the package directory for the JEPA contract tests. The net effect is 13 insertions and 20 deletions—purely a path/import migration with no logic changes.", "intuitionProse": "When a monolith is split into a package, every consumer that hard-codes the old file path or import target must be updated. The tests here were doing three distinct things with the old path: (1) loading the module at runtime via spec_from_file_location, (2) reading the raw source text for string-search assertions, and (3) using inspect.getsource. Each pattern needed a different mechanical fix—replacing the spec_from_file_location boilerplate with a normal import, changing the Path to point at the correct submodule file, and accessing the _legacy attribute on the package. The commit is a straightforward find-and-replace across six test files, with no behavioral or assertion changes.", "alternatives": [{"name": "Add a compatibility shim at the old qdrant_proxy_final.py path", "whyNot": "A shim would re-export everything from the package, but it would be a dead file that must be maintained in sync and would confuse tooling. The tests are the only consumers of the old path, so updating them directly is cleaner."}, {"name": "Use a conftest.py fixture to resolve the module path centrally", "whyNot": "While a fixture could abstract the path, the tests use different access patterns (importlib, Path.read_text, inspect.getsource), so a single fixture would not cover all cases without becoming overly complex. Direct updates are more readable."}, {"name": "Keep the old single-file module and use a thin package wrapper", "whyNot": "The refactoring to a package has already happened; keeping the old file would mean maintaining two copies of the source. The tests should track the canonical location."}], "edgeCases": {"glob_misses_new_submodule": {"title": "Glob over package directory may miss or include unintended files", "short": "test_jepa_status_card.py uses sorted(glob('*.py')) to concatenate all source; a new file added to the package could break string-search assertions.", "invariant": "The concatenated source must contain the exact strings the test asserts, regardless of how many files the glob picks up.", "prose": "The JEPA tests join all .py files in the package directory into one string. If a new submodule is added that happens to contain a string like 'route == \"/api/jepa/stats\"' in a comment or docstring, the test could pass spuriously. Conversely, if the relevant code is moved to a file not matching *.py (e.g., a .pyx or .pyi), the test would fail. The glob is broad by design—any file in the package is fair game—but it means the test is sensitive to the package's file layout."}, "inspect_getsource_on_package_vs_submodule": {"title": "inspect.getsource(qp._legacy) may fail if _legacy is not a module", "short": "The test calls inspect.getsource on qp._legacy; if the package __init__.py does not import legacy as _legacy, this raises TypeError.", "invariant": "qp._legacy must resolve to a module object whose source contains the __main__ block with --doctor handling.", "prose": "The test test_doctor_cli_flag_wired_in_main_source now calls inspect.getsource(qp._legacy). This assumes the package's __init__.py exposes the legacy submodule under the name _legacy. If the attribute is missing or points to something other than a module (e.g., a function re-exported from legacy), inspect.getsource will raise TypeError or return the wrong source."}, "importlib_reload_targets_wrong_module": {"title": "importlib.reload on legacy submodule may not refresh top-level package exports", "short": "test_count_tokens.py reloads qdrant_proxy_final.legacy but then imports count_tokens from the top-level package, which may hold a stale reference.", "invariant": "After reloading the legacy submodule, the top-level package's count_tokens and TOKEN_METHOD must reflect the reloaded state.", "prose": "The test reloads qdrant_proxy_final.legacy via importlib.reload(_qpl), but then imports count_tokens and TOKEN_METHOD from qdrant_proxy_final (the package). If the package's __init__.py does not re-export these names dynamically (e.g., via __getattr__), the imported names may be stale references to the pre-reload versions. The reload only refreshes the legacy module's namespace, not the package's."}, "pages_py_path_hardcoded_in_multiple_tests": {"title": "Six tests in test_proxy_core.py hardcode the path to pages.py", "short": "If the dashboard HTML is moved to a different file or split further, all six tests must be updated in lockstep.", "invariant": "The file qdrant_proxy_final/pages.py must contain the JavaScript functions and HTML elements the tests search for.", "prose": "Every test in TestDirectImageDashboard now points at qdrant_proxy_final/pages.py. This is a tight coupling to a specific filename. If the dashboard HTML is extracted into a template file, moved to a different submodule, or split across multiple files, all six tests will need updating. A shared constant or fixture would reduce this coupling, but the commit chose direct path updates for simplicity."}, "spec_from_file_location_removal_changes_module_identity": {"title": "Replacing spec_from_file_location with a normal import changes sys.modules key", "short": "Tests that previously registered the module under a custom name like 'qpf_embed_cfg' now use the canonical package name.", "invariant": "Any test or fixture that looks up the module in sys.modules by the old name will no longer find it.", "prose": "In test_embed_config_api.py and test_ontorank.py, the old code used importlib.util.spec_from_file_location with a custom module name (e.g., 'qpf_embed_cfg'). The new code uses a standard import, which registers the module under its canonical package path. If any other test or conftest fixture looks up sys.modules['qpf_embed_cfg'], it will get a KeyError. This is unlikely in the current test suite but is a subtle behavioral difference."}}, "srQuizzes": [{"id": "ov-tests-point-at-qdrant-proxy-package-q1", "q": "In test_jepa_status_card.py, the old code read a single file with (ROOT / 'qdrant_proxy_final.py').read_text(). The new code uses sorted((ROOT / 'qdrant_proxy_final').glob('*.py')). What is the primary reason for switching from a single-file read to a glob?", "options": ["The glob is faster than reading a single file.", "The monolith was split into a package, so the relevant source is now spread across multiple .py files in the package directory.", "The glob allows the test to run in parallel with other tests.", "The single-file read was deprecated in Python 3.12."], "answer": 1, "explain": "The project refactored qdrant_proxy_final.py into a package directory. The JEPA contract assertions search for specific strings in the source; since the code is now split across multiple files, the test must concatenate them all via a glob to ensure the assertions still find the expected strings.", "ref": "tests/test_jepa_status_card.py lines 43 and 53"}, {"id": "ov-tests-point-at-qdrant-proxy-package-q2", "q": "In test_embed_config_api.py, the old _load_module() used importlib.util.spec_from_file_location to load qdrant_proxy_final.py by path. The new version simply does 'import qdrant_proxy_final.legacy as mod'. What is the key difference in how the module is resolved?", "options": ["The new version uses a compiled .pyc file for faster loading.", "The new version relies on Python's standard import machinery and package structure rather than a hardcoded filesystem path.", "The new version creates a temporary copy of the module before loading it.", "The new version uses exec_module directly without spec_from_file_location."], "answer": 1, "explain": "spec_from_file_location required a hardcoded path to the .py file. The standard import statement uses Python's package resolution (sys.path, __init__.py), which is more robust and idiomatic. The module is found via the package structure, not a filesystem path.", "ref": "tests/test_embed_config_api.py lines 21-24"}]}, "edgeSrQuizzes": [{"id": "edge-tests-point-at-qdrant-proxy-package-q1", "q": "In test_count_tokens.py, the test calls importlib.reload(_qpl) where _qpl is qdrant_proxy_final.legacy, but then imports count_tokens from qdrant_proxy_final (the top-level package). Under what circumstance would this test see stale (pre-reload) values for count_tokens?", "options": ["Never—importlib.reload always refreshes all submodules of a package.", "If qdrant_proxy_final.__init__.py binds count_tokens at import time (e.g., 'from .legacy import count_tokens'), the package-level name is not refreshed by reloading only the legacy submodule.", "If the test runs on Windows, where file locking prevents reload.", "Only if the legacy module has a syntax error after reload."], "answer": 1, "explain": "importlib.reload(_qpl) refreshes the legacy module's namespace, but if the package's __init__.py has already bound count_tokens via 'from .legacy import count_tokens', that binding in the package namespace still points to the old function object. The test would need to also reload the top-level package or re-import from the legacy module directly to see updated behavior.", "ref": "tests/test_count_tokens.py lines 37 and 47"}], "files": [{"file": "tests/test_context_mode_doctor.py", "hunks": [{"hunkHeader": "@@ -88,7 +88,7 @@ def test_doctor_fts5_support_probes_real_sqlite():", "diff": "@@ -88,7 +88,7 @@ def test_doctor_fts5_support_probes_real_sqlite():\n def test_doctor_cli_flag_wired_in_main_source():\n     \"\"\"``--doctor`` must short-circuit before the server starts.\"\"\"\n     import inspect\n-    source = inspect.getsource(qp)\n+    source = inspect.getsource(qp._legacy)\n     main_block = source.split('if __name__ == \"__main__\":', 1)[-1]\n     assert '\"--doctor\" in sys.argv' in main_block\n     assert \"run_doctor()\" in main_block\n\\ No newline at end of file", "clean": "def test_doctor_cli_flag_wired_in_main_source():\n    \"\"\"``--doctor`` must short-circuit before the server starts.\"\"\"\n    import inspect\n    source = inspect.getsource(qp._legacy)\n    main_block = source.split('if __name__ == \"__main__\":', 1)[-1]\n    assert '\"--doctor\" in sys.argv' in main_block\n    assert \"run_doctor()\" in main_block\n\\ No newline at end of file", "file": "tests/test_context_mode_doctor.py", "id": "hunk-1", "note": {"whyNow": "The `qp` object was refactored so that its main entry-point source is no longer directly accessible via `inspect.getsource(qp)`. The actual source now lives on `qp._legacy`, so the test must follow suit to avoid a false failure.", "beforeProse": "The test called `inspect.getsource(qp)` to retrieve the source code of the `qp` callable, then split it at the `if __name__ == \"__main__\":` boundary to verify the doctor flag wiring.", "afterProse": "The test now calls `inspect.getsource(qp._legacy)` to retrieve the source code from the `_legacy` attribute of `qp`, which is where the main entry-point source resides after the refactoring. The assertions remain identical."}}], "briefing": "This diff touches a single test in `tests/test_context_mode_doctor.py` that verifies the `--doctor` CLI flag is correctly wired into the main entry point. The test uses `inspect.getsource` to grab the source code of a callable and then asserts that the `if __name__ == \"__main__\":` block contains the expected doctor-related logic.\n\nThe key change is switching from `inspect.getsource(qp)` to `inspect.getsource(qp._legacy)`. This indicates that the `qp` object was refactored — likely a facade or wrapper — and the actual main-entry-point source code now lives on the `_legacy` attribute rather than on `qp` itself. Without this change, `inspect.getsource(qp)` would either fail or return the wrong source, causing the test to break.\n\nThe rest of the test logic remains untouched: it splits the source at the `if __name__ == \"__main__\":` boundary and asserts that `\"--doctor\" in sys.argv` and `run_doctor()` appear in that block. The fix is a one-line surgical adjustment to keep the test aligned with the new object structure.", "srQuizzes": [{"id": "tests-point-at-qdrant-proxy-package-02_f1_b1-q1", "afterStepId": "hunk-1", "spiralFrom": "", "q": "Why did the test switch from `inspect.getsource(qp)` to `inspect.getsource(qp._legacy)`?", "options": ["Because `qp` was refactored into a wrapper and the main source now lives on `_legacy`", "Because `inspect.getsource` stopped working for module-level functions", "Because the test was rewritten to use a different testing framework", "Because `qp` was renamed to `qp._legacy` at the module level"], "answer": 0, "explain": "The `qp` object became a facade or wrapper, and the actual main-entry-point source code moved to the `_legacy` attribute. The test needed to follow this structural change to keep inspecting the correct source.", "ref": "hunk-1"}]}, {"file": "tests/test_count_tokens.py", "hunks": [{"hunkHeader": "@@ -34,7 +34,7 @@ class TestCountTokens:", "diff": "@@ -34,7 +34,7 @@ class TestCountTokens:\n             import importlib\n             import qdrant_proxy_final\n \n-            importlib.reload(qdrant_proxy_final)\n+            import qdrant_proxy_final.legacy as _qpl; importlib.reload(_qpl)\n             from qdrant_proxy_final import count_tokens, TOKEN_METHOD\n \n             assert TOKEN_METHOD == \"estimate ±5%\"", "clean": "            import importlib\n            import qdrant_proxy_final\n\n            import qdrant_proxy_final.legacy as _qpl; importlib.reload(_qpl)\n            from qdrant_proxy_final import count_tokens, TOKEN_METHOD\n\n            assert TOKEN_METHOD == \"estimate ±5%\"", "file": "tests/test_count_tokens.py", "id": "hunk-2", "note": {"whyNow": "The token-counting implementation has been relocated into a `legacy` submodule, so the test's reload call must target that submodule to ensure the test exercises the current code.", "beforeProse": "The test reloads the top-level `qdrant_proxy_final` package via `importlib.reload(qdrant_proxy_final)`, which was the original module containing the token-counting logic.", "afterProse": "The test now imports `qdrant_proxy_final.legacy` under the alias `_qpl` and reloads that submodule with `importlib.reload(_qpl)`, pointing the reload at the new location of the token-counting code."}}, {"hunkHeader": "@@ -44,4 +44,4 @@ class TestCountTokens:", "diff": "@@ -44,4 +44,4 @@ class TestCountTokens:\n             if not text:\n                 assert result == 0\n \n-        importlib.reload(qdrant_proxy_final)\n+        import qdrant_proxy_final.legacy as _qpl; importlib.reload(_qpl)", "clean": "            if not text:\n                assert result == 0\n\n        import qdrant_proxy_final.legacy as _qpl; importlib.reload(_qpl)", "file": "tests/test_count_tokens.py", "id": "hunk-3", "note": {"whyNow": "A second reload call at the end of the test class needs the same submodule-targeting update to stay consistent with the refactored module structure.", "beforeProse": "The trailing reload at the class level uses `importlib.reload(qdrant_proxy_final)`, reloading the top-level package.", "afterProse": "The trailing reload now uses `import qdrant_proxy_final.legacy as _qpl; importlib.reload(_qpl)`, mirroring the change in hunk-2 and ensuring the entire test file consistently targets the `legacy` submodule."}}], "briefing": "This diff updates two `importlib.reload` calls in the test file `tests/test_count_tokens.py` to target a new submodule path. Previously, the tests reloaded the top-level `qdrant_proxy_final` package. Now they reload `qdrant_proxy_final.legacy` specifically, accessed via an aliased import `as _qpl`.\n\nThe change is mechanical and appears in two locations: once inside a test method body (hunk-2) and once at the module/class level (hunk-3). Both hunks replace the same pattern — `importlib.reload(qdrant_proxy_final)` — with `import qdrant_proxy_final.legacy as _qpl; importlib.reload(_qpl)`. This suggests the project has undergone a refactoring where token-counting logic was moved into a `legacy` submodule, and the test harness must now reload that specific submodule to pick up any changes during test execution.\n\nThe use of a semicolon to chain the import and reload on a single line is a compact style choice, likely to minimize diff noise. The underscore-prefixed alias `_qpl` signals that this is a local, throwaway binding used only for the reload call.", "srQuizzes": [{"id": "tests-point-at-qdrant-proxy-package-02_f2_b1-q1", "afterStepId": "hunk-2", "spiralFrom": "", "q": "Why does the test now use `import qdrant_proxy_final.legacy as _qpl` before calling `importlib.reload`?", "options": ["Because `importlib.reload` requires a module object, not a package name string", "Because the token-counting logic moved into the `legacy` submodule and must be reloaded there", "Because `_qpl` is a private alias that prevents the test from accidentally modifying the top-level package", "Because `importlib.reload` was deprecated for top-level packages"], "answer": 1, "explain": "The token-counting implementation was refactored into `qdrant_proxy_final.legacy`. The reload call must target the actual module where the code now lives, so the test imports and reloads that submodule.", "ref": "hunk-2"}, {"id": "tests-point-at-qdrant-proxy-package-02_f2_b1-q2", "afterStepId": "hunk-3", "spiralFrom": "hunk-2", "q": "Both hunks use a semicolon to chain `import ... as _qpl` and `importlib.reload(_qpl)` on one line. What is the most likely reason for this style choice?", "options": ["Semicolons are required by `importlib.reload`", "It reduces the diff to a single changed line per location, minimizing noise", "The test runner requires single-line statements", "It avoids creating a new variable in the local scope"], "answer": 1, "explain": "By chaining the import and reload on one line, the diff shows only one line changed per location rather than two, keeping the patch compact and easier to review.", "ref": "hunk-3"}]}, {"file": "tests/test_embed_config_api.py", "hunks": [{"hunkHeader": "@@ -18,12 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]", "diff": "@@ -18,12 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]\n \n \n def _load_module():\n-    spec = importlib.util.spec_from_file_location(\n-        \"qpf_embed_cfg\", REPO_ROOT / \"qdrant_proxy_final.py\"\n-    )\n-    mod = importlib.util.module_from_spec(spec)\n-    sys.modules[spec.name] = mod\n-    spec.loader.exec_module(mod)\n+    import qdrant_proxy_final.legacy as mod\n     return mod\n \n ", "clean": "\n\ndef _load_module():\n    import qdrant_proxy_final.legacy as mod\n    return mod\n\n", "file": "tests/test_embed_config_api.py", "id": "hunk-4", "note": {"whyNow": "The project restructured `qdrant_proxy_final.py` into a package with a `legacy` submodule, so the test helper must update its import strategy to match the new module layout.", "beforeProse": "The `_load_module` helper manually constructs a module spec using `importlib.util.spec_from_file_location`, pointing at the flat file `qdrant_proxy_final.py` resolved via `REPO_ROOT`. It then creates a module object, inserts it into `sys.modules`, and executes the spec's loader — five lines of importlib ceremony to load a single file.", "afterProse": "The helper is reduced to a single line: `import qdrant_proxy_final.legacy as mod`. The manual importlib machinery is gone entirely, replaced by a standard Python import that leverages the new package structure. The function still returns `mod`, preserving the same interface for callers."}}], "briefing": "This hunk simplifies the `_load_module` helper function in the test file. Previously, the function used `importlib` to dynamically load the `qdrant_proxy_final.py` module by constructing a module spec, creating a module object, registering it in `sys.modules`, and then executing the module. This was a five-line dance that manually replicated what Python's import machinery does natively.\n\nThe refactoring replaces all of that boilerplate with a single import statement: `import qdrant_proxy_final.legacy as mod`. This tells us the project has restructured its codebase — the monolithic `qdrant_proxy_final.py` has been split into a package, and the legacy configuration logic now lives in `qdrant_proxy_final/legacy.py`. The test helper no longer needs to know about file paths or importlib internals; it simply imports the module by its new package location.\n\nThis change is part of a broader modularization effort. By converting a flat script into a proper Python package, the codebase gains better organization and importability. The test file benefits immediately: the helper becomes a one-liner, eliminating the fragile path construction and manual module registration that could break if the file moved.", "srQuizzes": [{"id": "tests-point-at-qdrant-proxy-package-02_f3_b1-q1", "afterStepId": "hunk-4", "spiralFrom": "", "q": "Why was the importlib-based loading in `_load_module` replaced with a simple `import` statement?", "options": ["Because importlib was deprecated in Python 3.12", "Because the module was restructured into a package, making standard import possible", "Because the test framework requires all imports to be static", "Because REPO_ROOT was no longer defined"], "answer": 1, "explain": "The project converted the flat `qdrant_proxy_final.py` script into a proper Python package (`qdrant_proxy_final/`), so the legacy configuration logic is now importable as `qdrant_proxy_final.legacy`. This makes the manual importlib loading unnecessary.", "ref": "hunk-4"}]}, {"file": "tests/test_jepa_status_card.py", "hunks": [{"hunkHeader": "@@ -40,7 +40,7 @@ def test_jepa_status_card_js_wiring():", "diff": "@@ -40,7 +40,7 @@ def test_jepa_status_card_js_wiring():\n \n def test_jepa_stats_endpoint_contract_declared():\n     # Endpoint must remain wired in backend; do not alter payload keys.\n-    src = (ROOT / \"qdrant_proxy_final.py\").read_text(encoding=\"utf-8\")\n+    src = \"\\n\".join(f.read_text(encoding=\"utf-8\") for f in sorted((ROOT / \"qdrant_proxy_final\").glob(\"*.py\")))\n     assert 'route == \"/api/jepa/stats\"' in src\n     assert \"def _handle_jepa_stats\" in src\n     proto = (ROOT / \"jepa_protocol.py\").read_text(encoding=\"utf-8\")", "clean": "\ndef test_jepa_stats_endpoint_contract_declared():\n    # Endpoint must remain wired in backend; do not alter payload keys.\n    src = \"\\n\".join(f.read_text(encoding=\"utf-8\") for f in sorted((ROOT / \"qdrant_proxy_final\").glob(\"*.py\")))\n    assert 'route == \"/api/jepa/stats\"' in src\n    assert \"def _handle_jepa_stats\" in src\n    proto = (ROOT / \"jepa_protocol.py\").read_text(encoding=\"utf-8\")", "file": "tests/test_jepa_status_card.py", "id": "hunk-5", "note": {"whyNow": "The backend proxy was refactored from a single qdrant_proxy_final.py into a package directory qdrant_proxy_final/. This test, which verifies the /api/jepa/stats endpoint contract, must now locate the relevant source across multiple files in that package.", "beforeProse": "Previously, the test read the entire backend source from a single file at ROOT / \"qdrant_proxy_final.py\" using read_text(). This gave a single string containing all backend logic, including the stats route and handler.", "afterProse": "Now the test globs all .py files inside the qdrant_proxy_final/ directory, reads each one, and joins them with newlines. The resulting string is searched for the same contract assertions — the test logic is unchanged, only the source aggregation strategy differs."}}, {"hunkHeader": "@@ -50,7 +50,7 @@ def test_jepa_stats_endpoint_contract_declared():", "diff": "@@ -50,7 +50,7 @@ def test_jepa_stats_endpoint_contract_declared():\n \n def test_jepa_status_card_embedded_dashboard_wiring():\n     # The live dashboard served on :18787 is make_dashboard() in qdrant_proxy_final.py.\n-    src = (ROOT / \"qdrant_proxy_final.py\").read_text(encoding=\"utf-8\")\n+    src = \"\\n\".join(f.read_text(encoding=\"utf-8\") for f in sorted((ROOT / \"qdrant_proxy_final\").glob(\"*.py\")))\n     for needle in [\n         'id=\"jepaStatusCard\"',\n         'id=\"jepaStatusBadge\"',", "clean": "\ndef test_jepa_status_card_embedded_dashboard_wiring():\n    # The live dashboard served on :18787 is make_dashboard() in qdrant_proxy_final.py.\n    src = \"\\n\".join(f.read_text(encoding=\"utf-8\") for f in sorted((ROOT / \"qdrant_proxy_final\").glob(\"*.py\")))\n    for needle in [\n        'id=\"jepaStatusCard\"',\n        'id=\"jepaStatusBadge\"',", "file": "tests/test_jepa_status_card.py", "id": "hunk-6", "note": {"whyNow": "Similarly, this test verifies that the embedded dashboard HTML wiring (status card elements) exists in the backend source. With the backend split into a package, the source must be reassembled from multiple files.", "beforeProse": "The test previously read a single file (qdrant_proxy_final.py) to search for dashboard HTML element IDs like jepaStatusCard and jepaStatusBadge.", "afterProse": "The test now concatenates all .py files in the qdrant_proxy_final/ package directory using a sorted glob, producing the same searchable string. All subsequent assertions about HTML element presence remain identical."}}], "briefing": "This diff adapts two test functions in test_jepa_status_card.py to accommodate a structural refactoring of the backend: the monolithic qdrant_proxy_final.py has been split into a package directory called qdrant_proxy_final/ containing multiple .py files. Both hunks apply the identical pattern — replacing a single-file read with a glob-and-join across all Python files in the new package directory.\n\nThe change is purely mechanical. The tests themselves assert the same contract strings (route declarations, function signatures, HTML element IDs) — they simply need to search across the concatenated contents of the package rather than a single file. The sorted() call ensures deterministic ordering so the tests remain stable regardless of filesystem enumeration order. This is a textbook example of updating test infrastructure to track a source-tree reorganization without altering the behavioral guarantees being tested.\n\nBoth hunks sit in different test functions but share the same motivation: the backend proxy was decomposed into a multi-file package, and every test that previously read the single file must now aggregate the package's contents. The pattern is consistent and minimal, touching only the source-reading line while leaving all assertions intact.", "srQuizzes": [{"id": "tests-point-at-qdrant-proxy-package-02_f4_b1-q1", "afterStepId": "hunk-5", "spiralFrom": "", "q": "Why does the test use sorted() when globbing the package directory?", "options": ["To ensure deterministic ordering of file contents for reproducible test assertions", "To sort the assertions alphabetically before comparing them", "To filter out test files from the glob results", "To limit the number of files read to a fixed count"], "answer": 0, "explain": "sorted() guarantees a stable, deterministic order when reading multiple files. Without it, filesystem enumeration order could vary between runs, potentially causing flaky assertions if the concatenated source string matters for substring matching.", "ref": "hunk-5"}, {"id": "tests-point-at-qdrant-proxy-package-02_f4_b1-q2", "afterStepId": "hunk-6", "spiralFrom": "", "q": "What is the key difference between the old and new source-reading approach in these tests?", "options": ["The old approach used a single file; the new approach globs and joins multiple files from a package directory", "The old approach used binary mode; the new approach uses UTF-8", "The old approach searched for HTML; the new approach searches for Python", "The old approach used regex; the new approach uses plain string matching"], "answer": 0, "explain": "The refactoring moved the backend from a single monolithic file into a package directory. Both hunks replace the single-file read with a glob across all .py files in that directory, joined into one string. The assertions themselves are unchanged.", "ref": "hunk-6"}]}, {"file": "tests/test_ontorank.py", "hunks": [{"hunkHeader": "@@ -4,13 +4,11 @@ from pathlib import Path", "diff": "@@ -4,13 +4,11 @@ from pathlib import Path\n \n import pytest\n \n-PROXY_PATH = Path(__file__).resolve().parent.parent / \"qdrant_proxy_final.py\"\n+PROXY_PATH = Path(__file__).resolve().parent.parent / \"qdrant_proxy_final\" / \"legacy.py\"\n \n \n def _load_proxy():\n-    spec = importlib.util.spec_from_file_location(\"qdrant_proxy_final\", PROXY_PATH)\n-    mod = importlib.util.module_from_spec(spec)\n-    spec.loader.exec_module(mod)\n+    import qdrant_proxy_final.legacy as mod\n     return mod\n \n ", "clean": "\nimport pytest\n\nPROXY_PATH = Path(__file__).resolve().parent.parent / \"qdrant_proxy_final\" / \"legacy.py\"\n\n\ndef _load_proxy():\n    import qdrant_proxy_final.legacy as mod\n    return mod\n\n", "file": "tests/test_ontorank.py", "id": "hunk-7", "note": {"whyNow": "The proxy module was restructured from a standalone file into a package. The test's import path and loading mechanism must be updated to match the new package layout.", "beforeProse": "The test defined `PROXY_PATH` pointing to a top-level `qdrant_proxy_final.py` file and used `importlib.util.spec_from_file_location` to manually create a module spec, instantiate a module object, and execute it — a three-step dynamic loading process.", "afterProse": "The test now points `PROXY_PATH` to `qdrant_proxy_final/legacy.py` inside the package directory. The `_load_proxy()` helper is reduced to a single `import qdrant_proxy_final.legacy as mod` statement, leveraging Python's standard import machinery since the module is now part of an installed package."}}], "briefing": "This hunk updates the test module's import mechanism to align with a refactoring that moved the proxy code from a single flat file (`qdrant_proxy_final.py`) into a package structure. The `PROXY_PATH` constant is updated to point to `qdrant_proxy_final/legacy.py` inside the package directory, and the `_load_proxy()` helper is simplified from a manual `importlib` dance (creating a spec, loading a module from spec, executing it) to a straightforward `import` statement.\n\nThe before-state used `importlib.util.spec_from_file_location` to dynamically load a module by file path — a pattern necessary when the module lives outside the normal import search path. After the refactoring, `qdrant_proxy_final` is a proper Python package, so the standard `import` mechanism works directly. This eliminates three lines of boilerplate and replaces them with a single, idiomatic import.\n\nThis change is purely mechanical: the test logic and assertions remain untouched. The only thing that changes is how the module under test is located and loaded.", "srQuizzes": [{"id": "tests-point-at-qdrant-proxy-package-02_f5_b1-q1", "afterStepId": "hunk-7", "spiralFrom": "", "q": "Why was the importlib-based loading in _load_proxy() replaced with a plain import statement?", "options": ["Because the module was moved into a proper Python package, making standard import possible", "Because importlib was deprecated in Python 3.12", "Because the test framework requires all imports to be static", "Because the module was rewritten in a different language"], "answer": 0, "explain": "The refactoring restructured qdrant_proxy_final from a single file into a package. Once it's a proper package on the import path, the standard `import` statement works, eliminating the need for manual spec creation and module execution via importlib.", "ref": "hunk-7"}]}, {"file": "tests/test_proxy_core.py", "hunks": [{"hunkHeader": "@@ -309,7 +309,7 @@ class TestDirectImageDashboard:", "diff": "@@ -309,7 +309,7 @@ class TestDirectImageDashboard:\n         assert \"without the chat LLM\" in html\n \n     def test_direct_image_uses_generations_endpoint_without_chat_routes(self):\n-        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final.py\"\n+        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n         text = source.read_text(encoding=\"utf-8\")\n         start = text.index(\"async function sendDirectImage(text)\")\n         end = text.index(\"async function sendMessage(taskIdOverride)\", start)", "clean": "        assert \"without the chat LLM\" in html\n\n    def test_direct_image_uses_generations_endpoint_without_chat_routes(self):\n        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n        text = source.read_text(encoding=\"utf-8\")\n        start = text.index(\"async function sendDirectImage(text)\")\n        end = text.index(\"async function sendMessage(taskIdOverride)\", start)", "file": "tests/test_proxy_core.py", "id": "hunk-8", "note": {"whyNow": "The source file for dashboard HTML generation has moved from the monolithic qdrant_proxy_final.py into the qdrant_proxy_final package's pages.py module. This test must follow.", "beforeProse": "The test resolved the source path to the top-level qdrant_proxy_final.py file, then read it to extract and assert on the sendDirectImage JavaScript function body.", "afterProse": "The path now points to qdrant_proxy_final/pages.py, reflecting the package decomposition. The rest of the test logic — locating the function boundaries and asserting endpoint correctness — is unchanged."}}, {"hunkHeader": "@@ -324,7 +324,7 @@ class TestDirectImageDashboard:", "diff": "@@ -324,7 +324,7 @@ class TestDirectImageDashboard:\n         assert \"/api/agent\" not in body\n \n     def test_send_message_dispatches_direct_image_before_model_validation(self):\n-        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final.py\"\n+        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n         text = source.read_text(encoding=\"utf-8\")\n         start = text.index(\"async function sendMessage(taskIdOverride)\")\n         end = text.index(\"// ── Embed Settings Modal\", start)", "clean": "        assert \"/api/agent\" not in body\n\n    def test_send_message_dispatches_direct_image_before_model_validation(self):\n        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n        text = source.read_text(encoding=\"utf-8\")\n        start = text.index(\"async function sendMessage(taskIdOverride)\")\n        end = text.index(\"// ── Embed Settings Modal\", start)", "file": "tests/test_proxy_core.py", "id": "hunk-9", "note": {"whyNow": "Same package migration: the sendMessage JavaScript function now lives in pages.py rather than the monolith.", "beforeProse": "The test read qdrant_proxy_final.py to verify that sendMessage dispatches direct-image handling before model validation.", "afterProse": "The path is updated to qdrant_proxy_final/pages.py. The assertion logic (checking that the dispatch index precedes the validation index) remains identical."}}, {"hunkHeader": "@@ -335,7 +335,7 @@ class TestDirectImageDashboard:", "diff": "@@ -335,7 +335,7 @@ class TestDirectImageDashboard:\n         assert dispatch < validation\n \n     def test_direct_image_password_is_stored_as_64_bit_hash(self):\n-        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final.py\"\n+        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n         text = source.read_text(encoding=\"utf-8\")\n \n         match = re.search(", "clean": "        assert dispatch < validation\n\n    def test_direct_image_password_is_stored_as_64_bit_hash(self):\n        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n        text = source.read_text(encoding=\"utf-8\")\n\n        match = re.search(", "file": "tests/test_proxy_core.py", "id": "hunk-10", "note": {"whyNow": "The password-hashing test also needs to locate the correct source file after the refactor.", "beforeProse": "The test used a regex search against qdrant_proxy_final.py to confirm the direct-image password is stored as a 64-bit hash.", "afterProse": "The path now resolves to qdrant_proxy_final/pages.py. The regex pattern and subsequent assertions about the hash implementation are untouched."}}, {"hunkHeader": "@@ -352,7 +352,7 @@ class TestDirectImageDashboard:", "diff": "@@ -352,7 +352,7 @@ class TestDirectImageDashboard:\n         assert \"pickle\" not in text\n \n     def test_direct_image_unlock_is_session_only(self):\n-        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final.py\"\n+        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n         text = source.read_text(encoding=\"utf-8\")\n \n         assert \"sessionStorage.getItem('cc_directImageUnlocked')\" in text", "clean": "        assert \"pickle\" not in text\n\n    def test_direct_image_unlock_is_session_only(self):\n        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n        text = source.read_text(encoding=\"utf-8\")\n\n        assert \"sessionStorage.getItem('cc_directImageUnlocked')\" in text", "file": "tests/test_proxy_core.py", "id": "hunk-11", "note": {"whyNow": "The session-only unlock test completes the set of path updates needed for the TestDirectImageDashboard class.", "beforeProse": "The test asserted that sessionStorage is used for the direct-image unlock flag by reading qdrant_proxy_final.py.", "afterProse": "The path now points to qdrant_proxy_final/pages.py. The assertion that sessionStorage.getItem('cc_directImageUnlocked') appears in the source text is unchanged."}}, {"hunkHeader": "@@ -362,7 +362,7 @@ class TestDirectImageDashboard:", "diff": "@@ -362,7 +362,7 @@ class TestDirectImageDashboard:\n         assert \"setChk('directImageChk', 'cc_directImage')\" not in text\n \n     def test_direct_send_checks_unlock_state(self):\n-        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final.py\"\n+        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n         text = source.read_text(encoding=\"utf-8\")\n         start = text.index(\"async function sendDirectImage(text)\")\n         end = text.index(\"async function sendMessage(taskIdOverride)\", start)", "clean": "        assert \"setChk('directImageChk', 'cc_directImage')\" not in text\n\n    def test_direct_send_checks_unlock_state(self):\n        source = Path(__file__).resolve().parents[1] / \"qdrant_proxy_final\" / \"pages.py\"\n        text = source.read_text(encoding=\"utf-8\")\n        start = text.index(\"async function sendDirectImage(text)\")\n        end = text.index(\"async function sendMessage(taskIdOverride)\", start)", "file": "tests/test_proxy_core.py", "id": "hunk-12", "note": {"whyNow": "The project reorganized `qdrant_proxy_final.py` into a package directory `qdrant_proxy_final/`, so every test that resolves a source path by filename must be updated to point at the new module location.", "beforeProse": "The test resolves the source file by joining the grandparent of the test file with the monolithic filename `qdrant_proxy_final.py`. This path was valid when the proxy logic lived in a single file.", "afterProse": "The resolved path now points into the `qdrant_proxy_final` package, specifically `pages.py`. The rest of the test—reading the file, locating the `sendDirectImage` function, and asserting on its contents—remains unchanged, confirming the JavaScript payload was not altered by the restructuring."}}], "briefing": "These four hunks in tests/test_proxy_core.py perform a mechanical but important path migration: every test in the TestDirectImageDashboard class that previously resolved its source file to the monolithic qdrant_proxy_final.py now points to qdrant_proxy_final/pages.py. This reflects a broader refactoring where the single-file proxy has been decomposed into a package, and the HTML/JavaScript dashboard generation logic has been extracted into a dedicated pages.py module.\n\nThe change is identical across all four hunks — a one-line substitution of the Path expression — but it touches four distinct test methods: test_direct_image_uses_generations_endpoint_without_chat_routes, test_send_message_dispatches_direct_image_before_model_validation, test_direct_image_password_is_stored_as_64_bit_hash, and test_direct_image_unlock_is_session_only. Each test reads the source file as text and performs string-level assertions about the embedded JavaScript. By updating the path, the tests continue to validate the same invariants (correct API endpoints, correct dispatch ordering, correct password hashing, session-only unlock) against the new module location.\n\nThis kind of coordinated path update is typical when a project undergoes a structural refactor. The tests themselves are not changing their logic or assertions — they are simply following the source code to its new home. The uniformity across all four hunks makes this a straightforward review: if the package structure is correct, all four tests will pass; if pages.py doesn't exist or doesn't contain the expected JavaScript, all four will fail.", "srQuizzes": [{"id": "tests-point-at-qdrant-proxy-package-02_f6_b1-q1", "afterStepId": "hunk-8", "spiralFrom": "", "q": "Why was the Path expression in test_direct_image_uses_generations_endpoint_without_chat_routes changed from qdrant_proxy_final.py to qdrant_proxy_final/pages.py?", "options": ["The test was rewritten to use a different assertion library", "The source file was decomposed into a package and the dashboard logic moved to pages.py", "The test now reads a compiled/minified version of the source", "The test was changed to skip the file read entirely"], "answer": 1, "explain": "The project refactored the monolithic qdrant_proxy_final.py into a package directory. The HTML/JavaScript generation logic was extracted into pages.py, so the test's Path expression was updated to point to the new location.", "ref": "hunk-8"}, {"id": "tests-point-at-qdrant-proxy-package-02_f6_b1-q2", "afterStepId": "hunk-11", "spiralFrom": "q1", "q": "Across all four hunks (8–11), what aspect of the tests changed?", "options": ["The assertions about the JavaScript behavior were strengthened", "New test methods were added", "Only the source file path was updated; no test logic changed", "The tests were converted from unit tests to integration tests"], "answer": 2, "explain": "All four hunks contain exactly the same one-line change: updating the Path expression from the monolith to pages.py. The assertion logic, regex patterns, and string checks remain identical.", "ref": "hunk-11"}, {"id": "tests-point-at-qdrant-proxy-package-02_f6_b2-q1", "afterStepId": "hunk-12", "spiralFrom": "", "q": "Why did the test path change from `qdrant_proxy_final.py` to `qdrant_proxy_final/pages.py`?", "options": ["The test was rewritten to use a different assertion library.", "The proxy source was refactored from a single file into a package, and the test needed to follow the new module location.", "The file was renamed to remove the `_final` suffix.", "The test now reads a test fixture rather than production source."], "answer": 1, "explain": "The single-file `qdrant_proxy_final.py` was split into a package directory. The test's path resolution was updated to point at `pages.py` inside that package so it continues to locate the correct source.", "ref": "hunk-12"}]}], "finalQuiz": [{"q": "In test_context_mode_doctor.py, why was `inspect.getsource(qp)` changed to `inspect.getsource(qp._legacy)`?", "options": ["Because the `qp` object is now a package whose main entry-point source lives on the `_legacy` attribute, so calling `inspect.getsource(qp)` would fail or return the wrong source.", "Because `inspect.getsource` was deprecated in favor of a new API on the `_legacy` submodule.", "Because the `--doctor` flag was moved into a separate file called `_legacy.py` outside the package.", "Because `qp` was renamed to `qp._legacy` to follow PEP 8 naming conventions."], "answer": 0, "explain": "The refactor turned `qdrant_proxy_final` from a single module into a package. The `qp` object no longer has a single source file that `inspect.getsource` can resolve directly. The actual main entry-point source now lives on `qp._legacy`, so the test must follow that reference to get the correct source text for its assertions about the `--doctor` CLI flag.", "ref": "tests/test_context_mode_doctor.py, hunk-1"}, {"q": "In test_count_tokens.py, what is the purpose of the two `importlib.reload` calls, and why was each one changed?", "options": ["The first reload ensures the module is fresh before assertions; the second reload at the end of the class resets state. Both were changed from reloading `qdrant_proxy_final` to reloading `qdrant_proxy_final.legacy` because the token-counting implementation now lives in the `legacy` submodule.", "The first reload imports the module for the first time; the second reload unloads it. Both were changed to target `legacy` because the package `__init__.py` was deleted.", "The first reload is for the test setup; the second is for teardown. Both were changed to `legacy` because the test was rewritten to use pytest fixtures.", "The first reload was changed to `legacy`; the second was removed entirely because reloading is no longer needed after the refactor."], "answer": 0, "explain": "Both reload calls were updated identically: from `importlib.reload(qdrant_proxy_final)` to `import qdrant_proxy_final.legacy as _qpl; importlib.reload(_qpl)`. The token-counting implementation (`count_tokens`, `TOKEN_METHOD`) was relocated into the `legacy` submodule during the package refactor, so reloading the top-level package alone would not exercise the current code. Both the setup and teardown reloads must target `legacy` to stay correct.", "ref": "tests/test_count_tokens.py, hunk-2 and hunk-3"}, {"q": "In test_jepa_status_card.py, how does the updated source-reading approach differ from the original, and why was this change necessary?", "options": ["The original read a single file `qdrant_proxy_final.py`; the updated version joins the text of all `.py` files in the `qdrant_proxy_final/` package directory using `glob('*.py')`. This was necessary because the backend was split into a package, so the endpoint contract and dashboard HTML wiring are now spread across multiple files.", "The original used `importlib` to load the module; the updated version reads the file directly. This was done for performance reasons.", "The original read `qdrant_proxy_final.py`; the updated version reads only `qdrant_proxy_final/legacy.py`. This was done because all source code was moved to `legacy.py`.", "The original read the file with `Path.read_text()`; the updated version uses `open()` with a different encoding. This was done to fix a Unicode decoding error."], "answer": 0, "explain": "The original code read a single monolithic file: `(ROOT / 'qdrant_proxy_final.py').read_text(...)`. The updated code reassembles the source from all Python files in the package: `'\\n'.join(f.read_text(...) for f in sorted((ROOT / 'qdrant_proxy_final').glob('*.py')))`. This was necessary because the backend was refactored from a single file into a package directory, so the strings being asserted (like the `/api/jepa/stats` route and dashboard HTML element IDs) could now reside in any file within the package.", "ref": "tests/test_jepa_status_card.py, hunk-5 and hunk-6"}, {"q": "In test_proxy_core.py's `TestDirectImageDashboard` class, what specific file path was substituted for `qdrant_proxy_final.py`, and what does this tell you about where the dashboard JavaScript lives after the refactor?", "options": ["The path was changed to `qdrant_proxy_final / 'pages.py'`, indicating that the dashboard HTML/JavaScript generation (including `sendDirectImage`, `sendMessage`, password hashing, and session-only unlock logic) was extracted into a dedicated `pages.py` module within the package.", "The path was changed to `qdrant_proxy_final / 'legacy.py'`, indicating all code was consolidated into a single legacy module.", "The path was changed to `qdrant_proxy_final / '__init__.py'`, indicating the package init file contains all the dashboard code.", "The path was changed to a glob pattern that reads all `.py` files in the package directory."], "answer": 0, "explain": "All six source-path references in `TestDirectImageDashboard` were changed from `qdrant_proxy_final.py` to `qdrant_proxy_final / 'pages.py'`. This reveals that the dashboard-related JavaScript functions (`sendDirectImage`, `sendMessage`) and associated HTML generation logic were specifically placed in `pages.py` within the new package structure, rather than being spread across multiple files or consolidated into `legacy.py`.", "ref": "tests/test_proxy_core.py, hunk-8 through hunk-11"}, {"q": "Across all six test files in this commit, which two distinct module-loading strategies were used to replace the original `importlib.util.spec_from_file_location` approach for loading `qdrant_proxy_final`?", "options": ["Some tests switched to a direct `import qdrant_proxy_final.legacy as mod` statement, while others switched to reading all `.py` files in the package directory via `glob('*.py')` and joining their text. The former is used where the module object is needed for attribute access; the latter where only source text is needed for string assertions.", "Some tests switched to `importlib.reload(qdrant_proxy_final)` while others used `importlib.reload(qdrant_proxy_final.legacy)`. Both approaches were used interchangeably.", "Some tests switched to `import qdrant_proxy_final` while others used `from qdrant_proxy_final import *`. The difference was based on whether the test needed private symbols.", "All six tests used the exact same replacement strategy: `import qdrant_proxy_final.legacy as mod`."], "answer": 0, "explain": "Two strategies were used: (1) A direct import statement `import qdrant_proxy_final.legacy as mod` (used in test_embed_config_api.py and test_ontorank.py) where the test needs the module object for attribute access or function calls. (2) A glob-based source reassembly `'\\n'.join(f.read_text(...) for f in sorted((ROOT / 'qdrant_proxy_final').glob('*.py')))` (used in test_jepa_status_card.py) where the test only needs the combined source text for string containment assertions. The `spec_from_file_location` boilerplate was eliminated in both cases.", "ref": "tests/test_embed_config_api.py, tests/test_ontorank.py, tests/test_jepa_status_card.py, hunk-4, hunk-7, hunk-12"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::tests-point-at-qdrant-proxy-package';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+const sidebarEl = document.getElementById('sidebar');
+const hudHideBtn = document.getElementById('hudHideBtn');
+const hudShowBtn = document.getElementById('hudShowBtn');
+
+function setSidebarHidden(hidden) {
+  sidebarEl.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('sidebar-collapsed', hidden);
+
+  // Re-measure the 3D viewport when the stage width changes
+  if (threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+
+hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
+hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
+
+// --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
+const backTutorialsBtn = document.getElementById('backTutorialsBtn');
+if (backTutorialsBtn) {
+  try {
+    const backParam = new URLSearchParams(window.location.search).get('back');
+    if (backParam) {
+      const u = new URL(backParam);
+      if (u.protocol === 'https:' && u.hostname === 'stevokeano.github.io') {
+        backTutorialsBtn.href = u.href;
+      }
+    }
+  } catch (_) {}
+  backTutorialsBtn.addEventListener('click', (e) => {
+    if (backTutorialsBtn.getAttribute('href') !== 'tutorials.html') return;
+    try {
+      if (document.referrer && new URL(document.referrer).href !== window.location.href && window.history.length > 1) {
+        e.preventDefault();
+        window.history.back();
+      }
+    } catch (_) {}
+  });
+}
+
+// --- 3D viewport hide/show toggle ---
+const threeToggleBtn = document.getElementById('threeToggleBtn');
+let threeHidden = false;
+function setThreeHidden(hidden) {
+  threeHidden = hidden;
+  if (threeHost) threeHost.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('three-collapsed', hidden);
+  if (threeToggleBtn) {
+    threeToggleBtn.textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    threeToggleBtn.setAttribute('aria-pressed', String(!hidden));
+  }
+  if (!hidden && threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+if (threeToggleBtn) threeToggleBtn.addEventListener('click', () => setThreeHidden(!threeHidden));
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { ...prev, box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function _fmtSrTs(ms) {
+  try { return new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch (_) { return String(ms); }
+}
+function saveSrAnswer(card, idx) {
+  const prev = srState[card.id] || { box: 0, reps: 0 };
+  srState[card.id] = { ...prev, lastAnswer: idx, answeredAt: Date.now() };
+  saveSr();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const _savedSr = srState[card.id] || {};
+  if (_savedSr.answeredAt) { el.title = `Answered: ${_fmtSrTs(_savedSr.answeredAt)}`; }
+  el.addEventListener('click', (ev) => {
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const idx = btns.indexOf(ev.target.closest('button'));
+    if (idx < 0 || idx >= (card.options || []).length) return;
+    saveSrAnswer(card, idx);
+    const tsLabel = `Answered: ${_fmtSrTs(srState[card.id].answeredAt)}`;
+    el.title = tsLabel;
+    btns.forEach((b, bi) => {
+      b.classList.toggle('quiz-answered-saved', bi === idx);
+      if (bi === idx) b.title = tsLabel; else b.removeAttribute('title');
+    });
+  }, true);
+  setTimeout(() => {
+    const s = srState[card.id];
+    if (!s || s.lastAnswer == null) return;
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const b = btns[s.lastAnswer];
+    if (b) {
+      b.classList.add('quiz-answered-saved');
+      if (s.answeredAt) b.title = `Answered: ${_fmtSrTs(s.answeredAt)}`;
+    }
+  }, 0);
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || 'd1bd6c1';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      // HUD removed: Architecture Overview (H = sum h_i)
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); if (trayToggleBtn) trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+if (trayToggleBtn) trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
