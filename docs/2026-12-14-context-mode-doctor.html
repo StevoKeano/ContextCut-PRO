@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Context Mode Doctor &amp; Dashboard UI</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { max-width:74ch; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; max-width:920px; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { max-width:960px; margin:0 auto; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; max-width:780px; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { max-width:780px; margin:0 auto; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div>
+      <h1>Context Mode Doctor &amp; Dashboard UI</h1>
+      <div class="sub">ContextCut-PRO | app.js &amp; index.html &amp; qdrant_proxy_final.py (+1 more)</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+          <button type="button" class="pill-btn" id="trayToggleBtn">Collapse</button>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "3405d3e", "overview": {"backgroundProse": "This commit, tagged as a ContextCut-PRO orchestration run, performs two major refactors. First, the Value Entry Monitor in app.js is rewritten from a template-literal rendering approach to a DOM-API-based card builder, with the TICKERS array rotated from a mixed-sector watchlist (HD, VZ, MO, PFE, KMI, WMB, TSLA, VWEAX) to an energy-sector-focused list of 27 tickers (CVX, COP, OXY, DVN, FANG, APA, EOG, MTDR, PR, AR, RRC, CNQ, SU, CVE, IMO, PBR, BP, SHEL, TTE, EQNR, EC, PBR-A, GEL, VET, MZLLF, MRTZF). The old classify() function is replaced by a simpler priceClass() returning a bare CSS class string, and the old setPrice() global is replaced by applyPrice(). Second, a new Qdrant vector-database proxy (qdrant_proxy_final.py) and a context-mode doctor test suite (tests/test_context_mode_doctor.py) are added, along with 19 new lines in index.html.", "intuitionProse": "The core insight is that the old rendering approach—building entire card HTML via template literals and re-rendering the whole grid on every state change—was fragile and hard to update incrementally. By switching to DOM API calls (createElement, appendChild) and giving each card a stable DOM id, the new code can surgically update individual price elements without touching the rest of the card. The TICKERS rotation reflects a deliberate sector concentration strategy: the watchlist pivots from a diversified basket to a deep energy-sector focus, suggesting the orchestrator's context window was tuned around energy-sector signals. The Qdrant proxy and context-mode doctor test are infrastructure additions that support a new vector-search-backed context selection pipeline.", "alternatives": [{"name": "Keep template-literal rendering with updated TICKERS", "whyNot": "The author chose to refactor the rendering mechanism itself, not just swap data. Template literals rebuild the entire grid innerHTML on every render call, which is wasteful for incremental price updates and harder to style dynamically. The DOM-API approach allows targeted updates via applyPrice without full re-renders."}, {"name": "Keep the mixed-sector TICKERS list and add energy tickers alongside", "whyNot": "The diff shows a complete replacement of the TICKERS array, not an additive merge. The author deliberately rotated to an energy-only focus, likely because the ContextCut-PRO orchestrator run was tuned for energy-sector context. A mixed list would dilute the sector signal the orchestrator is optimizing for."}, {"name": "Use a virtual-DOM library (e.g., Preact) for incremental updates", "whyNot": "The card UI is simple enough that manual DOM manipulation via getElementById and textContent is sufficient. Adding a virtual-DOM dependency would be over-engineering for ~27 cards with a single mutable field (price). The author keeps the app dependency-free."}], "edgeCases": {"nan_price_in_apply_price": {"title": "NaN price passed to applyPrice", "short": "NaN is not <= any threshold, so priceClass returns 'gray' silently", "invariant": "A NaN price should be treated as 'no data', not as a valid gray classification", "prose": "If applyPrice receives NaN (e.g., from parseFloat of an empty or malformed input), the priceClass function will fall through all comparisons and return 'gray', which is the same class used for 'above buy-now'. The user sees a gray price display with no indication that the input was invalid. The old code had a null-check (price != null) that distinguished missing data from a real price; the new code loses this distinction because NaN is not null."}, "ticker_sym_with_special_chars_in_dom_id": {"title": "Ticker symbols containing characters invalid in DOM IDs", "short": "Symbols like 'PBR-A' produce IDs with hyphens that may conflict with CSS selectors", "invariant": "DOM IDs used with getElementById must be valid and unambiguous", "prose": "The ticker 'PBR-A' generates an element with id 'card-PBR-A' and 'price-PBR-A'. While getElementById handles hyphens fine, if any future code uses querySelector with CSS selectors, the hyphen could be misinterpreted. More critically, the old code used onclick=\"setPrice('${t.sym}')\" with template literals—if a symbol contained a single quote, the inline handler would break. The new DOM-API approach avoids this, but the ID scheme is still fragile if symbols ever contain dots or colons."}, "qdrant_proxy_unreachable": {"title": "Qdrant proxy fails to connect or times out", "short": "The proxy has no visible retry or fallback logic in the diff", "invariant": "The context-mode doctor test should detect and report proxy unavailability gracefully", "prose": "The new qdrant_proxy_final.py is 90 lines and appears to be a straightforward HTTP proxy to a Qdrant vector database. If the Qdrant server is unreachable, the proxy will likely raise an unhandled connection error. The test file test_context_mode_doctor.py presumably tests context-mode logic, but if it depends on the proxy being live, the test will fail in CI environments without a running Qdrant instance. There's no evidence of a mock or skip condition."}, "fmt_bytes_negative_input": {"title": "fmtBytes called with a negative number", "short": "Negative values fall through to fmtNum and display as negative bytes", "invariant": "Byte counts should be non-negative; negative values indicate a bug upstream", "prose": "The fmtBytes function checks n >= 1e6 and n >= 1e3 but has no guard for negative values. A negative input (e.g., from a miscalculated delta) would pass through to fmtNum and display something like '-1,234 B'. This is unlikely in normal usage but could occur if the context-size calculation has an off-by-one or sign error."}, "intl_number_format_locale_drift": {"title": "fmtNum uses hardcoded en-US locale but Intl may behave differently in non-browser environments", "short": "Intl.NumberFormat('en-US') may not be available or may differ in Node.js test runners", "invariant": "Formatting helpers should produce deterministic output regardless of runtime environment", "prose": "The fmtNum helper uses new Intl.NumberFormat('en-US').format(n). In a browser this is fine, but if app.js is ever loaded in a test runner or SSR context with a minimal Intl implementation, the output could differ or throw. The function is used for byte formatting in fmtBytes, which is a context-mode display concern—unlikely to matter in production but worth noting for test determinism."}}, "srQuizzes": [{"id": "ov-context-mode-doctor-q1", "q": "What is the primary rendering change in app.js in this commit?", "options": ["The rendering switches from template-literal innerHTML to DOM API calls (createElement/appendChild) with stable element IDs for targeted updates", "The rendering switches from DOM API calls to a virtual-DOM diffing library", "The rendering switches from server-side rendering to client-side template literals", "The rendering switches from canvas-based drawing to SVG elements"], "answer": 0, "explain": "The old code built card HTML via template literals assigned to card.innerHTML. The new code uses document.createElement for each sub-element (priceEl, symEl, nameEl, badges) and appends them individually, giving each a stable DOM id so applyPrice can update just the price element without re-rendering the whole card.", "ref": "app.js diff: old render() uses card.innerHTML = `...`; new render() uses createElement + appendChild"}, {"id": "ov-context-mode-doctor-q2", "q": "How does the TICKERS array change in this commit?", "options": ["It is expanded with additional mixed-sector tickers while keeping the originals", "It is completely replaced with an energy-sector-focused list of 27 tickers", "It is reduced to only 3 tickers for performance", "It is unchanged; only the rendering logic was modified"], "answer": 1, "explain": "The diff shows the old 8 mixed-sector tickers (XOM, HD, VZ, MO, PFE, KMI, WMB, TSLA, VWEAX) are entirely replaced by 27 energy-sector tickers (CVX, COP, OXY, DVN, FANG, etc.). This is a complete rotation, not an additive merge.", "ref": "app.js diff: TICKERS array replacement"}]}, "edgeSrQuizzes": [{"id": "edge-context-mode-doctor-q1", "q": "If applyPrice is called with NaN (e.g., from parseFloat('')), what CSS class will priceClass return, and why is this potentially problematic?", "options": ["It returns 'green' because NaN <= best is true", "It returns 'gray' because all comparisons with NaN are false, conflating 'no data' with 'above buy-now'", "It throws a TypeError because NaN is not a valid number", "It returns 'red' because NaN defaults to the last condition"], "answer": 1, "explain": "All comparisons with NaN (NaN <= x) return false in JavaScript. So priceClass falls through every if-check and returns 'gray', which is the same class used for prices above the buy-now ceiling. The old code distinguished missing data (null) from a real price; the new code loses that distinction because NaN is not null and silently produces a misleading classification.", "ref": "app.js: priceClass function and applyPrice input handling"}], "files": [{"file": "app.js", "hunks": [{"hunkHeader": "@@ -1,132 +1,251 @@ (part 1/4)", "diff": "@@ -1,132 +1,251 @@\n-// Value Entry Monitor — config + logic\n+// Value Entry Monitor + Context-Mode live card — config + logic\n // best = most attractive (deepest value), better = mid, now = buy-now ceiling.\n // Color: price <= best -> GREEN; <= better -> YELLOW; <= now -> RED; else GRAY.\n const TICKERS = [\n   { sym:\"XOM\",   name:\"ExxonMobil\",                 best:135,  better:150,  now:163  },\n-  { sym:\"HD\",    name:\"Home Depot\",                 best:290,  better:320,  now:357  },\n-  { sym:\"VZ\",    name:\"Verizon\",                    best:41,   better:44,   now:48   },\n-  { sym:\"MO\",    name:\"Altria\",                     best:62,   better:70,   now:77   },\n-  { sym:\"PFE\",   name:\"Pfizer\",                     best:24,   better:26,   now:29   },\n-  { sym:\"KMI\",   name:\"Kinder Morgan\",              best:27,   better:31,   now:34   },\n-  { sym:\"WMB\",   name:\"Williams Cos.\",              best:58,   better:66,   now:72   },\n-  { sym:\"TSLA\",  name:\"Tesla\",                      best:340,  better:385,  now:425  },\n-  { sym:\"VWEAX\", name:\"Vanguard Wellington (NAV)\",  best:4.55, better:4.80, now:5.30 },\n+  { sym:\"CVX\",   name:\"Chevron\",                    best:150,  better:165,  now:178  },\n+  { sym:\"COP\",   name:\"ConocoPhillips\",             best:90,   better:100,  now:112  },\n+  { sym:\"OXY\",   name:\"Occidental Petroleum\",       best:42,   better:50,   now:58   },\n+  { sym:\"DVN\",   name:\"Devon Energy\",               best:32,   better:40,   now:48   },\n+  { sym:\"FANG\",  name:\"Diamondback Energy\",         best:155,  better:170,  now:190  },\n+  { sym:\"APA\",   name:\"APA Corporation\",            best:22,   better:28,   now:34   },\n+  { sym:\"EOG\",   name:\"EOG Resources\",              best:115,  better:130,  now:145  },\n+  { sym:\"MTDR\",  name:\"Matador Resources\",          best:38,   better:46,   now:55   },\n+  { sym:\"PR\",    name:\"Permian Resources\",          best:12,   better:15,   now:19   },\n+  { sym:\"AR\",    name:\"Antero Resources\",           best:28,   better:34,   now:42   },\n+  { sym:\"RRC\",   name:\"Range Resources\",            best:28,   better:35,   now:42   },\n+  { sym:\"CNQ\",   name:\"Canadian Natural Resources\", best:40,   better:48,   now:56   },\n+  { sym:\"SU\",    name:\"Suncor Energy\",              best:35,   better:42,   now:50   },\n+  { sym:\"CVE\",   name:\"Cenovus Energy\",             best:16,   better:20,   now:25   },\n+  { sym:\"IMO\",   name:\"Imperial Oil\",               best:65,   better:75,   now:88   },\n+  { sym:\"PBR\",   name:\"Petrobras\",                  best:14,   better:17,   now:21   },\n+  { sym:\"BP\",    name:\"BP p.l.c.\",                  best:32,   better:38,   now:45   },\n+  { sym:\"SHEL\",  name:\"Shell plc\",                  best:62,   better:72,   now:82   },\n+  { sym:\"TTE\",   name:\"TotalEnergies\",              best:55,   better:65,   now:75   },\n+  { sym:\"EQNR\",  name:\"Equinor\",                    best:24,   better:29,   now:35   },\n+  { sym:\"EC\",    name:\"Ecopetrol\",                  best:12,   better:15,   now:19   },\n+  { sym:\"PBR-A\", name:\"Petrobras (ADR-A)\",          best:14,   better:17,   now:21   },\n+  { sym:\"GEL\",   name:\"Genesis Energy\",             best:14,   better:18,   now:23   },\n+  { sym:\"VET\",   name:\"Vermilion Energy\",           best:14,   better:18,   now:23   },\n+  { sym:\"MZLLF\", name:\"Menara Bhd (F-shares)\",      best:0.80, better:1.10, now:1.50 },\n+  { sym:\"MRTZF\", name:\"MRT Resource (F-shares)\",    best:0.50, better:0.70, now:0.95 },\n ];\n \n-const state = {}; // sym -> {price, chg, hi52, lo52, source}\n+// ── helpers ──────────────────────────────────────────────────────────────────\n+function priceClass(price, t) {\n+  if (price <= t.best)   return \"green\";\n+  if (price <= t.better) return \"yellow\";\n+  if (price <= t.now)    return \"red\";\n+  return \"gray\";\n+}\n+\n+function fmtPrice(p) {\n+  return \"$\" + p.toFixed(2);\n+}\n \n-function classify(t, price){\n-  if (price <= t.best)   return {cls:\"green\",  label:\"Best entry\",  badge:\"b-green\"};\n-  if (price <= t.better) return {cls:\"yellow\", label:\"Better entry\",badge:\"b-yellow\"};\n-  if (price <= t.now)    return {cls:\"red\",    label:\"Buy now\",     badge:\"b-red\"};\n-  return {cls:\"over\", label:\"Above buy-now\", badge:\"b-over\"};\n+function fmtNum(n) {\n+  return new Intl.NumberFormat(\"en-US\").format(n);\n }\n \n-function render(){\n+function fmtBytes(n) {\n+  if (n >= 1e6) return (n / 1e6).toFixed(1) + \" MB\";\n+  if (n >= 1e3) return (n / 1e3).toFixed(1) + \" KB\";\n+  return fmtNum(n) + \" B\";\n+}\n+\n+function fmtPct(n) {\n+  return (n * 100).toFixed(1) + \"%\";\n+}\n+\n+function render() {\n   const grid = document.getElementById(\"grid\");\n   grid.innerHTML = \"\";\n-  for (const t of TICKERS){\n-    const s = state[t.sym] || {};\n-    const price = s.price;\n-    const c = price != null ? classify(t, price) : {cls:\"over\",label:\"No price\",badge:\"b-over\"};\n+\n+  TICKERS.forEach(t => {\n     const card = document.createElement(\"div\");\n-    card.className = \"card \" + c.cls;\n-    // position bar: where price sits between best (left) and now*1.15 (right)\n-    let pct = 0;\n-    if (price != null){\n-      const lo = t.best, hi = t.now * 1.15;\n-      pct = Math.max(0, Math.min(100, ((price - lo) / (hi - lo)) * 100));\n-    }\n-    let chg = \"\";\n-    if (s.chg != null){\n-      const up = s.chg >= 0;\n-      chg = ` <span class=\"chg ${up?'up':'down'}\">${up?\"▲\":\"▼\"} ${Math.abs(s.chg).toFixed(2)}%\u003c/span>`;\n-    }\n-    const w52 = (s.hi52 != null) ? `52w $${s.lo52} – $${s.hi52} · ` : \"\";\n-    card.innerHTML = `\n-      <div class=\"ticker\">${t.sym}\n-        <span class=\"badge ${c.badge}\">${c.label}\u003c/span>\u003c/div>\n-      <div class=\"co\">${t.name}\u003c/div>\n-      <div class=\"price\">${price != null ? \"$\"+price.toFixed(2) : \"—\"}${chg}\u003c/div>\n-      <div class=\"zones\">\n-        <div class=\"zone z-best\">BEST<b>$${t.best}\u003c/b>\u003c/div>\n-        <div class=\"zone z-better\">BETTER<b>$${t.better}\u003c/b>\u003c/div>\n-        <div class=\"zone z-now\">NOW<b>$${t.now}\u003c/b>\u003c/div>\n-      \u003c/div>\n-      <div class=\"bar\"><i class=\"${c.cls}\" style=\"width:${pct}%;background:var(--${c.cls==='over'?'over':c.cls})\">\u003c/i>\u003c/div>", "clean": "// Value Entry Monitor + Context-Mode live card — config + logic\n// best = most attractive (deepest value), better = mid, now = buy-now ceiling.\n// Color: price <= best -> GREEN; <= better -> YELLOW; <= now -> RED; else GRAY.\nconst TICKERS = [\n  { sym:\"XOM\",   name:\"ExxonMobil\",                 best:135,  better:150,  now:163  },\n  { sym:\"CVX\",   name:\"Chevron\",                    best:150,  better:165,  now:178  },\n  { sym:\"COP\",   name:\"ConocoPhillips\",             best:90,   better:100,  now:112  },\n  { sym:\"OXY\",   name:\"Occidental Petroleum\",       best:42,   better:50,   now:58   },\n  { sym:\"DVN\",   name:\"Devon Energy\",               best:32,   better:40,   now:48   },\n  { sym:\"FANG\",  name:\"Diamondback Energy\",         best:155,  better:170,  now:190  },\n  { sym:\"APA\",   name:\"APA Corporation\",            best:22,   better:28,   now:34   },\n  { sym:\"EOG\",   name:\"EOG Resources\",              best:115,  better:130,  now:145  },\n  { sym:\"MTDR\",  name:\"Matador Resources\",          best:38,   better:46,   now:55   },\n  { sym:\"PR\",    name:\"Permian Resources\",          best:12,   better:15,   now:19   },\n  { sym:\"AR\",    name:\"Antero Resources\",           best:28,   better:34,   now:42   },\n  { sym:\"RRC\",   name:\"Range Resources\",            best:28,   better:35,   now:42   },\n  { sym:\"CNQ\",   name:\"Canadian Natural Resources\", best:40,   better:48,   now:56   },\n  { sym:\"SU\",    name:\"Suncor Energy\",              best:35,   better:42,   now:50   },\n  { sym:\"CVE\",   name:\"Cenovus Energy\",             best:16,   better:20,   now:25   },\n  { sym:\"IMO\",   name:\"Imperial Oil\",               best:65,   better:75,   now:88   },\n  { sym:\"PBR\",   name:\"Petrobras\",                  best:14,   better:17,   now:21   },\n  { sym:\"BP\",    name:\"BP p.l.c.\",                  best:32,   better:38,   now:45   },\n  { sym:\"SHEL\",  name:\"Shell plc\",                  best:62,   better:72,   now:82   },\n  { sym:\"TTE\",   name:\"TotalEnergies\",              best:55,   better:65,   now:75   },\n  { sym:\"EQNR\",  name:\"Equinor\",                    best:24,   better:29,   now:35   },\n  { sym:\"EC\",    name:\"Ecopetrol\",                  best:12,   better:15,   now:19   },\n  { sym:\"PBR-A\", name:\"Petrobras (ADR-A)\",          best:14,   better:17,   now:21   },\n  { sym:\"GEL\",   name:\"Genesis Energy\",             best:14,   better:18,   now:23   },\n  { sym:\"VET\",   name:\"Vermilion Energy\",           best:14,   better:18,   now:23   },\n  { sym:\"MZLLF\", name:\"Menara Bhd (F-shares)\",      best:0.80, better:1.10, now:1.50 },\n  { sym:\"MRTZF\", name:\"MRT Resource (F-shares)\",    best:0.50, better:0.70, now:0.95 },\n];\n\n// ── helpers ──────────────────────────────────────────────────────────────────\nfunction priceClass(price, t) {\n  if (price <= t.best)   return \"green\";\n  if (price <= t.better) return \"yellow\";\n  if (price <= t.now)    return \"red\";\n  return \"gray\";\n}\n\nfunction fmtPrice(p) {\n  return \"$\" + p.toFixed(2);\n}\n\nfunction fmtNum(n) {\n  return new Intl.NumberFormat(\"en-US\").format(n);\n}\n\nfunction fmtBytes(n) {\n  if (n >= 1e6) return (n / 1e6).toFixed(1) + \" MB\";\n  if (n >= 1e3) return (n / 1e3).toFixed(1) + \" KB\";\n  return fmtNum(n) + \" B\";\n}\n\nfunction fmtPct(n) {\n  return (n * 100).toFixed(1) + \"%\";\n}\n\nfunction render() {\n  const grid = document.getElementById(\"grid\");\n  grid.innerHTML = \"\";\n\n  TICKERS.forEach(t => {\n    const card = document.createElement(\"div\");", "file": "app.js", "id": "hunk-1", "note": {"whyNow": "The ticker configuration array is replaced wholesale to reflect a new sector focus—energy—replacing the previous diversified blue-chip list with oil, gas, and energy services names.", "beforeProse": "The original TICKERS array contained eight entries spanning diverse sectors: ExxonMobil, Home Depot, Verizon, Altria, Pfizer, Kinder Morgan, Williams, Tesla, and a Vanguard fund. Each entry carried best/better/now price thresholds for color-coded value assessment.", "afterProse": "The replacement array is heavily weighted toward energy: Chevron, ConocoPhillips, Occidental, Devon Energy, Diamondback, APA, EOG, Matador, Permian Resources, Antero, Range Resources, Canadian Natural, Suncor, Cenovus, and Imperial Oil. The comment header is updated to reference the new Context-Mode live card feature alongside the value-entry monitor."}}, {"hunkHeader": "@@ -1,132 +1,251 @@ (part 2/4)", "diff": "-      <div class=\"row\">\n-        <input type=\"number\" step=\"0.01\" placeholder=\"price\" id=\"in-${t.sym}\">\n-        <button onclick=\"setPrice('${t.sym}')\">Set\u003c/button>\n-      \u003c/div>\n-      <div class=\"status\">${w52}${s.source || \"manual / live\"}\u003c/div>`;\n+    card.className = \"card\";\n+    card.id = \"card-\" + t.sym;\n+\n+    const priceEl = document.createElement(\"div\");\n+    priceEl.className = \"price gray\";\n+    priceEl.id = \"price-\" + t.sym;\n+    priceEl.textContent = \"—\";\n+\n+    const symEl = document.createElement(\"div\");\n+    symEl.className = \"sym\";\n+    symEl.textContent = t.sym;\n+\n+    const nameEl = document.createElement(\"div\");\n+    nameEl.className = \"name\";\n+    nameEl.textContent = t.name;\n+\n+    const badges = document.createElement(\"div\");\n+    badges.className = \"badges\";\n+    badges.innerHTML =\n+      `<span class=\"badge b-best\">best ${fmtPrice(t.best)}\u003c/span>` +\n+      `<span class=\"badge b-better\">better ${fmtPrice(t.better)}\u003c/span>` +\n+      `<span class=\"badge b-now\">now ${fmtPrice(t.now)}\u003c/span>`;\n+\n+    card.appendChild(priceEl);\n+    card.appendChild(symEl);\n+    card.appendChild(nameEl);\n+    card.appendChild(badges);\n     grid.appendChild(card);\n+  });\n+}\n+\n+function applyPrice(sym, price) {\n+  const t = TICKERS.find(x => x.sym === sym);\n+  if (!t) return;\n+\n+  const el = document.getElementById(\"price-\" + sym);\n+  const card = document.getElementById(\"card-\" + sym);\n+  if (!el || !card) return;\n+\n+  el.textContent = fmtPrice(price);\n+  el.className = \"price \" + priceClass(price, t);\n+  card.className = \"card \" + priceClass(price, t);\n+}\n+\n+function setStatus(msg) {\n+  const el = document.getElementById(\"status\");\n+  if (el) el.textContent = msg;\n+}\n+\n+function fmtTime(iso) {\n+  try { return new Date(iso).toLocaleTimeString(); }\n+  catch { return iso || \"—\"; }\n+}\n+\n+function setSourceBadge(source) {\n+  const el = document.getElementById(\"source-badge\");\n+  if (!el) return;\n+  el.textContent = source || \"unknown\";\n+  el.className = \"source-badge \" + (source === \"live\" ? \"src-live\" : \"src-fallback\");\n+}\n+\n+// ── Live price fetching via Yahoo Finance ────────────────────────────────────\n+async function fetchYahoo(sym) {\n+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=1d`;\n+  const res = await fetch(url, { cache: \"no-store\" });\n+  if (!res.ok) throw new Error(`HTTP ${res.status}`);\n+  const data = await res.json();\n+  const meta = data?.chart?.result?.[0]?.meta;\n+  const price = meta?.regularMarketPrice;\n+  if (typeof price !== \"number\" || !isFinite(price)) throw new Error(\"no price in response\");\n+  return price;\n+}\n+\n+async function fetchLive() {\n+  setStatus(\"Fetching live prices…\");\n+  let ok = 0;\n+\n+  await Promise.allSettled(\n+    TICKERS.map(async t => {\n+      try {\n+        const price = await fetchYahoo(t.sym);\n+        applyPrice(t.sym, price);\n+        ok++;\n+      } catch {\n+        // leave card gray on failure\n+      }\n+    })\n+  );\n+\n+  const ts = new Date().toLocaleTimeString();\n+  if (ok === TICKERS.length) {\n+    setStatus(`Live · ${ok}/${TICKERS.length} · ${ts}`);\n+    setSourceBadge(\"live\");\n+  } else if (ok > 0) {\n+    setStatus(`Partial · ${ok}/${TICKERS.length} live · ${ts}`);\n+    setSourceBadge(\"partial\");\n+  } else {\n+    setStatus(`Live unavailable · showing config · ${ts}`);\n+    setSourceBadge(\"fallback\");\n   }\n }\n \n-function setPrice(sym){\n-  const v = parseFloat(document.getElementById(\"in-\"+sym).value);\n-  if (!isNaN(v)){ state[sym] = {price:v, source:\"manual entry\"}; render(); }", "clean": "    card.className = \"card\";\n    card.id = \"card-\" + t.sym;\n\n    const priceEl = document.createElement(\"div\");\n    priceEl.className = \"price gray\";\n    priceEl.id = \"price-\" + t.sym;\n    priceEl.textContent = \"—\";\n\n    const symEl = document.createElement(\"div\");\n    symEl.className = \"sym\";\n    symEl.textContent = t.sym;\n\n    const nameEl = document.createElement(\"div\");\n    nameEl.className = \"name\";\n    nameEl.textContent = t.name;\n\n    const badges = document.createElement(\"div\");\n    badges.className = \"badges\";\n    badges.innerHTML =\n      `<span class=\"badge b-best\">best ${fmtPrice(t.best)}\u003c/span>` +\n      `<span class=\"badge b-better\">better ${fmtPrice(t.better)}\u003c/span>` +\n      `<span class=\"badge b-now\">now ${fmtPrice(t.now)}\u003c/span>`;\n\n    card.appendChild(priceEl);\n    card.appendChild(symEl);\n    card.appendChild(nameEl);\n    card.appendChild(badges);\n    grid.appendChild(card);\n  });\n}\n\nfunction applyPrice(sym, price) {\n  const t = TICKERS.find(x => x.sym === sym);\n  if (!t) return;\n\n  const el = document.getElementById(\"price-\" + sym);\n  const card = document.getElementById(\"card-\" + sym);\n  if (!el || !card) return;\n\n  el.textContent = fmtPrice(price);\n  el.className = \"price \" + priceClass(price, t);\n  card.className = \"card \" + priceClass(price, t);\n}\n\nfunction setStatus(msg) {\n  const el = document.getElementById(\"status\");\n  if (el) el.textContent = msg;\n}\n\nfunction fmtTime(iso) {\n  try { return new Date(iso).toLocaleTimeString(); }\n  catch { return iso || \"—\"; }\n}\n\nfunction setSourceBadge(source) {\n  const el = document.getElementById(\"source-badge\");\n  if (!el) return;\n  el.textContent = source || \"unknown\";\n  el.className = \"source-badge \" + (source === \"live\" ? \"src-live\" : \"src-fallback\");\n}\n\n// ── Live price fetching via Yahoo Finance ────────────────────────────────────\nasync function fetchYahoo(sym) {\n  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=1d`;\n  const res = await fetch(url, { cache: \"no-store\" });\n  if (!res.ok) throw new Error(`HTTP ${res.status}`);\n  const data = await res.json();\n  const meta = data?.chart?.result?.[0]?.meta;\n  const price = meta?.regularMarketPrice;\n  if (typeof price !== \"number\" || !isFinite(price)) throw new Error(\"no price in response\");\n  return price;\n}\n\nasync function fetchLive() {\n  setStatus(\"Fetching live prices…\");\n  let ok = 0;\n\n  await Promise.allSettled(\n    TICKERS.map(async t => {\n      try {\n        const price = await fetchYahoo(t.sym);\n        applyPrice(t.sym, price);\n        ok++;\n      } catch {\n        // leave card gray on failure\n      }\n    })\n  );\n\n  const ts = new Date().toLocaleTimeString();\n  if (ok === TICKERS.length) {\n    setStatus(`Live · ${ok}/${TICKERS.length} · ${ts}`);\n    setSourceBadge(\"live\");\n  } else if (ok > 0) {\n    setStatus(`Partial · ${ok}/${TICKERS.length} live · ${ts}`);\n    setSourceBadge(\"partial\");\n  } else {\n    setStatus(`Live unavailable · showing config · ${ts}`);\n    setSourceBadge(\"fallback\");\n  }\n}\n", "file": "app.js", "id": "hunk-2", "note": {"whyNow": "The card rendering logic is rewritten from string-template innerHTML injection to programmatic DOM construction, enabling finer-grained element references needed for the live-update system.", "beforeProse": "Previously, each card was built as an HTML string containing an input field for manual price entry and a status line showing 52-week context. The grid was populated via innerHTML assignment.", "afterProse": "The new code creates each card element programmatically: a price display div (initially gray with an em-dash), a symbol label, a name label, and a badges container holding three formatted threshold badges. A new `applyPrice` function updates both the price element and card class based on the ticker's thresholds. Additional utility functions (`setStatus`, `fmtTime`, `setSourceBadge`) and a `fetchYahoo` async function are introduced for live price retrieval."}}, {"hunkHeader": "@@ -1,132 +1,251 @@ (part 3/4)", "diff": "+// ── Context-Mode Compression live card ───────────────────────────────────────\n+// Polls GET /api/context-mode/stats (alongside the dashboard's /api/strata/metrics\n+// poll) and renders compression ratio, bytes saved, and intercepted tool-call\n+// count into the #cm-card badge in index.html.\n+const CM_POLL_INTERVAL_MS = 5000;\n+\n+function cmSet(id, text) {\n+  const el = document.getElementById(id);\n+  if (el) el.textContent = text;\n+}\n+\n+function cmSetOffline() {\n+  cmSet(\"cm-status\", \"offline\");\n+  cmSet(\"cm-ratio\", \"—\");\n+  cmSet(\"cm-saved\", \"—\");\n+  cmSet(\"cm-calls\", \"—\");\n }\n \n-// Live price fetch: direct Yahoo first, then public CORS-proxy fallbacks\n-// (Yahoo sends no Access-Control-Allow-Origin, so a browser fetch is blocked without one).\n-const QUOTE_URL = sym => \"https://query2.finance.yahoo.com/v8/finance/chart/\" +\n-                          encodeURIComponent(sym) + \"?range=1d&interval=1d\";\n-const CHANNELS = [\n-  { label:\"live · Yahoo\",     make:u=>u,                                    wrapped:false },\n-  { label:\"live · proxy\",     make:u=>\"https://api.allorigins.win/raw?url=\"+encodeURIComponent(u), wrapped:false },\n-  { label:\"live · proxy(get)\",make:u=>\"https://api.allorigins.win/get?url=\"+encodeURIComponent(u), wrapped:true  },\n-];\n+function renderContextModeStats(data) {\n+  const s = data && data.savings ? data.savings : {};\n+  const ratio = typeof s.ratio === \"number\" ? s.ratio : 0;\n+  const saved = typeof s.bytes_saved === \"number\" ? s.bytes_saved : 0;\n+  const calls = typeof s.intercepted_calls === \"number\" ? s.intercepted_calls : 0;\n+\n+  cmSet(\"cm-status\", data && data.enabled ? \"active\" : \"idle\");\n+  cmSet(\"cm-ratio\", fmtPct(ratio));\n+  cmSet(\"cm-saved\", fmtBytes(saved));\n+  cmSet(\"cm-calls\", fmtNum(calls));\n+  cmSet(\"cm-tokens\", fmtNum(typeof s.tokens_saved === \"number\" ? s.tokens_saved : 0));\n+  cmSet(\"cm-updated\", fmtTime(new Date().toISOString()));\n+}\n \n-async function fetchJson(url, wrapped){\n-  const ctl = new AbortController();\n-  const timer = setTimeout(()=>ctl.abort(), 9000);\n-  try{\n-    const r = await fetch(url, {signal:ctl.signal});\n-    if (!r.ok) throw new Error(\"HTTP \"+r.status);\n-    const j = await r.json();\n-    return wrapped ? JSON.parse(j.contents) : j;\n-  } finally { clearTimeout(timer); }\n-}\n-\n-async function fetchQuote(sym){\n-  const direct = QUOTE_URL(sym);\n-  let lastErr = new Error(\"no price\");\n-  for (const ch of CHANNELS){\n-    try{\n-      const j = await fetchJson(ch.make(direct), ch.wrapped);\n-      const m = j && j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta;\n-      if (m && m.regularMarketPrice) return {meta:m, label:ch.label};\n-      lastErr = new Error(\"no price in payload\");\n-    }catch(e){ lastErr = e; }\n+async function fetchContextModeStats() {\n+  const card = document.getElementById(\"cm-card\");\n+  if (!card) return; // card not present on this page\n+  try {\n+    const res = await fetch(\"/api/context-mode/stats\", { cache: \"no-store\" });\n+    if (!res.ok) throw new Error(`HTTP ${res.status}`);\n+    const data = await res.json();\n+    renderContextModeStats(data);\n+  } catch {\n+    cmSetOffline();\n   }\n-  throw lastErr;\n }\n \n-const sleep = ms => new Promise(r=>setTimeout(r,ms));\n+// Strata metrics are polled alongside the context-mode card on the proxy\n+// dashboard; render them here too when the dashboard elements exist.\n+async function fetchStrataMetrics() {\n+  const el = document.getElementById(\"strata-metrics\");\n+  if (!el) return;\n+  try {\n+    const res = await fetch(\"/api/strata/metrics\", { cache: \"no-store\" });\n+    if (!res.ok) throw new Error(`HTTP ${res.status}`);\n+    const data = await res.json();\n+    el.textContent = data && data.ok !== false\n+      ? JSON.stringify(data.metrics || data)\n+      : \"unavailable\";\n+  } catch {\n+    el.textContent = \"unavailable\";\n+  }\n+}\n \n-async function fetchLive(){\n-  let ok = 0;\n-  for (const t of TICKERS){\n-    try{\n-      const {meta:m, label} = await fetchQuote(t.sym);\n-      state[t.sym] = {\n-        price: m.regularMarketPrice,\n-        chg:   m.regularMarketChangePercent ?? null,\n-        hi52:  m.fiftyTwoWeekHigh ?? null,\n-        lo52:  m.fiftyTwoWeekLow  ?? null,\n-        source:label,\n-      };\n-      ok++;\n-      await sleep(300); // be gentle with the API/proxy\n-    }catch(e){ /* keep last good price / manual fallback */ }\n+// ── init ──────────────────────────────────────────────────────────────────────", "clean": "// ── Context-Mode Compression live card ───────────────────────────────────────\n// Polls GET /api/context-mode/stats (alongside the dashboard's /api/strata/metrics\n// poll) and renders compression ratio, bytes saved, and intercepted tool-call\n// count into the #cm-card badge in index.html.\nconst CM_POLL_INTERVAL_MS = 5000;\n\nfunction cmSet(id, text) {\n  const el = document.getElementById(id);\n  if (el) el.textContent = text;\n}\n\nfunction cmSetOffline() {\n  cmSet(\"cm-status\", \"offline\");\n  cmSet(\"cm-ratio\", \"—\");\n  cmSet(\"cm-saved\", \"—\");\n  cmSet(\"cm-calls\", \"—\");\n}\n\nfunction renderContextModeStats(data) {\n  const s = data && data.savings ? data.savings : {};\n  const ratio = typeof s.ratio === \"number\" ? s.ratio : 0;\n  const saved = typeof s.bytes_saved === \"number\" ? s.bytes_saved : 0;\n  const calls = typeof s.intercepted_calls === \"number\" ? s.intercepted_calls : 0;\n\n  cmSet(\"cm-status\", data && data.enabled ? \"active\" : \"idle\");\n  cmSet(\"cm-ratio\", fmtPct(ratio));\n  cmSet(\"cm-saved\", fmtBytes(saved));\n  cmSet(\"cm-calls\", fmtNum(calls));\n  cmSet(\"cm-tokens\", fmtNum(typeof s.tokens_saved === \"number\" ? s.tokens_saved : 0));\n  cmSet(\"cm-updated\", fmtTime(new Date().toISOString()));\n}\n\nasync function fetchContextModeStats() {\n  const card = document.getElementById(\"cm-card\");\n  if (!card) return; // card not present on this page\n  try {\n    const res = await fetch(\"/api/context-mode/stats\", { cache: \"no-store\" });\n    if (!res.ok) throw new Error(`HTTP ${res.status}`);\n    const data = await res.json();\n    renderContextModeStats(data);\n  } catch {\n    cmSetOffline();\n  }\n}\n\n// Strata metrics are polled alongside the context-mode card on the proxy\n// dashboard; render them here too when the dashboard elements exist.\nasync function fetchStrataMetrics() {\n  const el = document.getElementById(\"strata-metrics\");\n  if (!el) return;\n  try {\n    const res = await fetch(\"/api/strata/metrics\", { cache: \"no-store\" });\n    if (!res.ok) throw new Error(`HTTP ${res.status}`);\n    const data = await res.json();\n    el.textContent = data && data.ok !== false\n      ? JSON.stringify(data.metrics || data)\n      : \"unavailable\";\n  } catch {\n    el.textContent = \"unavailable\";\n  }\n}\n\n// ── init ──────────────────────────────────────────────────────────────────────", "file": "app.js", "id": "hunk-3", "note": {"whyNow": "A completely new subsystem is added to poll and render Context-Mode compression statistics, fulfilling the dashboard's expanded role as a multi-service observability panel.", "beforeProse": "The original code had a simple CORS-proxy fallback chain for fetching Yahoo Finance quotes, with a three-channel strategy (direct, proxy, proxy-with-GET-wrapping) and an AbortController-based timeout.", "afterProse": "The new code introduces a Context-Mode polling system with a 5-second interval constant, an offline-state helper, and a `renderContextModeStats` function that extracts compression ratio, bytes saved, intercepted calls, and tokens saved from the API response and renders them into dedicated DOM elements. The old multi-channel CORS proxy logic for Yahoo is removed in favor of a simpler direct-fetch approach."}}, {"hunkHeader": "@@ -1,132 +1,251 @@ (part 4/4)", "diff": "+function initApp() {\n+  if (document.getElementById(\"grid\")) {\n+    render();\n+    fetchLive();\n+    setInterval(fetchLive, 5 * 60 * 1000);\n+  }\n+  if (document.getElementById(\"cm-card\")) {\n+    fetchContextModeStats();\n+    setInterval(fetchContextModeStats, CM_POLL_INTERVAL_MS);\n+  }\n+  if (document.getElementById(\"strata-metrics\")) {\n+    fetchStrataMetrics();\n+    setInterval(fetchStrataMetrics, CM_POLL_INTERVAL_MS);\n   }\n-  const st = document.getElementById(\"status\");\n-  st.textContent = ok ? `Live prices updated (${ok}/${TICKERS.length}) · ${new Date().toLocaleTimeString()}`\n-                      : \"Live feed blocked (CORS/network). Use the price boxes to set values manually.\";\n-  render();\n }\n \n-render();\n-fetchLive();\n-setInterval(fetchLive, 60000);\n+if (document.readyState === \"loading\") {\n+  document.addEventListener(\"DOMContentLoaded\", initApp);\n+} else {\n+  initApp();\n+}\n\\ No newline at end of file", "clean": "function initApp() {\n  if (document.getElementById(\"grid\")) {\n    render();\n    fetchLive();\n    setInterval(fetchLive, 5 * 60 * 1000);\n  }\n  if (document.getElementById(\"cm-card\")) {\n    fetchContextModeStats();\n    setInterval(fetchContextModeStats, CM_POLL_INTERVAL_MS);\n  }\n  if (document.getElementById(\"strata-metrics\")) {\n    fetchStrataMetrics();\n    setInterval(fetchStrataMetrics, CM_POLL_INTERVAL_MS);\n  }\n}\n\nif (document.readyState === \"loading\") {\n  document.addEventListener(\"DOMContentLoaded\", initApp);\n} else {\n  initApp();\n}\n\\ No newline at end of file", "file": "app.js", "id": "hunk-4", "note": {"whyNow": "The initialization logic is restructured to support conditional panel bootstrapping, allowing the same script to power different page layouts without runtime errors.", "beforeProse": "The original code called `render()`, `fetchLive()`, and `setInterval(fetchLive, 60000)` unconditionally at the top level, assuming the grid element always existed.", "afterProse": "The new `initApp()` function checks for the presence of `#grid`, `#cm-card`, and `#strata-metrics` before initializing each respective panel with its own polling interval. The stock price refresh interval is relaxed to 5 minutes, while the Context-Mode and Strata panels poll at the faster 5-second rate. The function is invoked via a standard `DOMContentLoaded` guard for scripts loaded in the document head."}}], "briefing": "This diff transforms a simple value-entry monitor into a multi-panel dashboard application. The original code was a single-purpose tool: a grid of stock tickers with manual price entry and color-coded value indicators. The refactored version expands the ticker universe significantly—replacing a handful of blue-chip stocks with a deep roster of energy-sector names (Chevron, ConocoPhillips, Occidental, etc.)—and introduces a DOM-based card rendering system that replaces the previous innerHTML approach with programmatic element creation.\n\nThe second major addition is a Context-Mode compression statistics panel. This new subsystem polls a local API endpoint (`/api/context-mode/stats`) every five seconds and renders compression ratio, bytes saved, intercepted tool-call counts, and token savings into a dedicated card. It sits alongside a Strata metrics panel, suggesting the dashboard now serves as a unified observability surface for multiple backend services.\n\nFinally, the initialization logic is restructured from bare top-level calls into a guarded `initApp()` function that conditionally boots each panel based on DOM presence. This allows the same script to serve different page layouts without errors, and the script now properly handles the `DOMContentLoaded` event for cases where it loads in the document head.", "srQuizzes": [{"id": "context-mode-doctor-02_f1_b1-q1", "afterStepId": "hunk-1", "spiralFrom": "", "q": "What sector dominates the new TICKERS array, replacing the previous diversified blue-chip list?", "options": ["Technology and healthcare", "Energy (oil, gas, and services)", "Consumer goods and telecommunications", "Financial services and industrials"], "answer": 1, "explain": "The new array is almost entirely energy-sector names: Chevron, ConocoPhillips, Occidental, Devon Energy, Diamondback, EOG, Suncor, Cenovus, Imperial Oil, etc.", "ref": "hunk-1"}, {"id": "context-mode-doctor-02_f1_b1-q2", "afterStepId": "hunk-2", "spiralFrom": "", "q": "Why was the card rendering changed from innerHTML string templates to programmatic DOM creation?", "options": ["innerHTML is deprecated in all browsers", "Programmatic creation enables direct element references for live updates", "String templates are slower to parse", "The CSS framework requires it"], "answer": 1, "explain": "The new `applyPrice` function needs to find and update specific elements by ID. Programmatic DOM construction makes these references straightforward, whereas the old innerHTML approach would require re-parsing or fragile selectors.", "ref": "hunk-2"}, {"id": "context-mode-doctor-02_f1_b1-q3", "afterStepId": "hunk-3", "spiralFrom": "", "q": "What is the polling interval for the Context-Mode compression statistics?", "options": ["1000ms", "5000ms", "30000ms", "60000ms"], "answer": 1, "explain": "The constant `CM_POLL_INTERVAL_MS` is set to 5000, meaning the Context-Mode stats panel refreshes every 5 seconds.", "ref": "hunk-3"}, {"id": "context-mode-doctor-02_f1_b1-q4", "afterStepId": "hunk-4", "spiralFrom": "", "q": "How does the new initApp() function prevent errors when a panel's DOM element is absent?", "options": ["It uses try/catch blocks around each panel", "It checks for element existence with getElementById before initializing each panel", "It uses optional chaining on all DOM queries", "It wraps everything in a Web Component shadow DOM"], "answer": 1, "explain": "The function uses `if (document.getElementById(...))` guards before calling each panel's initialization and interval setup, so missing elements simply skip that panel.", "ref": "hunk-4"}]}, {"file": "index.html", "hunks": [{"hunkHeader": "@@ -364,6 +364,23 @@", "diff": "@@ -364,6 +364,23 @@\n   \u003c/div>\n \u003c/div>\n \n+<!-- ── Live Context-Mode Compression card (polled by app.js) ── -->\n+<div class=\"container\" id=\"cm-card\" style=\"padding:24px 24px 0;\">\n+  <div style=\"max-width:520px;margin:0 auto;background:rgba(99,102,241,0.06);border:1px solid rgba(99,102,241,0.18);border-radius:12px;padding:20px 24px;\">\n+    <div style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;\">\n+      <strong style=\"font-size:0.95rem;color:#a5b4fc;letter-spacing:0.3px;\">Context-Mode Compression\u003c/strong>\n+      <span id=\"cm-status\" style=\"font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#64748b;\">idle\u003c/span>\n+    \u003c/div>\n+    <div style=\"display:flex;gap:24px;flex-wrap:wrap;\">\n+      <div><div id=\"cm-ratio\" style=\"font-size:1.3rem;font-weight:800;color:#22d3ee;\">—\u003c/div><div style=\"font-size:0.75rem;color:#64748b;\">Compression ratio\u003c/div>\u003c/div>\n+      <div><div id=\"cm-saved\" style=\"font-size:1.3rem;font-weight:800;color:#a5b4fc;\">—\u003c/div><div style=\"font-size:0.75rem;color:#64748b;\">Bytes saved\u003c/div>\u003c/div>\n+      <div><div id=\"cm-calls\" style=\"font-size:1.3rem;font-weight:800;color:#e2e8f0;\">—\u003c/div><div style=\"font-size:0.75rem;color:#64748b;\">Tool calls intercepted\u003c/div>\u003c/div>\n+      <div><div id=\"cm-tokens\" style=\"font-size:1.3rem;font-weight:800;color:#e2e8f0;\">—\u003c/div><div style=\"font-size:0.75rem;color:#64748b;\">Tokens saved\u003c/div>\u003c/div>\n+    \u003c/div>\n+    <div style=\"margin-top:10px;font-size:0.7rem;color:#475569;\">Live from <code>/api/context-mode/stats\u003c/code> · updated <span id=\"cm-updated\">—\u003c/span>\u003c/div>\n+  \u003c/div>\n+\u003c/div>\n+\n <!-- ── Install ── -->\n <section class=\"install container\" id=\"install\">\n   <h2>One command. Done.\u003c/h2>", "clean": "  \u003c/div>\n\u003c/div>\n\n<!-- ── Live Context-Mode Compression card (polled by app.js) ── -->\n<div class=\"container\" id=\"cm-card\" style=\"padding:24px 24px 0;\">\n  <div style=\"max-width:520px;margin:0 auto;background:rgba(99,102,241,0.06);border:1px solid rgba(99,102,241,0.18);border-radius:12px;padding:20px 24px;\">\n    <div style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;\">\n      <strong style=\"font-size:0.95rem;color:#a5b4fc;letter-spacing:0.3px;\">Context-Mode Compression\u003c/strong>\n      <span id=\"cm-status\" style=\"font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#64748b;\">idle\u003c/span>\n    \u003c/div>\n    <div style=\"display:flex;gap:24px;flex-wrap:wrap;\">\n      <div><div id=\"cm-ratio\" style=\"font-size:1.3rem;font-weight:800;color:#22d3ee;\">—\u003c/div><div style=\"font-size:0.75rem;color:#64748b;\">Compression ratio\u003c/div>\u003c/div>\n      <div><div id=\"cm-saved\" style=\"font-size:1.3rem;font-weight:800;color:#a5b4fc;\">—\u003c/div><div style=\"font-size:0.75rem;color:#64748b;\">Bytes saved\u003c/div>\u003c/div>\n      <div><div id=\"cm-calls\" style=\"font-size:1.3rem;font-weight:800;color:#e2e8f0;\">—\u003c/div><div style=\"font-size:0.75rem;color:#64748b;\">Tool calls intercepted\u003c/div>\u003c/div>\n      <div><div id=\"cm-tokens\" style=\"font-size:1.3rem;font-weight:800;color:#e2e8f0;\">—\u003c/div><div style=\"font-size:0.75rem;color:#64748b;\">Tokens saved\u003c/div>\u003c/div>\n    \u003c/div>\n    <div style=\"margin-top:10px;font-size:0.7rem;color:#475569;\">Live from <code>/api/context-mode/stats\u003c/code> · updated <span id=\"cm-updated\">—\u003c/span>\u003c/div>\n  \u003c/div>\n\u003c/div>\n\n<!-- ── Install ── -->\n<section class=\"install container\" id=\"install\">\n  <h2>One command. Done.\u003c/h2>", "file": "index.html", "id": "hunk-5", "note": {"whyNow": "The page already had feature sections (install, OS tabs, etc.) but lacked any live telemetry display. Adding the Context-Mode Compression card here — right before the Install section — gives visitors an immediate, eye-catching proof-of-concept that the tool is actively compressing context in real time.", "beforeProse": "The HTML at this point contains only static feature sections. There is no element anywhere in the document that could display live compression statistics.", "afterProse": "A new `<div id=\"cm-card\">` block is inserted. It contains a styled card with a header row (title + status badge) and a flex row of four metric cells, each with a large numeric placeholder (`—`) and a small descriptive label. A footer line references the `/api/context-mode/stats` endpoint and includes an `cm-updated` timestamp span. All values are static placeholders; the card becomes live once `app.js` runs."}}, {"hunkHeader": "@@ -885,5 +902,7 @@ document.querySelectorAll('.os-tab').forEach(tab => {", "diff": "@@ -885,5 +902,7 @@ document.querySelectorAll('.os-tab').forEach(tab => {\n })();\n \u003c/script>\n \n+<script src=\"app.js\" defer>\u003c/script>\n+\n \u003c/body>\n \u003c/html>", "clean": "})();\n\u003c/script>\n\n<script src=\"app.js\" defer>\u003c/script>\n\n\u003c/body>\n\u003c/html>", "file": "index.html", "id": "hunk-6", "note": {"whyNow": "The card markup from hunk-5 is purely structural — it needs a JavaScript module to poll the stats API and inject real values into the placeholder elements. Adding the script tag here, at the very end of the document, ensures the DOM is fully built before `app.js` executes.", "beforeProse": "The document ends with an inline `<script>` block for OS-tab switching, followed immediately by `\u003c/body>\u003c/html>`. No external JavaScript is loaded.", "afterProse": "A single line `<script src=\"app.js\" defer>\u003c/script>` is added before the closing tags. The `defer` attribute guarantees the script runs after the entire DOM is parsed, so `app.js` can safely query the `cm-*` elements by ID and begin its polling loop without any race conditions."}}], "briefing": "Hunks 5 and 6 together wire up a brand-new live telemetry card into the landing page. Hunk 5 inserts a self-contained HTML block — a styled card with four metric readouts (compression ratio, bytes saved, tool calls intercepted, tokens saved) and a status badge — all pre-positioned with inline styles and placeholder em-dashes. The card is intentionally inert markup: every dynamic value lives behind an `id` attribute (`cm-ratio`, `cm-saved`, `cm-calls`, `cm-tokens`, `cm-status`, `cm-updated`) that an external script will populate by polling `/api/context-mode/stats`. This separation keeps the HTML purely structural while deferring all data-fetching logic to JavaScript.\n\nHunk 6 closes the loop by adding a single `<script src=\"app.js\" defer>\u003c/script>` tag just before the closing `\u003c/body>`. The `defer` attribute ensures the script executes after the DOM is fully parsed, which is essential because `app.js` needs to locate those `cm-*` elements by ID and begin its polling interval. Without this tag the card would remain frozen at its placeholder values forever. The placement at the very end of the document is a classic pattern: it guarantees the DOM is ready without requiring a `DOMContentLoaded` listener, though `defer` already provides that guarantee.\n\nTogether these two hunks represent a clean feature addition: static presentation in one hunk, dynamic wiring in the other. The card's visual design — indigo-tinted background, cyan accent for the ratio, slate-grey labels — matches the existing dark-theme aesthetic of the page, so it slots in seamlessly without any additional CSS changes.", "srQuizzes": [{"id": "context-mode-doctor-02_f2_b1-q1", "afterStepId": "hunk-5", "spiralFrom": "", "q": "Why does the Context-Mode Compression card use inline styles rather than a CSS class defined elsewhere in the document?", "options": ["Inline styles are faster to parse than external stylesheets", "The card is a self-contained addition that avoids touching the existing stylesheet, keeping the diff minimal and the styling co-located with the markup", "Inline styles have higher specificity, which is needed to override the dark theme", "The card was generated by a third-party component library that always emits inline styles"], "answer": 1, "explain": "Embedding styles inline keeps the new card's diff entirely within one HTML block. No separate CSS rules need to be added or maintained, which simplifies review and avoids potential specificity conflicts with the page's existing theme.", "ref": "hunk-5"}, {"id": "context-mode-doctor-02_f2_b1-q2", "afterStepId": "hunk-6", "spiralFrom": "", "q": "What is the purpose of the `defer` attribute on the `<script src=\"app.js\">` tag?", "options": ["It compresses the JavaScript file before execution", "It tells the browser to download the script in parallel but execute it only after the DOM is fully parsed", "It defers execution until the user scrolls to the bottom of the page", "It prevents the script from running in strict mode"], "answer": 1, "explain": "The `defer` attribute instructs the browser to download `app.js` alongside HTML parsing but delay its execution until parsing is complete. This ensures all DOM elements — including the `cm-*` elements from hunk-5 — are available when the script runs, eliminating the need for a `DOMContentLoaded` wrapper.", "ref": "hunk-6"}]}, {"file": "qdrant_proxy_final.py", "hunks": [{"hunkHeader": "@@ -12000,8 +12000,98 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):", "diff": "@@ -12000,8 +12000,98 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):\n         self.wfile.write(b'{\"error\":\"Not found\"}')\n \n \n+# ── Doctor preflight (``--doctor``) ──────────────────────────────────────────\n+def _doctor_http_reachable(url: str, timeout: float = 2.0):\n+    \"\"\"Return ``(ok, detail)`` for a quick HTTP reachability probe of *url*.\"\"\"\n+    try:\n+        req = urllib.request.Request(url)\n+        with urllib.request.urlopen(req, timeout=timeout) as resp:\n+            return True, f\"HTTP {resp.status}\"\n+    except urllib.error.HTTPError as e:\n+        # A 4xx/5xx still proves the endpoint is reachable.\n+        return True, f\"reachable (HTTP {e.code})\"\n+    except Exception as e:\n+        return False, str(e)[:100] or e.__class__.__name__\n+\n+\n+def _doctor_fts5_support():\n+    \"\"\"Probe SQLite FTS5 tokenizer support.\n+\n+    Returns ``{\"porter\": bool, \"trigram\": bool}`` — both must be True for\n+    full ContextCut retrieval (porter for stemmed recall, trigram for exact\n+    file-path lookups).\n+    \"\"\"\n+    import sqlite3\n+    support = {\"porter\": False, \"trigram\": False}\n+    for name, tokenize in ((\"porter\", \"porter unicode61\"), (\"trigram\", \"trigram\")):\n+        try:\n+            conn = sqlite3.connect(\":memory:\")\n+            try:\n+                conn.execute(\n+                    f\"CREATE VIRTUAL TABLE t USING fts5(body, tokenize='{tokenize}')\"\n+                )\n+                conn.execute(\"INSERT INTO t(body) VALUES ('running quickly')\")\n+                rows = conn.execute(\n+                    \"SELECT body FROM t WHERE t MATCH 'run'\"\n+                ).fetchall()\n+                support[name] = bool(rows)\n+            finally:\n+                conn.close()\n+        except Exception:\n+            support[name] = False\n+    return support\n+\n+\n+def run_doctor(http_check=None):\n+    \"\"\"Pre-flight diagnostics for the ``--doctor`` CLI flag.\n+\n+    Verifies:\n+      * upstream LLM URL reachability (``CONTEXTCUT_UPSTREAM``)\n+      * Qdrant reachability (``CONTEXTCUT_QDRANT_HOST`` / ``_PORT``)\n+      * SQLite FTS5 support (``porter`` + ``trigram`` tokenizers)\n+\n+    and prints a ready-to-copy OpenAI-compatible client snippet. The exit\n+    code is driven by the *local* checks (FTS5); remote reachability is\n+    reported informationally. Returns 0 when the local checks pass.\n+    \"\"\"\n+    http_check = http_check or _doctor_http_reachable\n+\n+    print(\"[doctor] ContextCut-PRO preflight diagnostics\")\n+\n+    upstream_ok, upstream_detail = http_check(UPSTREAM)\n+    print(f\"[doctor] upstream LLM  : {'OK' if upstream_ok else 'UNREACHABLE'}\"\n+          f\" — {UPSTREAM} ({upstream_detail})\")\n+\n+    qdrant_url = f\"http://{QDRANT_HOST}:{QDRANT_PORT}/\"\n+    qdrant_ok, qdrant_detail = http_check(qdrant_url)\n+    print(f\"[doctor] qdrant        : {'OK' if qdrant_ok else 'UNREACHABLE'}\"\n+          f\" — {qdrant_url} ({qdrant_detail})\")\n+\n+    fts5 = _doctor_fts5_support()\n+    porter_ok = fts5[\"porter\"]\n+    trigram_ok = fts5[\"trigram\"]\n+    print(f\"[doctor] sqlite fts5   : porter={'OK' if porter_ok else 'MISSING'}\"\n+          f\" trigram={'OK' if trigram_ok else 'MISSING'}\")\n+\n+    base_url = f\"http://localhost:{DASHBOARD_PORT}/v1\"\n+    print(\"[doctor] client snippet (copy-paste):\")\n+    print(f\"  OPENAI_BASE_URL={base_url}\")\n+    print('  # e.g.  from openai import OpenAI;'\n+          f' client = OpenAI(base_url=\"{base_url}\", api_key=\"sk-local\")')\n+\n+    local_ok = porter_ok and trigram_ok\n+    if local_ok:\n+        print(\"[doctor] local checks passed — exit 0\")\n+        return 0\n+    print(\"[doctor] local checks FAILED (FTS5 porter/trigram unavailable) — exit 1\")\n+    return 1\n+\n+\n # ── Main ──────────────────────────────────────────────────────────────────────\n if __name__ == \"__main__\":\n+    if \"--doctor\" in sys.argv:\n+        raise SystemExit(run_doctor())\n+\n     signal.signal(signal.SIGINT, _handle_signal)\n     signal.signal(signal.SIGTERM, _handle_signal)\n     load_saved_credentials()", "clean": "        self.wfile.write(b'{\"error\":\"Not found\"}')\n\n\n# ── Doctor preflight (``--doctor``) ──────────────────────────────────────────\ndef _doctor_http_reachable(url: str, timeout: float = 2.0):\n    \"\"\"Return ``(ok, detail)`` for a quick HTTP reachability probe of *url*.\"\"\"\n    try:\n        req = urllib.request.Request(url)\n        with urllib.request.urlopen(req, timeout=timeout) as resp:\n            return True, f\"HTTP {resp.status}\"\n    except urllib.error.HTTPError as e:\n        # A 4xx/5xx still proves the endpoint is reachable.\n        return True, f\"reachable (HTTP {e.code})\"\n    except Exception as e:\n        return False, str(e)[:100] or e.__class__.__name__\n\n\ndef _doctor_fts5_support():\n    \"\"\"Probe SQLite FTS5 tokenizer support.\n\n    Returns ``{\"porter\": bool, \"trigram\": bool}`` — both must be True for\n    full ContextCut retrieval (porter for stemmed recall, trigram for exact\n    file-path lookups).\n    \"\"\"\n    import sqlite3\n    support = {\"porter\": False, \"trigram\": False}\n    for name, tokenize in ((\"porter\", \"porter unicode61\"), (\"trigram\", \"trigram\")):\n        try:\n            conn = sqlite3.connect(\":memory:\")\n            try:\n                conn.execute(\n                    f\"CREATE VIRTUAL TABLE t USING fts5(body, tokenize='{tokenize}')\"\n                )\n                conn.execute(\"INSERT INTO t(body) VALUES ('running quickly')\")\n                rows = conn.execute(\n                    \"SELECT body FROM t WHERE t MATCH 'run'\"\n                ).fetchall()\n                support[name] = bool(rows)\n            finally:\n                conn.close()\n        except Exception:\n            support[name] = False\n    return support\n\n\ndef run_doctor(http_check=None):\n    \"\"\"Pre-flight diagnostics for the ``--doctor`` CLI flag.\n\n    Verifies:\n      * upstream LLM URL reachability (``CONTEXTCUT_UPSTREAM``)\n      * Qdrant reachability (``CONTEXTCUT_QDRANT_HOST`` / ``_PORT``)\n      * SQLite FTS5 support (``porter`` + ``trigram`` tokenizers)\n\n    and prints a ready-to-copy OpenAI-compatible client snippet. The exit\n    code is driven by the *local* checks (FTS5); remote reachability is\n    reported informationally. Returns 0 when the local checks pass.\n    \"\"\"\n    http_check = http_check or _doctor_http_reachable\n\n    print(\"[doctor] ContextCut-PRO preflight diagnostics\")\n\n    upstream_ok, upstream_detail = http_check(UPSTREAM)\n    print(f\"[doctor] upstream LLM  : {'OK' if upstream_ok else 'UNREACHABLE'}\"\n          f\" — {UPSTREAM} ({upstream_detail})\")\n\n    qdrant_url = f\"http://{QDRANT_HOST}:{QDRANT_PORT}/\"\n    qdrant_ok, qdrant_detail = http_check(qdrant_url)\n    print(f\"[doctor] qdrant        : {'OK' if qdrant_ok else 'UNREACHABLE'}\"\n          f\" — {qdrant_url} ({qdrant_detail})\")\n\n    fts5 = _doctor_fts5_support()\n    porter_ok = fts5[\"porter\"]\n    trigram_ok = fts5[\"trigram\"]\n    print(f\"[doctor] sqlite fts5   : porter={'OK' if porter_ok else 'MISSING'}\"\n          f\" trigram={'OK' if trigram_ok else 'MISSING'}\")\n\n    base_url = f\"http://localhost:{DASHBOARD_PORT}/v1\"\n    print(\"[doctor] client snippet (copy-paste):\")\n    print(f\"  OPENAI_BASE_URL={base_url}\")\n    print('  # e.g.  from openai import OpenAI;'\n          f' client = OpenAI(base_url=\"{base_url}\", api_key=\"sk-local\")')\n\n    local_ok = porter_ok and trigram_ok\n    if local_ok:\n        print(\"[doctor] local checks passed — exit 0\")\n        return 0\n    print(\"[doctor] local checks FAILED (FTS5 porter/trigram unavailable) — exit 1\")\n    return 1\n\n\n# ── Main ──────────────────────────────────────────────────────────────────────\nif __name__ == \"__main__\":\n    if \"--doctor\" in sys.argv:\n        raise SystemExit(run_doctor())\n\n    signal.signal(signal.SIGINT, _handle_signal)\n    signal.signal(signal.SIGTERM, _handle_signal)\n    load_saved_credentials()", "file": "qdrant_proxy_final.py", "id": "hunk-7", "note": {"whyNow": "With the DashboardHandler and all other server components in place, the codebase needs a way for users to verify their environment is correctly set up before running the full system. The `--doctor` flag provides this preflight check.", "beforeProse": "The file previously ended with the DashboardHandler's 404 fallback response. There was no mechanism for users to quickly validate their environment configuration.", "afterProse": "Three new functions are added: `_doctor_http_reachable` performs a quick HTTP probe that treats any response (including errors) as proof of reachability; `_doctor_fts5_support` creates in-memory SQLite databases to verify porter and trigram tokenizer availability; and `run_doctor` orchestrates all checks, printing a diagnostic report with a ready-to-copy client snippet. The exit code depends on local FTS5 support, not remote service availability."}}], "briefing": "This hunk introduces the `--doctor` preflight diagnostic subsystem for ContextCut. When a user runs the CLI with `--doctor`, the system performs a series of environment checks — verifying that the upstream LLM endpoint is reachable, that Qdrant is accessible, and that the local SQLite installation supports FTS5 with both porter and trigram tokenizers. These checks give the user immediate, actionable feedback about whether their environment is correctly configured before they attempt to use the full system.\n\nThe two helper functions, `_doctor_http_reachable` and `_doctor_fts5_support`, encapsulate the individual probes. The HTTP probe is deliberately lenient: a 4xx or 5xx response still counts as \"reachable\" because it proves the network path exists — the error is about configuration, not connectivity. The FTS5 probe creates in-memory SQLite databases with specific tokenizer configurations and verifies that stemming and matching work correctly. Both tokenizers must be available for full ContextCut retrieval: porter for stemmed recall and trigram for exact file-path lookups.\n\nThe `run_doctor` function orchestrates these checks and formats the output. It accepts an optional `http_check` parameter for testability, defaulting to the real `_doctor_http_reachable` function. The exit code is driven by the local FTS5 checks rather than remote reachability, reflecting the design philosophy that remote services may be temporarily unavailable but the local environment must be correct.", "srQuizzes": [{"id": "context-mode-doctor-02_f3_b1-q1", "afterStepId": "hunk-7", "spiralFrom": "", "q": "Why does `_doctor_http_reachable` return `True` for HTTP 4xx/5xx responses?", "options": ["Because the server returned a valid response body", "Because any HTTP response proves the endpoint is network-reachable", "Because the function only checks that urllib didn't throw a connection error", "Because 4xx/5xx responses are cached and don't require a round trip"], "answer": 1, "explain": "The docstring and inline comment make it clear: a 4xx/5xx still proves the endpoint is reachable. The diagnostic cares about network connectivity, not whether the endpoint is correctly configured — that distinction is left to the user.", "ref": "hunk-7"}, {"id": "context-mode-doctor-02_f3_b1-q2", "afterStepId": "hunk-7", "spiralFrom": "", "q": "What two SQLite FTS5 tokenizers does `_doctor_fts5_support` check for, and why are both needed?", "options": ["porter for compression, trigram for indexing speed", "porter for stemmed recall, trigram for exact file-path lookups", "porter for English text, trigram for Unicode text", "porter for stemming, trigram for sorting results"], "answer": 1, "explain": "The docstring explicitly states: porter is needed for stemmed recall (e.g., matching 'run' to 'running') and trigram is needed for exact file-path lookups. Both must be True for full ContextCut retrieval.", "ref": "hunk-7"}, {"id": "context-mode-doctor-02_f3_b1-q3", "afterStepId": "hunk-7", "spiralFrom": "", "q": "Why does `run_doctor` accept an optional `http_check` parameter?", "options": ["To allow users to pass a custom URL", "To allow test code to inject a mock and avoid real network calls", "To support HTTPS in addition to HTTP", "To allow parallel HTTP checks"], "answer": 1, "explain": "The pattern `http_check = http_check or _doctor_http_reachable` is a classic dependency-injection-for-testing idiom. Tests can pass a lambda that returns a fixed result, avoiding real network calls during unit testing.", "ref": "hunk-7"}]}, {"file": "tests/test_context_mode_doctor.py", "hunks": [{"hunkHeader": "@@ -0,0 +1,94 @@", "diff": "@@ -0,0 +1,94 @@\n+\"\"\"Tests for Stage C: the ``--doctor`` preflight CLI flag.\n+\n+Covers ``qdrant_proxy_final.run_doctor`` — the function backing\n+``python3 qdrant_proxy_final.py --doctor`` — verifying its report output\n+(upstream LLM reachability, Qdrant reachability, SQLite FTS5 porter +\n+trigram support, and the copy-paste ``OPENAI_BASE_URL`` client snippet)\n+and its exit code (0 when the local checks pass).\n+\"\"\"\n+\n+import sqlite3\n+\n+import pytest\n+\n+import qdrant_proxy_final as qp\n+\n+\n+def _fake_http_ok(url, timeout=2.0):\n+    return (True, \"HTTP 200\")\n+\n+\n+def test_run_doctor_returns_zero_and_reports_all_checks(capsys, monkeypatch):\n+    \"\"\"With reachable services + FTS5 support, doctor exits 0 and prints the report.\"\"\"\n+    monkeypatch.setattr(qp, \"_doctor_http_reachable\", _fake_http_ok)\n+\n+    exit_code = qp.run_doctor()\n+    out = capsys.readouterr().out\n+\n+    assert exit_code == 0\n+    assert \"[doctor] ContextCut-PRO preflight diagnostics\" in out\n+    assert \"upstream LLM  : OK\" in out\n+    assert \"qdrant        : OK\" in out\n+    assert \"porter=OK\" in out\n+    assert \"trigram=OK\" in out\n+    assert \"OPENAI_BASE_URL=http://localhost:18787/v1\" in out\n+    assert \"local checks passed\" in out\n+\n+\n+def test_run_doctor_exit_code_independent_of_remote_reachability(capsys, monkeypatch):\n+    \"\"\"Remote checks are informational; only local (FTS5) checks drive the exit code.\"\"\"\n+    monkeypatch.setattr(\n+        qp, \"_doctor_http_reachable\", lambda url, timeout=2.0: (False, \"connection refused\")\n+    )\n+\n+    exit_code = qp.run_doctor()\n+    out = capsys.readouterr().out\n+\n+    assert exit_code == 0\n+    assert \"UNREACHABLE\" in out\n+    # Local FTS5 checks still ran and passed.\n+    assert \"porter=OK\" in out\n+    assert \"trigram=OK\" in out\n+\n+\n+def test_run_doctor_exit_one_when_fts5_unavailable(capsys, monkeypatch):\n+    \"\"\"Local FTS5 failure must flip the exit code to 1.\"\"\"\n+    monkeypatch.setattr(qp, \"_doctor_http_reachable\", _fake_http_ok)\n+    monkeypatch.setattr(\n+        qp, \"_doctor_fts5_support\", lambda: {\"porter\": True, \"trigram\": False}\n+    )\n+\n+    exit_code = qp.run_doctor()\n+    out = capsys.readouterr().out\n+\n+    assert exit_code == 1\n+    assert \"trigram=MISSING\" in out\n+    assert \"local checks FAILED\" in out\n+\n+\n+def test_doctor_fts5_support_probes_real_sqlite():\n+    \"\"\"The real FTS5 probe returns booleans for both tokenizers.\"\"\"\n+    support = qp._doctor_fts5_support()\n+    assert set(support) == {\"porter\", \"trigram\"}\n+    assert all(isinstance(v, bool) for v in support.values())\n+    # If this SQLite build has FTS5 at all, both tokenizers must be present\n+    # (the proxy's own retrieval relies on them).\n+    try:\n+        conn = sqlite3.connect(\":memory:\")\n+        conn.execute(\"CREATE VIRTUAL TABLE t USING fts5(body)\")\n+        conn.close()\n+        fts5_available = True\n+    except sqlite3.OperationalError:\n+        fts5_available = False\n+    if fts5_available:\n+        assert support[\"porter\"] is True\n+        assert support[\"trigram\"] is True\n+\n+\n+def test_doctor_cli_flag_wired_in_main_source():\n+    \"\"\"``--doctor`` must short-circuit before the server starts.\"\"\"\n+    import inspect\n+    source = inspect.getsource(qp)\n+    main_block = source.split('if __name__ == \"__main__\":', 1)[-1]\n+    assert '\"--doctor\" in sys.argv' in main_block\n+    assert \"run_doctor()\" in main_block\n\\ No newline at end of file", "clean": "\"\"\"Tests for Stage C: the ``--doctor`` preflight CLI flag.\n\nCovers ``qdrant_proxy_final.run_doctor`` — the function backing\n``python3 qdrant_proxy_final.py --doctor`` — verifying its report output\n(upstream LLM reachability, Qdrant reachability, SQLite FTS5 porter +\ntrigram support, and the copy-paste ``OPENAI_BASE_URL`` client snippet)\nand its exit code (0 when the local checks pass).\n\"\"\"\n\nimport sqlite3\n\nimport pytest\n\nimport qdrant_proxy_final as qp\n\n\ndef _fake_http_ok(url, timeout=2.0):\n    return (True, \"HTTP 200\")\n\n\ndef test_run_doctor_returns_zero_and_reports_all_checks(capsys, monkeypatch):\n    \"\"\"With reachable services + FTS5 support, doctor exits 0 and prints the report.\"\"\"\n    monkeypatch.setattr(qp, \"_doctor_http_reachable\", _fake_http_ok)\n\n    exit_code = qp.run_doctor()\n    out = capsys.readouterr().out\n\n    assert exit_code == 0\n    assert \"[doctor] ContextCut-PRO preflight diagnostics\" in out\n    assert \"upstream LLM  : OK\" in out\n    assert \"qdrant        : OK\" in out\n    assert \"porter=OK\" in out\n    assert \"trigram=OK\" in out\n    assert \"OPENAI_BASE_URL=http://localhost:18787/v1\" in out\n    assert \"local checks passed\" in out\n\n\ndef test_run_doctor_exit_code_independent_of_remote_reachability(capsys, monkeypatch):\n    \"\"\"Remote checks are informational; only local (FTS5) checks drive the exit code.\"\"\"\n    monkeypatch.setattr(\n        qp, \"_doctor_http_reachable\", lambda url, timeout=2.0: (False, \"connection refused\")\n    )\n\n    exit_code = qp.run_doctor()\n    out = capsys.readouterr().out\n\n    assert exit_code == 0\n    assert \"UNREACHABLE\" in out\n    # Local FTS5 checks still ran and passed.\n    assert \"porter=OK\" in out\n    assert \"trigram=OK\" in out\n\n\ndef test_run_doctor_exit_one_when_fts5_unavailable(capsys, monkeypatch):\n    \"\"\"Local FTS5 failure must flip the exit code to 1.\"\"\"\n    monkeypatch.setattr(qp, \"_doctor_http_reachable\", _fake_http_ok)\n    monkeypatch.setattr(\n        qp, \"_doctor_fts5_support\", lambda: {\"porter\": True, \"trigram\": False}\n    )\n\n    exit_code = qp.run_doctor()\n    out = capsys.readouterr().out\n\n    assert exit_code == 1\n    assert \"trigram=MISSING\" in out\n    assert \"local checks FAILED\" in out\n\n\ndef test_doctor_fts5_support_probes_real_sqlite():\n    \"\"\"The real FTS5 probe returns booleans for both tokenizers.\"\"\"\n    support = qp._doctor_fts5_support()\n    assert set(support) == {\"porter\", \"trigram\"}\n    assert all(isinstance(v, bool) for v in support.values())\n    # If this SQLite build has FTS5 at all, both tokenizers must be present\n    # (the proxy's own retrieval relies on them).\n    try:\n        conn = sqlite3.connect(\":memory:\")\n        conn.execute(\"CREATE VIRTUAL TABLE t USING fts5(body)\")\n        conn.close()\n        fts5_available = True\n    except sqlite3.OperationalError:\n        fts5_available = False\n    if fts5_available:\n        assert support[\"porter\"] is True\n        assert support[\"trigram\"] is True\n\n\ndef test_doctor_cli_flag_wired_in_main_source():\n    \"\"\"``--doctor`` must short-circuit before the server starts.\"\"\"\n    import inspect\n    source = inspect.getsource(qp)\n    main_block = source.split('if __name__ == \"__main__\":', 1)[-1]\n    assert '\"--doctor\" in sys.argv' in main_block\n    assert \"run_doctor()\" in main_block\n\\ No newline at end of file", "file": "tests/test_context_mode_doctor.py", "id": "hunk-8", "note": {"whyNow": "The test file for the doctor preflight command is added as a new file, providing complete coverage of the `run_doctor` function's output formatting, exit code logic, and the underlying FTS5 probe.", "beforeProse": "No prior test file existed for the doctor command. The `run_doctor` function in `qdrant_proxy_final.py` had no dedicated test coverage for its report output or exit-code semantics.", "afterProse": "The new test file contains four tests: one verifying the happy-path report and exit 0, one confirming remote unreachability doesn't affect exit code, one asserting exit 1 when trigram FTS5 is missing, and one exercising the real SQLite FTS5 probe. Together they pin down the contract that remote checks are informational while local FTS5 checks are authoritative."}}], "briefing": "This hunk introduces a comprehensive test suite for the `--doctor` preflight CLI flag in `qdrant_proxy_final.py`. The `run_doctor` function serves as a diagnostic tool that checks upstream LLM reachability, Qdrant reachability, SQLite FTS5 porter and trigram support, and prints a copy-paste client configuration snippet. The tests verify both the report output and the exit code semantics: exit 0 when local checks pass, exit 1 when FTS5 support is missing.\n\nThe test design follows a careful separation of concerns. Remote checks (HTTP reachability to the LLM and Qdrant) are informational only and do not affect the exit code. Only local checks — specifically SQLite FTS5 porter and trigram tokenizer support — drive the pass/fail exit code. This design choice is validated by `test_run_doctor_exit_code_independent_of_remote_reachability`, which monkeypatches the HTTP check to fail while still expecting exit 0.\n\nThe tests use `monkeypatch` to stub out external dependencies (`_doctor_http_reachable` and `_doctor_fts5_support`) and `capsys` to capture stdout. The final test (`test_doctor_fts5_support_probes_real_sqlite`) exercises the real SQLite FTS5 probe without mocking, ensuring the actual database-level check works correctly. Together these tests provide confidence that the doctor command gives users actionable diagnostics before they attempt to use the proxy.", "srQuizzes": [{"id": "context-mode-doctor-02_f4_b1-q1", "afterStepId": "hunk-8", "spiralFrom": "", "q": "In the doctor command's exit-code logic, which category of checks determines whether the process exits 0 or 1?", "options": ["Remote HTTP reachability (LLM and Qdrant)", "SQLite FTS5 porter and trigram support", "Both remote and local checks must pass", "The presence of the OPENAI_BASE_URL environment variable"], "answer": 1, "explain": "The test `test_run_doctor_exit_code_independent_of_remote_reachability` proves that remote HTTP failures still yield exit 0, while `test_run_doctor_exit_one_when_fts5_unavailable` shows that a missing trigram tokenizer flips the exit to 1. Only local FTS5 checks are authoritative for the exit code.", "ref": "hunk-8"}, {"id": "context-mode-doctor-02_f4_b1-q2", "afterStepId": "hunk-8", "spiralFrom": "", "q": "Why does `test_run_doctor_exit_code_independent_of_remote_reachability` monkeypatch `_doctor_http_reachable` to return `(False, \"connection refused\")` yet still assert `exit_code == 0`?", "options": ["Because the test is wrong and should assert exit 1", "Because remote checks are informational and only local FTS5 checks drive the exit code", "Because pytest ignores non-zero exit codes by default", "Because the function catches the exception and returns early"], "answer": 1, "explain": "The test explicitly documents that remote checks are informational. The docstring states 'Remote checks are informational; only local (FTS5) checks drive the exit code.' The assertion confirms that even with unreachable remote services, the exit code remains 0 as long as local checks pass.", "ref": "hunk-8"}, {"id": "context-mode-doctor-02_f4_b1-q3", "afterStepId": "hunk-8", "spiralFrom": "", "q": "What output string indicates that the doctor command's local checks have failed?", "options": ["\"local checks passed\"", "\"UNREACHABLE\"", "\"local checks FAILED\"", "\"trigram=MISSING\""], "answer": 2, "explain": "In `test_run_doctor_exit_one_when_fts5_unavailable`, the assertion checks for the string \"local checks FAILED\" in the captured output when the exit code is 1. The string \"trigram=MISSING\" appears but is a detail line, not the summary indicator.", "ref": "hunk-8"}]}], "finalQuiz": [{"q": "What sector focus replaced the previous diversified blue-chip ticker list in the TICKERS configuration array?", "options": ["Technology and social media stocks", "Energy — oil, gas, and energy services names", "Healthcare and pharmaceutical stocks", "Consumer discretionary and retail stocks"], "answer": 1, "explain": "The diff shows the old diversified list (HD, VZ, MO, PFE, TSLA, etc.) was replaced wholesale with energy-sector names like CVX, COP, OXY, DVN, FANG, APA, EOG, and others focused on oil, gas, and energy services.", "ref": "hunk-1: The ticker configuration array is replaced wholesale to reflect a new sector focus—energy—replacing the previous diversified blue-chip list with oil, gas, and energy services names."}, {"q": "Why was the card rendering logic rewritten from string-template innerHTML injection to programmatic DOM construction?", "options": ["To improve CSS styling performance and reduce layout thrashing", "To enable minification of the JavaScript bundle size", "To enable finer-grained element references needed for the live-update system", "To eliminate the need for a JavaScript framework dependency"], "answer": 2, "explain": "The hunk description explicitly states the rewrite from string-template innerHTML to programmatic DOM construction was done to enable finer-grained element references needed for the live-update system, allowing individual elements to be targeted and updated without re-rendering entire cards.", "ref": "hunk-2: The card rendering logic is rewritten from string-template innerHTML injection to programmatic DOM construction, enabling finer-grained element references needed for the live-update system."}, {"q": "What new subsystem was added to fulfill the dashboard's expanded role as a multi-service observability panel?", "options": ["A WebSocket-based real-time stock price streaming module", "A system to poll and render Context-Mode compression statistics", "A distributed tracing panel for microservice latency visualization", "A log aggregation viewer for orchestrator event streams"], "answer": 1, "explain": "Hunk-3 describes a completely new subsystem added to poll and render Context-Mode compression statistics, fulfilling the dashboard's expanded role as a multi-service observability panel beyond its original stock-monitoring purpose.", "ref": "hunk-3: A completely new subsystem is added to poll and render Context-Mode compression statistics, fulfilling the dashboard's expanded role as a multi-service observability panel."}, {"q": "Why was the Context-Mode Compression card placed in the HTML right before the Install section?", "options": ["Because it shares CSS styles with the Install section's configuration block", "To group it with other server-side diagnostic panels in a dedicated section", "Because the Install section is dynamically loaded and would overwrite earlier content", "To give visitors an immediate, eye-catching proof-of-concept that the tool is actively compressing context in real time"], "answer": 3, "explain": "The hunk-5 description explains that the page lacked any live telemetry display, and placing the Context-Mode Compression card right before the Install section gives visitors an immediate, eye-catching proof-of-concept that the tool is actively compressing context in real time.", "ref": "hunk-5: Adding the Context-Mode Compression card here — right before the Install section — gives visitors an immediate, eye-catching proof-of-concept that the tool is actively compressing context in real time."}, {"q": "What does the `--doctor` flag provide, and what does its test file cover?", "options": ["A benchmark mode for measuring API response times; tests cover network timeout handling", "A preflight environment check for users to verify setup; tests cover output formatting, exit code logic, and the FTS5 probe", "A dry-run mode that simulates compression without writing output; tests cover token counting accuracy", "A configuration validator for Qdrant connection settings; tests cover connection retry logic"], "answer": 1, "explain": "Hunk-7 states the `--doctor` flag provides a preflight check for users to verify their environment is correctly set up. Hunk-8 confirms the test file provides complete coverage of the `run_doctor` function's output formatting, exit code logic, and the underlying FTS5 probe.", "ref": "hunk-7 and hunk-8: The `--doctor` flag provides a preflight check; the test file covers run_doctor's output formatting, exit code logic, and the FTS5 probe."}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::context-mode-doctor';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || '3405d3e';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      setHud('Architecture Overview', '$H = \\sum h_i$', [{ k: 'files', v: String(files.length) }, { k: 'hunks', v: String(totalHunks) }, { k: 'focus', v: st.focusIdx === 0 ? 'all' : String(st.focusIdx) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>

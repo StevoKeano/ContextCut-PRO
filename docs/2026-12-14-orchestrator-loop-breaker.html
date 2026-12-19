@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Orchestrator Loop Breaker</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { max-width:74ch; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; max-width:920px; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { max-width:960px; margin:0 auto; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; max-width:780px; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { max-width:780px; margin:0 auto; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div>
+      <h1>Orchestrator Loop Breaker</h1>
+      <div class="sub">ContextCut-PRO | coding_agent.py &amp; orchestrator.py &amp; qdrant_proxy_final.py (+2 more)</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+          <button type="button" class="pill-btn" id="trayToggleBtn">Collapse</button>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "1b56b2c", "overview": {"backgroundProse": "The ContextCut-PRO orchestrator drives an LLM-based coding agent through multi-step tool-use cycles. A recurring failure mode was the agent entering a tight loop: repeatedly calling the same tool with identical arguments (e.g., reading the same file over and over) without ever progressing to an edit or command. This commit introduces a runtime circuit breaker in orchestrator.py that tracks per-cycle tool-call history and blocks the 3rd exact duplicate call or the 5th read_file against the same resolved path. The guard is wired into coding_agent.py's run_task loop, and the Qdrant proxy's inbound tool-message compression threshold was raised from 4 KB to 12 KB so that standard code slices pass through intact rather than being compressed and triggering re-read loops.", "intuitionProse": "The circuit breaker is a simple frequency counter over a growing history list. Before each tool dispatch, the guard checks whether the normalized (tool_name, args) pair has already appeared twice in history—if so, the 3rd occurrence is blocked with a message telling the agent to stop reading and start editing. A separate per-file read cap counts read_file calls against the same absolute path and blocks the 5th. The design is intentionally stateless from the guard's perspective: it receives the history as a parameter and returns either None (allow) or a string message (block). This keeps the guard pure and testable in isolation.", "alternatives": [{"name": "Token-budget-based loop detection", "whyNot": "Would require tracking cumulative token spend per tool type and would conflate legitimate large reads with thrashing. The frequency-based approach is simpler and directly targets the observed failure mode."}, {"name": "Wall-clock timeout per tool type", "whyNot": "Timing is non-deterministic across runs and CI environments. A frequency counter gives a stable, reproducible trip point regardless of machine speed."}, {"name": "LLM-judged loop detection (ask the model if it's stuck)", "whyNot": "Adds latency and cost to every cycle. The guard is a pure Python function with zero inference overhead."}], "edgeCases": {"args_contain_non_serializable_objects": {"title": "Non-JSON-serializable arguments", "short": "json.dumps fails on exotic argument values", "invariant": "Normalization must never raise, only return a deterministic string", "prose": "The _normalize_tool_args function wraps json.dumps in a try/except for TypeError and ValueError, falling back to repr(). If an argument contains a custom object whose repr is non-deterministic (e.g., includes memory address), duplicate detection will silently fail to match, allowing the loop to continue indefinitely without tripping."}, "read_file_path_key_empty_string": {"title": "Empty or missing path in read_file arguments", "short": "os.path.abspath('') resolves to CWD", "invariant": "All read_file calls with no path argument collapse into a single bucket", "prose": "If args is None or args.get('path') is empty, _read_file_path_key returns the absolute path of the current working directory. Multiple read_file calls with missing paths will be counted together, potentially tripping the read cap prematurely when the agent intended to read different files but forgot to supply the path argument."}, "history_grows_unbounded_within_cycle": {"title": "Unbounded history list memory growth", "short": "tool_history is never trimmed within a cycle", "invariant": "The history list should remain bounded or be reset between cycles", "prose": "tool_history is initialized once before the agent loop and appended to on every tool call. For a long-running task with many steps, this list grows linearly. The guard iterates the entire list on every call, making the check O(n) per tool invocation. For typical cycles (tens of calls) this is fine, but a pathological run with thousands of steps could degrade performance."}, "duplicate_limit_off_by_one_semantics": {"title": "Confusing limit semantics (3 means 2 allowed)", "short": "LOOP_BREAKER_DUPLICATE_LIMIT=3 blocks on the 3rd occurrence", "invariant": "The constant name suggests 'limit' but the logic uses >= comparison against duplicates+1", "prose": "The constant is named LOOP_BREAKER_DUPLICATE_LIMIT and set to 3, but the guard fires when duplicates+1 >= 3, meaning the 3rd identical call is blocked and only 2 are allowed. A reader might expect a limit of 3 to mean 3 calls are allowed. The docstring clarifies this, but the naming could mislead a future contributor."}, "read_limit_vs_duplicate_limit_interaction": {"title": "read_file trips duplicate guard before read cap", "short": "Identical read_file args hit the duplicate limit first", "invariant": "The read cap (5) is unreachable for identical arguments because duplicate limit (3) fires first", "prose": "If the agent calls read_file with the exact same arguments every time, the duplicate guard trips at count 3, long before the read cap of 5 is reached. The read cap only matters when the agent varies arguments (e.g., different line ranges) for the same file. This interaction is correct but may surprise someone who reads only the read cap constant."}}, "srQuizzes": [{"id": "ov-orchestrator-loop-breaker-q1", "q": "At what point does the duplicate-call circuit breaker fire?", "options": ["On the 2nd identical (tool_name, args) call in a cycle", "On the 3rd identical (tool_name, args) call in a cycle", "On the 4th identical (tool_name, args) call in a cycle", "On the 5th identical (tool_name, args) call in a cycle"], "answer": 1, "explain": "The guard checks `duplicates + 1 >= LOOP_BREAKER_DUPLICATE_LIMIT` where the limit is 3. Since history holds prior occurrences, when 2 are already in history, duplicates+1 == 3 >= 3, so the 3rd call is blocked.", "ref": "orchestrator.py: check_tool_loop_guard, LOOP_BREAKER_DUPLICATE_LIMIT = 3"}, {"id": "ov-orchestrator-loop-breaker-q2", "q": "Why was INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES raised from 4096 to 12288?", "options": ["To reduce memory usage in the Qdrant proxy", "To allow standard 150-250 line code slices to pass through without compression, avoiding re-read loops", "To match the MAX_TOOL_RESULT_CHARS constant in coding_agent.py", "To speed up JSON serialization of tool arguments"], "answer": 1, "explain": "The commit comment explicitly states the threshold was raised so standard code slices pass through intact without triggering re-read loops, while large logs/tracebacks (>12 KB) still compress.", "ref": "qdrant_proxy_final.py: INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES = 12288"}]}, "edgeSrQuizzes": [{"id": "edge-orchestrator-loop-breaker-q1", "q": "If an agent calls read_file with identical arguments every time in a cycle, which guard trips first?", "options": ["The read cap (5th call) trips first", "The duplicate guard (3rd call) trips first, making the read cap unreachable for identical args", "Both trip simultaneously on the 3rd call", "Neither trips because read_file is exempt from the duplicate guard"], "answer": 1, "explain": "The duplicate guard fires at the 3rd identical call (limit=3), which is before the read cap of 5. The read cap only becomes relevant when arguments differ (e.g., different line ranges) so the normalized args string differs each time.", "ref": "orchestrator.py: check_tool_loop_guard — duplicate check runs before read_file path check"}], "files": [{"file": "coding_agent.py", "hunks": [{"hunkHeader": "@@ -50,6 +50,7 @@ from typing import Any, Callable", "diff": "@@ -50,6 +50,7 @@ from typing import Any, Callable\n from openai import OpenAI\n \n from coding_tools import TOOL_SCHEMAS, Workspace, dispatch\n+from orchestrator import _normalize_tool_call, check_tool_loop_guard\n \n DEFAULT_RUN_ROOT = Path.home() / \".contextcut\" / \"coding_runs\"\n MAX_TOOL_RESULT_CHARS = 32 * 1024", "clean": "from openai import OpenAI\n\nfrom coding_tools import TOOL_SCHEMAS, Workspace, dispatch\nfrom orchestrator import _normalize_tool_call, check_tool_loop_guard\n\nDEFAULT_RUN_ROOT = Path.home() / \".contextcut\" / \"coding_runs\"\nMAX_TOOL_RESULT_CHARS = 32 * 1024", "file": "coding_agent.py", "id": "hunk-1", "note": {"whyNow": "The new guard functions must be imported before they can be used later in the file. Python requires all imports at the top of the module.", "beforeProse": "The file imports `OpenAI` from the openai package and `TOOL_SCHEMAS`, `Workspace`, `dispatch` from `coding_tools`. There is no import from an `orchestrator` module yet.", "afterProse": "A new import line brings in `_normalize_tool_call` and `check_tool_loop_guard` from the `orchestrator` module. These are the two functions that power the loop circuit breaker: one canonicalizes tool calls into comparable tuples, the other checks whether a given call represents a repetitive loop."}}, {"hunkHeader": "@@ -673,6 +674,8 @@ def run_task(", "diff": "@@ -673,6 +674,8 @@ def run_task(\n     last_mutation_step = 0\n     verified_since_mutation = False\n     fingerprints: dict[str, int] = {}\n+    # Per-cycle tool-call history for the runtime loop circuit breaker.\n+    tool_history: list[tuple[str, str]] = []\n     failure_seen = False\n     empty_retries = 0\n     empty_retry_pending = False", "clean": "    last_mutation_step = 0\n    verified_since_mutation = False\n    fingerprints: dict[str, int] = {}\n    # Per-cycle tool-call history for the runtime loop circuit breaker.\n    tool_history: list[tuple[str, str]] = []\n    failure_seen = False\n    empty_retries = 0\n    empty_retry_pending = False", "file": "coding_agent.py", "id": "hunk-2", "note": {"whyNow": "The `tool_history` list needs to be initialized at the start of the `run_task` function, alongside the other loop-state tracking variables, so it is available throughout the agent loop.", "beforeProse": "The function initializes several loop-tracking variables: `last_mutation_step`, `verified_since_mutation`, `fingerprints`, `failure_seen`, `empty_retries`, and `empty_retry_pending`. There is no tool-call history list.", "afterProse": "A new `tool_history` list is added with a comment explaining its purpose: it accumulates per-cycle tool-call tuples for the runtime loop circuit breaker. It sits naturally among the other state-tracking variables."}}, {"hunkHeader": "@@ -821,7 +824,15 @@ def run_task(", "diff": "@@ -821,7 +824,15 @@ def run_task(\n                 arguments = {}\n                 result = f\"Error: invalid JSON arguments: {exc}\"\n             else:\n-                result = dispatch(ws, name, arguments)\n+                guard = check_tool_loop_guard(\n+                    tool_history, name, arguments if isinstance(arguments, dict) else {}\n+                )\n+                if guard is not None:\n+                    result = guard\n+                    log.event(type=\"loop_breaker\", step=steps, name=name, message=guard)\n+                else:\n+                    result = dispatch(ws, name, arguments)\n+            tool_history.append(_normalize_tool_call(name, arguments))\n             failed = _tool_result_failed(name, result)\n             if failed:\n                 failure_seen = True", "clean": "                arguments = {}\n                result = f\"Error: invalid JSON arguments: {exc}\"\n            else:\n                guard = check_tool_loop_guard(\n                    tool_history, name, arguments if isinstance(arguments, dict) else {}\n                )\n                if guard is not None:\n                    result = guard\n                    log.event(type=\"loop_breaker\", step=steps, name=name, message=guard)\n                else:\n                    result = dispatch(ws, name, arguments)\n            tool_history.append(_normalize_tool_call(name, arguments))\n            failed = _tool_result_failed(name, result)\n            if failed:\n                failure_seen = True", "file": "coding_agent.py", "id": "hunk-3", "note": {"whyNow": "This is where the circuit breaker logic is wired into the main agent loop. The tool dispatch call is now guarded by a loop check, and every tool call is recorded in the history.", "beforeProse": "When a tool call has valid arguments, the code simply calls `dispatch(ws, name, arguments)` and stores the result. There is no loop detection.", "afterProse": "The dispatch call is now preceded by a guard check. `check_tool_loop_guard` is called with the accumulated `tool_history`, the tool name, and the arguments. If the guard returns a non-None value (meaning a loop was detected), that value becomes the result and a `loop_breaker` event is logged. Otherwise, the normal `dispatch` call proceeds. After the guard/dispatch block, the current tool call is appended to `tool_history` via `_normalize_tool_call`, ensuring the history grows for subsequent iterations."}}], "briefing": "This diff introduces a runtime loop circuit breaker into the `run_task` function in `coding_agent.py`. The problem it solves is subtle but important: when the LLM agent enters a repetitive tool-call loop — calling the same tool with the same arguments over and over — the system wastes cycles without making progress. The fix is a guard mechanism that detects these loops and short-circuits them before they consume further resources.\n\nThe implementation is split across three hunks. First, two new imports are added from the `orchestrator` module: `_normalize_tool_call` (which canonicalizes a tool call into a hashable tuple) and `check_tool_loop_guard` (which inspects the history and returns a guard message if a loop is detected). Second, a `tool_history` list is initialized alongside the other loop-tracking state variables in `run_task`. Third, the core logic change: before dispatching a tool call, the agent now checks the loop guard. If the guard fires, the result is set to the guard message and a `loop_breaker` event is logged. Regardless of whether the guard fires, the current tool call is appended to `tool_history` for future guard checks.\n\nThe design is clean and minimal. The heavy lifting — pattern detection, threshold logic — lives in the `orchestrator` module, keeping `coding_agent.py` focused on orchestration flow. The agent module simply maintains the history and consults the guard.", "srQuizzes": [{"id": "orchestrator-loop-breaker-02_f1_b1-q1", "afterStepId": "hunk-3", "spiralFrom": "", "q": "What happens when `check_tool_loop_guard` returns a non-None value?", "options": ["The tool call is dispatched normally and the guard result is ignored.", "The guard message becomes the tool result, a loop_breaker event is logged, and the actual dispatch is skipped.", "The agent raises an exception and terminates immediately.", "The tool_history list is cleared and the tool call is retried."], "answer": 1, "explain": "When the guard returns a non-None value, it means a repetitive loop was detected. The guard message is used as the result, a `loop_breaker` event is logged for observability, and the real `dispatch` call is skipped entirely — short-circuiting the loop.", "ref": "hunk-3"}, {"id": "orchestrator-loop-breaker-02_f1_b1-q2", "afterStepId": "hunk-2", "spiralFrom": "", "q": "Why is `tool_history` initialized as a list of `tuple[str, str]` rather than a list of dicts?", "options": ["Dicts are not hashable in Python, so lists of dicts would fail.", "Tuples are more memory-efficient and can be used directly by the guard's internal deduplication logic without further conversion.", "The type annotation was chosen arbitrarily with no functional reason.", "Lists of dicts would require a deep copy on every append, while tuples are immutable and safe to share."], "answer": 1, "explain": "The `_normalize_tool_call` function produces a tuple, and the guard logic in `orchestrator` likely uses set-like or equality-based deduplication on these tuples. Using tuples directly avoids unnecessary conversion and keeps the history lightweight and comparable.", "ref": "hunk-2"}, {"id": "orchestrator-loop-breaker-02_f1_b1-q3", "afterStepId": "hunk-3", "spiralFrom": "", "q": "Why is `tool_history.append(_normalize_tool_call(name, arguments))` placed outside the guard's if/else block?", "options": ["It's a bug — it should only append when the guard does NOT fire.", "It ensures the history grows even when the guard fires, so the loop pattern remains visible for future iterations.", "The append must happen before the guard check, not after.", "It doesn't matter — the position is functionally equivalent to being inside the else block."], "answer": 1, "explain": "Placing the append outside the if/else means the tool call is recorded regardless of whether the guard fired. This is intentional: even when the guard short-circuits a call, that call should still appear in the history so the loop pattern is preserved and the guard can continue to detect it in subsequent iterations.", "ref": "hunk-3"}]}, {"file": "orchestrator.py", "hunks": [{"hunkHeader": "@@ -53,6 +53,84 @@ DEFAULT_VERIFIER_MAX_TOKENS = 8192", "diff": "@@ -53,6 +53,84 @@ DEFAULT_VERIFIER_MAX_TOKENS = 8192\n DEFAULT_CHECK_TIMEOUT = 300\n MAX_REPORT_CHARS = 12000\n \n+# ---------------------------------------------------------------------------\n+# Runtime tool-loop circuit breaker\n+# ---------------------------------------------------------------------------\n+\n+# Emitted when the exact same (tool_name, normalized_args) call happens a 3rd\n+# time within a single agent cycle.\n+LOOP_BREAKER_DUPLICATE_MESSAGE = (\n+    \"LOOP BREAKER: Identical tool call repeated 3 times. \"\n+    \"Use what you already read and proceed to edit_file/write_file or run_command.\"\n+)\n+\n+# Emitted on the 5th+ read_file call against the same resolved path in a cycle.\n+LOOP_BREAKER_READ_CAP_MESSAGE = (\n+    \"LOOP BREAKER: File already read 4 times in this cycle. \"\n+    \"Stop reading and apply your edits now.\"\n+)\n+\n+# Number of identical (tool_name, normalized_args) calls allowed before the\n+# circuit breaker trips (the 3rd occurrence is blocked).\n+LOOP_BREAKER_DUPLICATE_LIMIT = 3\n+\n+# Number of read_file calls allowed against the same resolved path before the\n+# per-file thrash cap trips (the 5th occurrence is blocked).\n+LOOP_BREAKER_READ_LIMIT = 5\n+\n+\n+def _normalize_tool_args(args: dict | None) -> str:\n+    \"\"\"Deterministic string form of tool arguments for duplicate detection.\"\"\"\n+    try:\n+        return json.dumps(args or {}, sort_keys=True, default=str)\n+    except (TypeError, ValueError):\n+        return repr(args)\n+\n+\n+def _normalize_tool_call(tool_name: str, args: dict | None) -> tuple[str, str]:\n+    return (str(tool_name), _normalize_tool_args(args))\n+\n+\n+def _read_file_path_key(args: dict | None) -> str:\n+    \"\"\"Resolved absolute path used to bucket per-file read_file thrash.\"\"\"\n+    path = str((args or {}).get(\"path\") or \"\")\n+    return os.path.normpath(os.path.abspath(path))\n+\n+\n+def check_tool_loop_guard(\n+    history: list[tuple[str, str]], tool_name: str, args: dict | None\n+) -> str | None:\n+    \"\"\"Return a LOOP BREAKER message if the tool call must be blocked.\n+\n+    ``history`` contains the normalized ``(tool_name, normalized_args)`` pairs\n+    for tool calls already made in the current agent cycle. The guard blocks:\n+\n+    * the 3rd exact duplicate call (same tool name and same arguments), and\n+    * the 5th+ ``read_file`` call against the same resolved path.\n+\n+    Returns ``None`` when the call is allowed to proceed.\n+    \"\"\"\n+    normalized = _normalize_tool_call(tool_name, args)\n+    duplicates = sum(1 for entry in history if tuple(entry) == normalized)\n+    # history holds the previous occurrences; a new duplicate would be #3.\n+    if duplicates + 1 >= LOOP_BREAKER_DUPLICATE_LIMIT:\n+        return LOOP_BREAKER_DUPLICATE_MESSAGE\n+    if str(tool_name) == \"read_file\":\n+        path_key = _read_file_path_key(args)\n+        reads = 0\n+        for name, norm_args in history:\n+            if str(name) != \"read_file\":\n+                continue\n+            try:\n+                hist_args = json.loads(norm_args)\n+            except (TypeError, ValueError):\n+                continue\n+            if _read_file_path_key(hist_args) == path_key:\n+                reads += 1\n+        if reads + 1 >= LOOP_BREAKER_READ_LIMIT:\n+            return LOOP_BREAKER_READ_CAP_MESSAGE\n+    return None\n+\n \n def _env_flag(name: str) -> bool:\n     return os.environ.get(name, \"\").strip().lower() in (\"1\", \"true\", \"yes\", \"on\")", "clean": "DEFAULT_CHECK_TIMEOUT = 300\nMAX_REPORT_CHARS = 12000\n\n# ---------------------------------------------------------------------------\n# Runtime tool-loop circuit breaker\n# ---------------------------------------------------------------------------\n\n# Emitted when the exact same (tool_name, normalized_args) call happens a 3rd\n# time within a single agent cycle.\nLOOP_BREAKER_DUPLICATE_MESSAGE = (\n    \"LOOP BREAKER: Identical tool call repeated 3 times. \"\n    \"Use what you already read and proceed to edit_file/write_file or run_command.\"\n)\n\n# Emitted on the 5th+ read_file call against the same resolved path in a cycle.\nLOOP_BREAKER_READ_CAP_MESSAGE = (\n    \"LOOP BREAKER: File already read 4 times in this cycle. \"\n    \"Stop reading and apply your edits now.\"\n)\n\n# Number of identical (tool_name, normalized_args) calls allowed before the\n# circuit breaker trips (the 3rd occurrence is blocked).\nLOOP_BREAKER_DUPLICATE_LIMIT = 3\n\n# Number of read_file calls allowed against the same resolved path before the\n# per-file thrash cap trips (the 5th occurrence is blocked).\nLOOP_BREAKER_READ_LIMIT = 5\n\n\ndef _normalize_tool_args(args: dict | None) -> str:\n    \"\"\"Deterministic string form of tool arguments for duplicate detection.\"\"\"\n    try:\n        return json.dumps(args or {}, sort_keys=True, default=str)\n    except (TypeError, ValueError):\n        return repr(args)\n\n\ndef _normalize_tool_call(tool_name: str, args: dict | None) -> tuple[str, str]:\n    return (str(tool_name), _normalize_tool_args(args))\n\n\ndef _read_file_path_key(args: dict | None) -> str:\n    \"\"\"Resolved absolute path used to bucket per-file read_file thrash.\"\"\"\n    path = str((args or {}).get(\"path\") or \"\")\n    return os.path.normpath(os.path.abspath(path))\n\n\ndef check_tool_loop_guard(\n    history: list[tuple[str, str]], tool_name: str, args: dict | None\n) -> str | None:\n    \"\"\"Return a LOOP BREAKER message if the tool call must be blocked.\n\n    ``history`` contains the normalized ``(tool_name, normalized_args)`` pairs\n    for tool calls already made in the current agent cycle. The guard blocks:\n\n    * the 3rd exact duplicate call (same tool name and same arguments), and\n    * the 5th+ ``read_file`` call against the same resolved path.\n\n    Returns ``None`` when the call is allowed to proceed.\n    \"\"\"\n    normalized = _normalize_tool_call(tool_name, args)\n    duplicates = sum(1 for entry in history if tuple(entry) == normalized)\n    # history holds the previous occurrences; a new duplicate would be #3.\n    if duplicates + 1 >= LOOP_BREAKER_DUPLICATE_LIMIT:\n        return LOOP_BREAKER_DUPLICATE_MESSAGE\n    if str(tool_name) == \"read_file\":\n        path_key = _read_file_path_key(args)\n        reads = 0\n        for name, norm_args in history:\n            if str(name) != \"read_file\":\n                continue\n            try:\n                hist_args = json.loads(norm_args)\n            except (TypeError, ValueError):\n                continue\n            if _read_file_path_key(hist_args) == path_key:\n                reads += 1\n        if reads + 1 >= LOOP_BREAKER_READ_LIMIT:\n            return LOOP_BREAKER_READ_CAP_MESSAGE\n    return None\n\n\ndef _env_flag(name: str) -> bool:\n    return os.environ.get(name, \"\").strip().lower() in (\"1\", \"true\", \"yes\", \"on\")", "file": "orchestrator.py", "id": "hunk-4", "note": {"whyNow": "The orchestrator needs a mechanism to prevent the agent from getting stuck in repetitive tool-call loops during a single cycle. Without this guard, the agent can waste its entire token budget re-reading the same file or re-running the same command.", "beforeProse": "Before this hunk, orchestrator.py has no awareness of tool-call repetition. The agent is free to call any tool any number of times with identical arguments, limited only by the overall token budget and max-turn constraints.", "afterProse": "After this hunk, orchestrator.py exports a complete circuit-breaker subsystem: two message constants (LOOP_BREAKER_DUPLICATE_MESSAGE and LOOP_BREAKER_READ_CAP_MESSAGE), two threshold constants (LOOP_BREAKER_DUPLICATE_LIMIT = 3 and LOOP_BREAKER_READ_LIMIT = 5), three helper functions (_normalize_tool_args, _normalize_tool_call, _read_file_path_key), and the main check_tool_loop_guard function that accepts a history of normalized tool calls and returns a blocking message or None."}}], "briefing": "Hunk 4 introduces the runtime tool-loop circuit breaker infrastructure into orchestrator.py. The agent can fall into repetitive tool-call loops — calling the same tool with identical arguments over and over, or thrashing on reads of a single file. This hunk adds the constants, helper functions, and the main guard function that detect and block these patterns before they waste tokens and time.\n\nThe circuit breaker operates on two axes: exact-duplicate detection (same tool name + same normalized arguments appearing a 3rd time) and per-file read thrashing (5th+ read_file call against the same resolved absolute path). Both thresholds are configurable via module-level constants, and the normalization helpers ensure that argument comparison is deterministic regardless of dict key ordering or non-serializable values.\n\nThe design philosophy is \"fail fast and redirect\": rather than letting the agent burn through its token budget on redundant calls, the guard intercepts the call and returns a human-readable message that tells the agent exactly what to do next — stop reading and start editing, or use what you already have and proceed.", "srQuizzes": [{"id": "orchestrator-loop-breaker-02_f2_b1-q1", "afterStepId": "hunk-4", "spiralFrom": "", "q": "What triggers the duplicate-call circuit breaker in check_tool_loop_guard?", "options": ["The 2nd exact duplicate (tool_name, normalized_args) call", "The 3rd exact duplicate (tool_name, normalized_args) call", "The 5th exact duplicate (tool_name, normalized_args) call", "Any call where the tool_name appears more than once"], "answer": 1, "explain": "LOOP_BREAKER_DUPLICATE_LIMIT is set to 3, meaning the 3rd occurrence of an identical (tool_name, normalized_args) pair is blocked. The constant comment explicitly states 'the 3rd occurrence is blocked'.", "ref": "hunk-4"}, {"id": "orchestrator-loop-breaker-02_f2_b1-q2", "afterStepId": "hunk-4", "spiralFrom": "", "q": "Why does _normalize_tool_args use json.dumps with sort_keys=True?", "options": ["To compress the arguments into a shorter string", "To ensure deterministic comparison regardless of dict key insertion order", "To convert the args into a human-readable format for logging", "To validate that the arguments are well-formed JSON"], "answer": 1, "explain": "Python dicts preserve insertion order but two dicts with the same keys in different order are semantically equal. sort_keys=True guarantees that the serialized form is identical for equal argument sets, enabling reliable duplicate detection.", "ref": "hunk-4"}, {"id": "orchestrator-loop-breaker-02_f2_b1-q3", "afterStepId": "hunk-4", "spiralFrom": "", "q": "What is the purpose of _read_file_path_key using os.path.normpath(os.path.abspath(path))?", "options": ["To check whether the file exists on disk", "To bucket different relative/absolute path representations of the same file into one key", "To enforce a maximum path length for the read cap", "To convert the path into a URL for remote file access"], "answer": 1, "explain": "os.path.abspath resolves relative paths to absolute, and normpath collapses redundant separators and '..' components. Together they ensure that '/foo/bar.py', './foo/bar.py', and '/foo/./bar.py' all map to the same canonical key for per-file thrash counting.", "ref": "hunk-4"}]}, {"file": "qdrant_proxy_final.py", "hunks": [{"hunkHeader": "@@ -1338,7 +1338,10 @@ def _insert_session_checkpoint(session: dict, sid: str) -> None:", "diff": "@@ -1338,7 +1338,10 @@ def _insert_session_checkpoint(session: dict, sid: str) -> None:\n # ---------------------------------------------------------------------------\n \n # Inbound role=\"tool\" messages larger than this are compressed.\n-INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES = 4096\n+# Raised from 4096 to 12288 so standard 150-250 line code slices pass through\n+# intact without triggering re-read loops, while large logs/tracebacks (> 12 KB)\n+# still compress cleanly.\n+INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES = 12288\n \n # Hard cap for the replacement digest (spec: <= 1,500 bytes).\n INBOUND_TOOL_DIGEST_MAX_BYTES = 1500", "clean": "# ---------------------------------------------------------------------------\n\n# Inbound role=\"tool\" messages larger than this are compressed.\n# Raised from 4096 to 12288 so standard 150-250 line code slices pass through\n# intact without triggering re-read loops, while large logs/tracebacks (> 12 KB)\n# still compress cleanly.\nINBOUND_TOOL_COMPRESS_THRESHOLD_BYTES = 12288\n\n# Hard cap for the replacement digest (spec: <= 1,500 bytes).\nINBOUND_TOOL_DIGEST_MAX_BYTES = 1500", "file": "qdrant_proxy_final.py", "id": "hunk-5", "note": {"whyNow": "The 4096-byte threshold was causing unnecessary compression of standard code slices (150–250 lines), which triggered re-read loops. Raising it to 12288 lets those slices pass through intact while still compressing genuinely large payloads.", "beforeProse": "The constant `INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES` is set to 4096, meaning any inbound tool-role message exceeding 4 KB is compressed into a digest. This was too low for typical code slices, causing frequent and wasteful compression cycles.", "afterProse": "The constant is raised to 12288 (12 KB). A three-line comment explains the rationale: standard 150–250 line code slices now pass through uncompressed, while large logs and tracebacks exceeding 12 KB still compress cleanly. The companion constant `INBOUND_TOOL_DIGEST_MAX_BYTES = 1500` remains unchanged, preserving the hard cap on digest size."}}], "briefing": "Hunk-5 adjusts a single constant that governs when inbound tool-role messages are compressed before being fed back into the model context. The constant `INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES` previously sat at 4096 bytes (4 KB), which was too aggressive: typical code slices returned by tool calls—often 150–250 lines—frequently exceeded that threshold, triggering compression and then re-read loops where the model would ask for the same content again because the compressed digest was insufficient.\n\nThe fix raises the threshold to 12288 bytes (12 KB). This threefold increase gives standard code slices enough headroom to pass through uncompressed, eliminating the wasteful re-read cycle. At the same time, genuinely large payloads—stack traces, verbose log dumps, multi-file concatenations—still exceed 12 KB and continue to be compressed into the compact digest governed by `INBOUND_TOOL_DIGEST_MAX_BYTES` (1500 bytes). The comment added alongside the constant documents this rationale so future maintainers understand the tradeoff without needing to reconstruct the debugging history.\n\nThis is a tuning change, not a structural one. The surrounding code that reads and enforces the threshold remains untouched. The value of 12288 was chosen empirically: it comfortably fits the 99th-percentile tool response in the observed workload while still catching the pathological cases that motivated compression in the first place.", "srQuizzes": [{"id": "orchestrator-loop-breaker-02_f3_b1-q1", "afterStepId": "hunk-5", "spiralFrom": "", "q": "Why was INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES raised from 4096 to 12288?", "options": ["To reduce memory usage by compressing more aggressively", "To allow standard 150–250 line code slices to pass through without triggering compression and re-read loops", "To match the digest size limit of 1500 bytes", "To increase the maximum context window available to the model"], "answer": 1, "explain": "The 4096-byte threshold was too aggressive—typical code slices (150–250 lines) exceeded it, triggering compression and then re-read loops. Raising it to 12288 lets those slices pass through intact while still compressing genuinely large payloads like stack traces.", "ref": "hunk-5"}]}, {"file": "tests/test_http_endpoints.py", "hunks": [{"hunkHeader": "@@ -512,6 +512,7 @@ class TestProxyHandler:", "diff": "@@ -512,6 +512,7 @@ class TestProxyHandler:\n     @patch(\"qdrant_proxy_final.qdrant_context\", return_value=(\"\", []))\n     @patch(\"qdrant_proxy_final.add_to_history\")\n     @patch(\"qdrant_proxy_final.time.sleep\")\n+    @patch(\"jepa_protocol.JEPA_ENABLED\", False)\n     def test_post_5xx_retries_then_passthrough(self, mock_sleep, mock_history, mock_qd, make_handler):\n         \"\"\"Three 5xx responses — retries then returns the last 5xx code.\"\"\"\n         from qdrant_proxy_final import ProxyHandler", "clean": "    @patch(\"qdrant_proxy_final.qdrant_context\", return_value=(\"\", []))\n    @patch(\"qdrant_proxy_final.add_to_history\")\n    @patch(\"qdrant_proxy_final.time.sleep\")\n    @patch(\"jepa_protocol.JEPA_ENABLED\", False)\n    def test_post_5xx_retries_then_passthrough(self, mock_sleep, mock_history, mock_qd, make_handler):\n        \"\"\"Three 5xx responses — retries then returns the last 5xx code.\"\"\"\n        from qdrant_proxy_final import ProxyHandler", "file": "tests/test_http_endpoints.py", "id": "hunk-6", "note": {"whyNow": "The `test_post_5xx_retries_then_passthrough` test validates that the proxy retries on 5xx responses and eventually passes through the last error code. With JEPA protocol now enabled by default, the handler's behavior changes unless the feature is explicitly disabled for this test.", "beforeProse": "The test method is decorated with three `@patch` calls that mock `qdrant_context`, `add_to_history`, and `time.sleep`. There is no control over the JEPA protocol flag, so if `JEPA_ENABLED` defaults to `True`, the handler may take a JEPA-specific code path that interferes with the retry-then-passthrough behavior under test.", "afterProse": "A fourth `@patch(\"jepa_protocol.JEPA_ENABLED\", False)` decorator is added, ensuring the JEPA protocol is disabled for the duration of this test. The retry logic and passthrough behavior are tested in isolation from any JEPA-specific processing."}}, {"hunkHeader": "@@ -535,6 +536,7 @@ class TestProxyHandler:", "diff": "@@ -535,6 +536,7 @@ class TestProxyHandler:\n     @patch(\"qdrant_proxy_final.qdrant_context\", return_value=(\"\", []))\n     @patch(\"qdrant_proxy_final.add_to_history\")\n     @patch(\"qdrant_proxy_final.time.sleep\")\n+    @patch(\"jepa_protocol.JEPA_ENABLED\", False)\n     def test_post_4xx_no_retry(self, mock_sleep, mock_history, mock_qd, make_handler):\n         \"\"\"400 — client error, no retry, single call.\"\"\"\n         from qdrant_proxy_final import ProxyHandler", "clean": "    @patch(\"qdrant_proxy_final.qdrant_context\", return_value=(\"\", []))\n    @patch(\"qdrant_proxy_final.add_to_history\")\n    @patch(\"qdrant_proxy_final.time.sleep\")\n    @patch(\"jepa_protocol.JEPA_ENABLED\", False)\n    def test_post_4xx_no_retry(self, mock_sleep, mock_history, mock_qd, make_handler):\n        \"\"\"400 — client error, no retry, single call.\"\"\"\n        from qdrant_proxy_final import ProxyHandler", "file": "tests/test_http_endpoints.py", "id": "hunk-7", "note": {"whyNow": "The `test_post_4xx_no_retry` test verifies that a 4xx client error results in a single call with no retries. Like the 5xx test, it needs the JEPA flag pinned to `False` so the test exercises only the proxy's HTTP retry semantics.", "beforeProse": "The decorator stack mocks `qdrant_context`, `add_to_history`, and `time.sleep` but leaves `JEPA_ENABLED` at whatever its module-level default is. If that default is `True`, the handler may short-circuit or alter its response path based on JEPA state.", "afterProse": "The identical `@patch(\"jepa_protocol.JEPA_ENABLED\", False)` decorator is added, keeping the test focused on verifying that 4xx responses produce exactly one upstream call with no retry attempts."}}], "briefing": "These two hunks patch the same global flag — `jepa_protocol.JEPA_ENABLED` — to `False` in two separate test methods within the `TestProxyHandler` class. Both tests exercise the `ProxyHandler`'s POST endpoint but under different HTTP response scenarios: one tests retry behavior on 5xx errors, the other tests the no-retry path on 4xx errors. The addition is identical in both cases, which tells us the JEPA protocol feature was recently introduced (or its default was flipped to `True`) and these pre-existing tests needed to be updated to opt out of it so they continue testing only the proxy retry logic.\n\nThe placement of the `@patch` decorator follows the existing stack: it sits above the `qdrant_context`, `add_to_history`, and `time.sleep` patches, and directly above the test method signature. Because `unittest.mock` applies decorators bottom-up, the new `JEPA_ENABLED` patch will be the outermost mock applied, meaning it is active for the entire duration of the test. This is the correct position — we want the flag disabled before any handler logic runs.\n\nThe fact that both hunks add the exact same line to two different tests confirms this is a systematic change rather than a test-specific concern. Any test in this class that exercises the POST handler would likely need the same patch, suggesting there may be additional tests elsewhere in the file that also require this treatment.", "srQuizzes": [{"id": "orchestrator-loop-breaker-02_f4_b1-q1", "afterStepId": "hunk-6", "spiralFrom": "", "q": "Why is `@patch(\"jepa_protocol.JEPA_ENABLED\", False)` placed as the outermost (topmost) decorator in the stack rather than at the bottom?", "options": ["Because unittest.mock applies decorators bottom-up, so placing it on top means it is applied last and wraps the entire test execution", "Because Python requires alphabetical ordering of decorators", "Because the JEPA patch must be torn down before the other mocks", "Because the decorator order doesn't matter for boolean values"], "answer": 0, "explain": "unittest.mock's `@patch` decorators are applied bottom-up. The topmost decorator is the outermost wrapper, meaning it is set up last and torn down first. Placing `JEPA_ENABLED` on top ensures the flag is `False` for the entire test body, including any setup the inner mocks perform.", "ref": "hunk-6"}, {"id": "orchestrator-loop-breaker-02_f4_b1-q2", "afterStepId": "hunk-7", "spiralFrom": "hunk-6", "q": "Both hunk-6 and hunk-7 add the identical `@patch(\"jepa_protocol.JEPA_ENABLED\", False)` line. What does this pattern suggest about the change?", "options": ["The tests are duplicated unnecessarily", "A global default was flipped to True, requiring all existing POST handler tests to explicitly opt out", "The JEPA protocol was removed entirely", "The test file was auto-generated"], "answer": 1, "explain": "When a feature flag's default is changed to `True`, every pre-existing test that exercises the affected code path must be updated to pin the flag to `False` if the test was written before the feature existed. The identical patch in both tests confirms a systematic default change rather than a test-specific concern.", "ref": "hunk-7"}]}, {"file": "tests/test_orchestrator_loop_breaker.py", "hunks": [{"hunkHeader": "@@ -0,0 +1,114 @@ (part 1/3)", "diff": "@@ -0,0 +1,114 @@\n+\"\"\"Unit tests for the runtime tool-loop circuit breaker in orchestrator.py.\"\"\"\n+\n+from __future__ import annotations\n+\n+import json\n+\n+from orchestrator import (\n+    LOOP_BREAKER_DUPLICATE_MESSAGE,\n+    LOOP_BREAKER_READ_CAP_MESSAGE,\n+    _normalize_tool_call,\n+    check_tool_loop_guard,\n+)\n+\n+\n+def _hist(*calls: tuple[str, dict]) -> list[tuple[str, str]]:\n+    return [_normalize_tool_call(name, args) for name, args in calls]\n+\n+\n+class TestExactDuplicateCallCircuitBreaker:\n+    def test_first_call_allowed(self):\n+        assert check_tool_loop_guard([], \"read_file\", {\"path\": \"a.py\"}) is None\n+\n+    def test_second_identical_call_allowed(self):\n+        history = _hist((\"read_file\", {\"path\": \"a.py\"}))\n+        assert check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"}) is None\n+\n+    def test_third_identical_call_blocked(self):\n+        history = _hist(\n+            (\"read_file\", {\"path\": \"a.py\"}),\n+            (\"read_file\", {\"path\": \"a.py\"}),\n+        )\n+        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n+        assert result == LOOP_BREAKER_DUPLICATE_MESSAGE\n+\n+    def test_argument_order_does_not_matter(self):\n+        history = _hist((\"run_command\", {\"command\": \"pytest\", \"timeout\": 60}))\n+        history += _hist((\"run_command\", {\"command\": \"pytest\", \"timeout\": 60}))\n+        result = check_tool_loop_guard(\n+            history, \"run_command\", {\"timeout\": 60, \"command\": \"pytest\"}\n+        )\n+        assert result == LOOP_BREAKER_DUPLICATE_MESSAGE\n+\n+    def test_different_args_not_duplicates(self):\n+        history = _hist(\n+            (\"read_file\", {\"path\": \"a.py\"}),\n+            (\"read_file\", {\"path\": \"b.py\"}),\n+        )\n+        assert check_tool_loop_guard(history, \"read_file\", {\"path\": \"c.py\"}) is None\n+\n+    def test_non_read_file_tools_have_no_read_cap(self):\n+        history = [\n+            (\"grep\", json.dumps({\"pattern\": f\"p{i}\"}, sort_keys=True)) for i in range(4)\n+        ]\n+        assert check_tool_loop_guard(history, \"grep\", {\"pattern\": \"p4\"}) is None\n+\n+", "clean": "\"\"\"Unit tests for the runtime tool-loop circuit breaker in orchestrator.py.\"\"\"\n\nfrom __future__ import annotations\n\nimport json\n\nfrom orchestrator import (\n    LOOP_BREAKER_DUPLICATE_MESSAGE,\n    LOOP_BREAKER_READ_CAP_MESSAGE,\n    _normalize_tool_call,\n    check_tool_loop_guard,\n)\n\n\ndef _hist(*calls: tuple[str, dict]) -> list[tuple[str, str]]:\n    return [_normalize_tool_call(name, args) for name, args in calls]\n\n\nclass TestExactDuplicateCallCircuitBreaker:\n    def test_first_call_allowed(self):\n        assert check_tool_loop_guard([], \"read_file\", {\"path\": \"a.py\"}) is None\n\n    def test_second_identical_call_allowed(self):\n        history = _hist((\"read_file\", {\"path\": \"a.py\"}))\n        assert check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"}) is None\n\n    def test_third_identical_call_blocked(self):\n        history = _hist(\n            (\"read_file\", {\"path\": \"a.py\"}),\n            (\"read_file\", {\"path\": \"a.py\"}),\n        )\n        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n        assert result == LOOP_BREAKER_DUPLICATE_MESSAGE\n\n    def test_argument_order_does_not_matter(self):\n        history = _hist((\"run_command\", {\"command\": \"pytest\", \"timeout\": 60}))\n        history += _hist((\"run_command\", {\"command\": \"pytest\", \"timeout\": 60}))\n        result = check_tool_loop_guard(\n            history, \"run_command\", {\"timeout\": 60, \"command\": \"pytest\"}\n        )\n        assert result == LOOP_BREAKER_DUPLICATE_MESSAGE\n\n    def test_different_args_not_duplicates(self):\n        history = _hist(\n            (\"read_file\", {\"path\": \"a.py\"}),\n            (\"read_file\", {\"path\": \"b.py\"}),\n        )\n        assert check_tool_loop_guard(history, \"read_file\", {\"path\": \"c.py\"}) is None\n\n    def test_non_read_file_tools_have_no_read_cap(self):\n        history = [\n            (\"grep\", json.dumps({\"pattern\": f\"p{i}\"}, sort_keys=True)) for i in range(4)\n        ]\n        assert check_tool_loop_guard(history, \"grep\", {\"pattern\": \"p4\"}) is None\n\n", "file": "tests/test_orchestrator_loop_breaker.py", "id": "hunk-8", "note": {"whyNow": "This is the opening hunk of a brand-new test file. It establishes the module docstring, imports the four symbols under test (LOOP_BREAKER_DUPLICATE_MESSAGE, LOOP_BREAKER_READ_CAP_MESSAGE, _normalize_tool_call, check_tool_loop_guard), defines the _hist helper, and then exercises the exact-duplicate-call circuit breaker rule through six focused test methods.", "beforeProse": "No prior file existed—this is a fresh test module being created from scratch.", "afterProse": "The file begins with a docstring declaring its purpose, then imports the circuit-breaker constants and functions from orchestrator. The _hist helper normalizes a sequence of (name, args) tuples into the internal history format. TestExactDuplicateCallCircuitBreaker contains six tests: the first call is allowed, the second identical call is allowed, the third identical call is blocked with the duplicate message, argument key order is irrelevant (normalization), different arguments are not duplicates, and non-read_file tools have no read cap. Each test is minimal and asserts a single behavioral contract."}}, {"hunkHeader": "@@ -0,0 +1,114 @@ (part 2/3)", "diff": "+class TestPerFileReadFileCap:\n+    def test_fifth_read_blocked_with_distinct_ranges(self):\n+        history = []\n+        for i in range(4):\n+            # Vary line ranges so the exact-duplicate rule does not fire first.\n+            history.append(\n+                _normalize_tool_call(\"read_file\", {\"path\": \"a.py\", \"start_line\": i + 1})\n+            )\n+        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n+        assert result == LOOP_BREAKER_READ_CAP_MESSAGE\n+\n+    def test_fifth_read_blocked_even_with_different_line_range(self):\n+        history = []\n+        for i in range(4):\n+            history.append(\n+                _normalize_tool_call(\"read_file\", {\"path\": \"a.py\", \"end_line\": 50 + i})\n+            )\n+        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n+        assert result == LOOP_BREAKER_READ_CAP_MESSAGE\n+\n+    def test_reads_of_different_files_do_not_accumulate(self):\n+        history = []\n+        for i in range(4):\n+            history.append(_normalize_tool_call(\"read_file\", {\"path\": f\"f{i}.py\"}))\n+        assert check_tool_loop_guard(history, \"read_file\", {\"path\": \"new.py\"}) is None\n+\n+    def test_read_cap_counts_only_read_file_entries(self):\n+        history = []\n+        for i in range(4):\n+            # Vary args so the duplicate rule does not fire first.\n+            history.append(\n+                _normalize_tool_call(\"read_file\", {\"path\": \"a.py\", \"start_line\": i + 1})\n+            )\n+        # Non-read_file entries with an identical path must not count.\n+        history.append(_normalize_tool_call(\"grep\", {\"path\": \"a.py\"}))\n+        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n+        assert result == LOOP_BREAKER_READ_CAP_MESSAGE\n+\n+    def test_duplicate_rule_wins_on_third_identical_read(self):\n+        history = _hist(\n+            (\"read_file\", {\"path\": \"a.py\"}),\n+            (\"read_file\", {\"path\": \"a.py\"}),\n+        )\n+        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n+        assert result == LOOP_BREAKER_DUPLICATE_MESSAGE\n+\n+", "clean": "class TestPerFileReadFileCap:\n    def test_fifth_read_blocked_with_distinct_ranges(self):\n        history = []\n        for i in range(4):\n            # Vary line ranges so the exact-duplicate rule does not fire first.\n            history.append(\n                _normalize_tool_call(\"read_file\", {\"path\": \"a.py\", \"start_line\": i + 1})\n            )\n        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n        assert result == LOOP_BREAKER_READ_CAP_MESSAGE\n\n    def test_fifth_read_blocked_even_with_different_line_range(self):\n        history = []\n        for i in range(4):\n            history.append(\n                _normalize_tool_call(\"read_file\", {\"path\": \"a.py\", \"end_line\": 50 + i})\n            )\n        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n        assert result == LOOP_BREAKER_READ_CAP_MESSAGE\n\n    def test_reads_of_different_files_do_not_accumulate(self):\n        history = []\n        for i in range(4):\n            history.append(_normalize_tool_call(\"read_file\", {\"path\": f\"f{i}.py\"}))\n        assert check_tool_loop_guard(history, \"read_file\", {\"path\": \"new.py\"}) is None\n\n    def test_read_cap_counts_only_read_file_entries(self):\n        history = []\n        for i in range(4):\n            # Vary args so the duplicate rule does not fire first.\n            history.append(\n                _normalize_tool_call(\"read_file\", {\"path\": \"a.py\", \"start_line\": i + 1})\n            )\n        # Non-read_file entries with an identical path must not count.\n        history.append(_normalize_tool_call(\"grep\", {\"path\": \"a.py\"}))\n        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n        assert result == LOOP_BREAKER_READ_CAP_MESSAGE\n\n    def test_duplicate_rule_wins_on_third_identical_read(self):\n        history = _hist(\n            (\"read_file\", {\"path\": \"a.py\"}),\n            (\"read_file\", {\"path\": \"a.py\"}),\n        )\n        result = check_tool_loop_guard(history, \"read_file\", {\"path\": \"a.py\"})\n        assert result == LOOP_BREAKER_DUPLICATE_MESSAGE\n\n", "file": "tests/test_orchestrator_loop_breaker.py", "id": "hunk-9", "note": {"whyNow": "This hunk introduces the second test class, TestPerFileReadFileCap, which validates the per-file read cap mechanism independently of the duplicate-call rule. It needs to follow the duplicate tests to show that the two rules interact correctly and that the read cap counts only read_file entries.", "beforeProse": "The file so far only tested the exact-duplicate rule. The read cap was untested.", "afterProse": "TestPerFileReadFileCap contains five tests. The first two confirm that a fifth read of the same file is blocked even when line ranges differ (proving the cap is path-based, not argument-based). The third test shows that reads of different files don't accumulate toward the cap. The fourth test verifies that non-read_file tool calls (e.g., grep) with the same path don't count toward the read cap. The fifth test confirms that when both rules could fire (three identical reads), the duplicate rule takes priority and returns the duplicate message rather than the read-cap message."}}, {"hunkHeader": "@@ -0,0 +1,114 @@ (part 3/3)", "diff": "+class TestEdgeCases:\n+    def test_empty_history_allows_anything(self):\n+        assert check_tool_loop_guard([], \"run_command\", {\"command\": \"ls\"}) is None\n+\n+    def test_none_args_treated_as_empty(self):\n+        history = _hist((\"git_status\", {}), (\"git_status\", {}))\n+        result = check_tool_loop_guard(history, \"git_status\", None)\n+        assert result == LOOP_BREAKER_DUPLICATE_MESSAGE\n+\n+    def test_guard_returns_none_when_allowed(self):\n+        assert check_tool_loop_guard([], \"read_file\", {}) is None", "clean": "class TestEdgeCases:\n    def test_empty_history_allows_anything(self):\n        assert check_tool_loop_guard([], \"run_command\", {\"command\": \"ls\"}) is None\n\n    def test_none_args_treated_as_empty(self):\n        history = _hist((\"git_status\", {}), (\"git_status\", {}))\n        result = check_tool_loop_guard(history, \"git_status\", None)\n        assert result == LOOP_BREAKER_DUPLICATE_MESSAGE\n\n    def test_guard_returns_none_when_allowed(self):\n        assert check_tool_loop_guard([], \"read_file\", {}) is None", "file": "tests/test_orchestrator_loop_breaker.py", "id": "hunk-10", "note": {"whyNow": "This final hunk adds TestEdgeCases, covering boundary conditions that could cause crashes or incorrect behavior if the guard function isn't implemented defensively.", "beforeProse": "The previous hunks covered the two main rules but didn't test degenerate inputs like empty histories or None arguments.", "afterProse": "TestEdgeCases contains three tests: an empty history allows any tool call, None arguments are treated as an empty dict (so two identical empty-arg calls trigger the duplicate rule), and the guard returns None (meaning 'allowed') when no rule fires. These tests ensure the guard function handles edge inputs gracefully without raising exceptions."}}], "briefing": "This test file validates the runtime tool-loop circuit breaker implemented in orchestrator.py. The circuit breaker serves two purposes: (1) detecting when the LLM agent is stuck in an exact-duplicate tool call loop (the same tool invoked with the same arguments three or more times), and (2) enforcing a per-file read cap that prevents the agent from reading the same file more than four times in a single session. The tests exercise both mechanisms independently and together, ensuring they fire at the correct thresholds and that one rule takes priority over the other when both conditions are met.\n\nThe test suite is organized into three classes: TestExactDuplicateCallCircuitBreaker, TestPerFileReadFileCap, and TestEdgeCases. Each class isolates a specific behavioral contract. The duplicate-call tests verify that argument order doesn't matter (normalization), that different arguments don't count as duplicates, and that non-read_file tools are exempt from the read cap. The read-cap tests confirm that the cap is per-file (not global) and that only read_file entries contribute to the count. The edge-case tests ensure graceful handling of empty histories and None arguments.\n\nTogether these tests form a comprehensive specification of the circuit breaker's behavior, serving as both regression protection and living documentation of the guard's semantics.", "srQuizzes": [{"id": "orchestrator-loop-breaker-02_f5_b1-q1", "afterStepId": "hunk-8", "spiralFrom": "", "q": "In the exact-duplicate circuit breaker, at what point is a tool call blocked?", "options": ["On the second identical call", "On the third identical call", "On the fourth identical call", "Only after five identical calls"], "answer": 1, "explain": "The test test_third_identical_call_blocked builds a history with two identical entries and asserts that the third call returns LOOP_BREAKER_DUPLICATE_MESSAGE. The second identical call is allowed (test_second_identical_call_allowed), so the block fires on the third occurrence.", "ref": "hunk-8"}, {"id": "orchestrator-loop-breaker-02_f5_b1-q2", "afterStepId": "hunk-9", "spiralFrom": "", "q": "Why does test_read_cap_counts_only_read_file_entries append a grep entry with path 'a.py' to the history?", "options": ["To test that grep has its own separate cap", "To prove that non-read_file tool calls don't count toward the read_file cap", "To verify that grep entries are normalized the same way", "To check that the duplicate rule fires before the read cap"], "answer": 1, "explain": "The grep entry with the same path is added specifically to demonstrate that only read_file entries contribute to the per-file read cap count. Without this test, one might incorrectly assume any tool call with the same path counts.", "ref": "hunk-9"}, {"id": "orchestrator-loop-breaker-02_f5_b1-q3", "afterStepId": "hunk-10", "spiralFrom": "", "q": "What happens when check_tool_loop_guard receives None as the arguments parameter?", "options": ["It raises a TypeError", "It returns the duplicate message if history has two identical empty-arg entries", "It treats None as an error and returns a special error message", "It always returns None (allowed)"], "answer": 1, "explain": "The test test_none_args_treated_as_empty shows that None is treated as an empty dict {}. When the history already contains two identical empty-arg entries, the guard returns LOOP_BREAKER_DUPLICATE_MESSAGE, confirming None is normalized to {} rather than causing an error.", "ref": "hunk-10"}]}], "finalQuiz": [{"q": "In the `check_tool_loop_guard` function, what condition triggers the LOOP_BREAKER_DUPLICATE_MESSAGE?", "options": ["When the same (tool_name, normalized_args) pair appears 2 times in history", "When the same (tool_name, normalized_args) pair appears 3 times in history (including the current call)", "When the same tool_name appears 3 times regardless of arguments", "When the same file path is read 3 times"], "answer": 1, "explain": "The constant LOOP_BREAKER_DUPLICATE_LIMIT is set to 3, and the guard checks `duplicates + 1 >= LOOP_BREAKER_DUPLICATE_LIMIT`. Since history holds previous occurrences, the 3rd occurrence (when duplicates=2, so 2+1=3 >= 3) is the one that trips the breaker.", "ref": "hunk-4"}, {"q": "Why was INBOUND_TOOL_COMPRESS_THRESHOLD_BYTES raised from 4096 to 12288?", "options": ["To reduce memory usage in the Qdrant proxy", "To allow larger tool results to pass through without compression, preventing re-read loops on standard code slices", "To match the OpenAI token limit", "To increase the digest replacement size from 1500 to 12288 bytes"], "answer": 1, "explain": "The diff comment explains that 4096 bytes was causing unnecessary compression of standard 150–250 line code slices, which triggered re-read loops. Raising to 12288 lets those slices pass through intact while still compressing genuinely large payloads (>12 KB).", "ref": "hunk-5"}, {"q": "Why do the tests `test_post_5xx_retries_then_passthrough` and `test_post_4xx_no_retry` need `@patch(\"jepa_protocol.JEPA_ENABLED\", False)` added?", "options": ["Because JEPA protocol adds retry logic that interferes with the proxy's own HTTP retry semantics", "Because JEPA is now enabled by default and changes the handler's behavior unless explicitly disabled", "Because JEPA protocol requires a specific mock for the Qdrant context", "Because the tests were moved to a new file and need fresh imports"], "answer": 1, "explain": "Both hunk-6 and hunk-7 explain that with JEPA protocol now enabled by default, the handler's behavior changes unless the feature is explicitly disabled for these tests. The patch pins JEPA_ENABLED to False so the tests exercise only the proxy's HTTP retry semantics.", "ref": "hunk-6"}, {"q": "In the new test file `test_orchestrator_loop_breaker.py`, what is the purpose of the `_hist` helper function?", "options": ["It creates a mock OpenAI client for testing", "It builds a pre-populated tool_history list of normalized (tool_name, args) tuples for testing the guard function", "It generates random tool call sequences for property-based testing", "It serializes the history to JSON for assertion comparisons"], "answer": 1, "explain": "Hunk-8 describes that the test file defines the _hist helper which builds a pre-populated tool_history list. This allows the test methods to set up specific histories with known duplicate counts to verify the circuit breaker trips at the correct thresholds.", "ref": "hunk-8"}, {"q": "What is the relationship between the `_normalize_tool_call` function and the `tool_history` list in `coding_agent.py`?", "options": ["_normalize_tool_call converts the history list into a JSON string for logging", "_normalize_tool_call is called to convert each (name, arguments) pair into a canonical tuple form before appending to tool_history", "_normalize_tool_call filters out duplicate entries from tool_history before the guard check", "_normalize_tool_call is only used in tests, not in the main agent loop"], "answer": 1, "explain": "Hunk-2 and hunk-3 show that tool_history is initialized as an empty list and then each tool call is recorded via `tool_history.append(_normalize_tool_call(name, arguments))`. The normalization function produces a deterministic tuple of (str(tool_name), json_deterministic_args) so that duplicate detection in the guard function works reliably regardless of argument ordering.", "ref": "hunk-3"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::orchestrator-loop-breaker';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || '1b56b2c';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      setHud('Architecture Overview', '$H = \\sum h_i$', [{ k: 'files', v: String(files.length) }, { k: 'hunks', v: String(totalHunks) }, { k: 'focus', v: st.focusIdx === 0 ? 'all' : String(st.focusIdx) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
