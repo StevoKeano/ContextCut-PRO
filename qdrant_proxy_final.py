@@ -270,6 +270,91 @@ ALLOWED_EXT = {
     ".docx",
     ".xlsx",
 }
+GLOSSARY_PATH = KB_DIR / ".glossary.json"
+_glossary_cache = {"mtime": None, "data": {}}
+
+
+def _glossary_valid(data) -> bool:
+    return isinstance(data, dict) and all(
+        isinstance(v, list) and all(isinstance(a, str) for a in v)
+        for v in data.values()
+    )
+
+
+def load_glossary() -> dict:
+    """Load the user glossary (canonical term -> aliases). Empty dict if absent.
+
+    Mtime-checked so edits in ~/contextcut/knowledge/.glossary.json take effect
+    immediately without a proxy restart.
+    """
+    try:
+        mtime = GLOSSARY_PATH.stat().st_mtime
+    except OSError:
+        _glossary_cache["mtime"] = None
+        _glossary_cache["data"] = {}
+        return {}
+    if _glossary_cache["mtime"] != mtime:
+        try:
+            data = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+            if not _glossary_valid(data):
+                data = {}
+        except Exception:
+            data = {}
+        _glossary_cache["mtime"] = mtime
+        _glossary_cache["data"] = data
+    return _glossary_cache["data"]
+
+
+def save_glossary(data) -> None:
+    """Validate and persist the glossary map. Raises ValueError on bad shape."""
+    if not _glossary_valid(data):
+        raise ValueError("glossary must be an object mapping terms to lists of strings")
+    KB_DIR.mkdir(parents=True, exist_ok=True)
+    GLOSSARY_PATH.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    _glossary_cache["mtime"] = GLOSSARY_PATH.stat().st_mtime
+    _glossary_cache["data"] = data
+
+
+def expand_query_glossary(query: str) -> tuple[str, list[str]]:
+    """Expand a query with glossary aliases for lexical (BM25) search only.
+
+    Matches glossary keys and aliases case-insensitively against the query and
+    appends any missing counterpart terms. The dense embedding query is never
+    modified — callers pass the original query to the vector search.
+    Returns (expanded_query, fired_labels).
+    """
+    glossary = load_glossary()
+    if not glossary:
+        return query, []
+    ql = query.lower()
+    fired = []
+    additions = []
+    for term, aliases in glossary.items():
+        keys = [term] + [a for a in aliases if isinstance(a, str)]
+        hit_key = None
+        hit_alias = None
+        for k in keys:
+            kl = k.lower().strip()
+            if kl and (f" {kl} " in f" {ql} " or kl in ql):
+                if k == term:
+                    hit_key = k
+                else:
+                    hit_alias = k
+                break
+        if hit_key is None:
+            continue
+        fired.append(f"{hit_key} -> {', '.join(glossary[hit_key])}")
+        for k in keys:
+            if k.lower() not in ql and k not in additions:
+                additions.append(k)
+    if not additions:
+        return query, fired
+    expanded = query + " " + " ".join(additions)
+    return expanded, fired
+
+
 LISTEN_PORT = int(os.getenv("CONTEXTCUT_PROXY_PORT", "18788"))
 DASHBOARD_PORT = int(os.getenv("CONTEXTCUT_DASHBOARD_PORT", "18787"))
 CTX_LIMIT = int(os.getenv("CONTEXTCUT_CTX_LIMIT", "32768"))
@@ -2211,7 +2296,8 @@ def qdrant_context(query: str) -> tuple[str, list[dict]]:
             try:
                 idx = _get_bm25_index(qclient)
                 if idx is not None:
-                    bm25_res = idx.search(query, limit=TOP_K * 2)
+                    bm25_query, _glossary_fired = expand_query_glossary(query)
+                    bm25_res = idx.search(bm25_query, limit=TOP_K * 2)
                     if bm25_res:
                         k = 60
                         rrf = {}
@@ -3736,6 +3822,16 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp
       </div>
     </div>
 
+    <div class="form-group">
+      <label>Glossary (JSON)</label>
+      <textarea id="glossaryJson" rows="6" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:8px 12px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;resize:vertical" placeholder='{{"term": ["alias1", "alias2"]}}'></textarea>
+      <div style="font-size:10px;color:var(--muted);margin-top:4px">Canonical term → list of aliases. Used to expand vector-search queries with synonyms.</div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-secondary" id="glossarySaveBtn" onclick="saveGlossary()">Save Glossary</button>
+        <span class="status" id="glossaryStatus"></span>
+      </div>
+    </div>
+
   </div>
 </div>
 
@@ -3986,6 +4082,65 @@ onProviderChange();
 selectedModelName = savedModelFromServer || selectedModelName;
 renderSelectedModel();
 document.getElementById('togBtn').addEventListener('click',togTheme);
+loadGlossary();
+
+async function loadGlossary() {{
+  const status = document.getElementById('glossaryStatus');
+  const ta = document.getElementById('glossaryJson');
+  try {{
+    const resp = await fetch('/api/knowledge/glossary');
+    const data = await resp.json();
+    if (resp.ok) {{
+      ta.value = JSON.stringify(data, null, 2);
+      status.className = 'status';
+      status.textContent = '';
+    }} else {{
+      status.className = 'status err';
+      status.textContent = 'Load failed: ' + (data.error || resp.status);
+    }}
+  }} catch(e) {{
+    status.className = 'status err';
+    status.textContent = 'Load failed: ' + e.message;
+  }}
+}}
+
+async function saveGlossary() {{
+  const btn = document.getElementById('glossarySaveBtn');
+  const status = document.getElementById('glossaryStatus');
+  const ta = document.getElementById('glossaryJson');
+  let data;
+  try {{
+    data = JSON.parse(ta.value || '{{}}');
+  }} catch(e) {{
+    status.className = 'status err';
+    status.textContent = 'Invalid JSON: ' + e.message;
+    return;
+  }}
+  btn.disabled = true;
+  status.className = 'status';
+  status.textContent = 'Saving...';
+  try {{
+    const resp = await fetch('/api/knowledge/glossary', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify(data)
+    }});
+    const result = await resp.json();
+    if (resp.ok) {{
+      status.className = 'status ok';
+      status.textContent = 'Saved ✓';
+      setTimeout(() => {{ status.textContent = ''; }}, 3000);
+    }} else {{
+      status.className = 'status err';
+      status.textContent = 'Save failed: ' + (result.error || resp.status);
+    }}
+  }} catch(e) {{
+    status.className = 'status err';
+    status.textContent = 'Save failed: ' + e.message;
+  }} finally {{
+    btn.disabled = false;
+  }}
+}}
 </script>
 </body>
 </html>"""
@@ -10153,6 +10308,14 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == "/api/knowledge/glossary":
+            body = json.dumps(load_glossary()).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/api/knowledge/files":
             import glob as _glob
 
@@ -11506,6 +11669,34 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                 else:
                     fpath.write_text(content, encoding="utf-8")
                     print(f"[contextcut] File saved: {fpath.name}")
+                    resp = json.dumps({"ok": True}).encode()
+                    self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+                return
+            except Exception as e:
+                err = json.dumps({"error": str(e)}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
+
+        # ── Knowledge: glossary save ──
+        if self.path == "/api/knowledge/glossary":
+            try:
+                body = json.loads(raw_body)
+                if not _glossary_valid(body):
+                    resp = json.dumps(
+                        {"error": "glossary must be an object mapping terms to lists of strings"}
+                    ).encode()
+                    self.send_response(400)
+                else:
+                    save_glossary(body)
+                    print(f"[contextcut] Glossary saved ({len(body)} entries)")
                     resp = json.dumps({"ok": True}).encode()
                     self.send_response(200)
                 self.send_header("Content-Type", "application/json")
