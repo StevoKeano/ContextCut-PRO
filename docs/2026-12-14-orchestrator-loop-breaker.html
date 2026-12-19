@@ -152,6 +152,11 @@
   .side-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
   .side-head h1 { margin:0; flex:1 1 auto; min-width:0; }
   #hudHideBtn { flex:0 0 auto; white-space:nowrap; }
+
+.quiz-answered-saved {
+  outline: 2px solid #4ade80;
+  outline-offset: 1px;
+}
 </style>
 </head>
 <body>
@@ -297,6 +302,74 @@ hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
 hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
 
 // --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
+// --- Persist quiz answers in localStorage with date/time hover ---
+(() => {
+  const PAGE_KEY = 'si_tut_quiz_v1:' + window.location.pathname;
+  const load = () => {
+    try { return JSON.parse(localStorage.getItem(PAGE_KEY) || '{}') || {}; }
+    catch (_) { return {}; }
+  };
+  const save = (data) => {
+    try { localStorage.setItem(PAGE_KEY, JSON.stringify(data)); }
+    catch (_) {}
+  };
+  const formatTs = (iso) => {
+    try {
+      return new Date(iso).toLocaleString(undefined, {
+        year: 'numeric', month: 'short', day: 'numeric',
+        hour: 'numeric', minute: '2-digit'
+      });
+    } catch (_) { return iso; }
+  };
+
+  // Match common quiz option buttons rendered inside quiz containers
+  const restoreAndBind = () => {
+    const state = load();
+    const groups = document.querySelectorAll('.quiz-q, .quiz-item, [data-quiz-id], .quiz-block');
+    groups.forEach((group, gIdx) => {
+      const qKey = group.dataset.quizId || group.id || `q_${gIdx}`;
+      const buttons = group.querySelectorAll('button, .quiz-opt, input[type="radio"]');
+      const saved = state[qKey];
+
+      buttons.forEach((btn, bIdx) => {
+        // Restore visual state + hover timestamp
+        if (saved && saved.idx === bIdx) {
+          btn.classList.add('quiz-answered-saved');
+          if (btn.tagName === 'INPUT') btn.checked = true;
+          btn.title = `Answered: ${formatTs(saved.ts)}`;
+          group.title = `Answered: ${formatTs(saved.ts)}`;
+        }
+        // Save on click (do not block existing quiz grading handler)
+        if (!btn.dataset.persistBound) {
+          btn.dataset.persistBound = '1';
+          btn.addEventListener('click', () => {
+            const cur = load();
+            const ts = new Date().toISOString();
+            cur[qKey] = { idx: bIdx, ts };
+            save(cur);
+            buttons.forEach((b) => {
+              b.classList.remove('quiz-answered-saved');
+              b.removeAttribute('title');
+            });
+            btn.classList.add('quiz-answered-saved');
+            const label = `Answered: ${formatTs(ts)}`;
+            btn.title = label;
+            group.title = label;
+          });
+        }
+      });
+    });
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', restoreAndBind);
+  } else {
+    restoreAndBind();
+  }
+  // Re-bind if the tutorial dynamically renders quiz sections on tab/step switch
+  new MutationObserver(restoreAndBind).observe(document.body, { childList: true, subtree: true });
+})();
+
 const backTutorialsBtn = document.getElementById('backTutorialsBtn');
 if (backTutorialsBtn) {
   try {
