@@ -34,7 +34,7 @@ class TestCountTokens:
             import importlib
             import qdrant_proxy_final
 
-            importlib.reload(qdrant_proxy_final)
+            import qdrant_proxy_final.legacy as _qpl; importlib.reload(_qpl)
             from qdrant_proxy_final import count_tokens, TOKEN_METHOD
 
             assert TOKEN_METHOD == "estimate ±5%"
@@ -44,4 +44,4 @@ class TestCountTokens:
             if not text:
                 assert result == 0
 
-        importlib.reload(qdrant_proxy_final)
+        import qdrant_proxy_final.legacy as _qpl; importlib.reload(_qpl)

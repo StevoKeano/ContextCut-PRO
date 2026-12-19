@@ -4,13 +4,11 @@ from pathlib import Path
 
 import pytest
 
-PROXY_PATH = Path(__file__).resolve().parent.parent / "qdrant_proxy_final.py"
+PROXY_PATH = Path(__file__).resolve().parent.parent / "qdrant_proxy_final" / "legacy.py"
 
 
 def _load_proxy():
-    spec = importlib.util.spec_from_file_location("qdrant_proxy_final", PROXY_PATH)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    import qdrant_proxy_final.legacy as mod
     return mod
 
 

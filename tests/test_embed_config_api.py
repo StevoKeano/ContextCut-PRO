@@ -18,12 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load_module():
-    spec = importlib.util.spec_from_file_location(
-        "qpf_embed_cfg", REPO_ROOT / "qdrant_proxy_final.py"
-    )
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
+    import qdrant_proxy_final.legacy as mod
     return mod
 
 

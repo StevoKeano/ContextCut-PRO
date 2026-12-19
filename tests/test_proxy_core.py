@@ -309,7 +309,7 @@ class TestDirectImageDashboard:
         assert "without the chat LLM" in html
 
     def test_direct_image_uses_generations_endpoint_without_chat_routes(self):
-        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final.py"
+        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final" / "pages.py"
         text = source.read_text(encoding="utf-8")
         start = text.index("async function sendDirectImage(text)")
         end = text.index("async function sendMessage(taskIdOverride)", start)
@@ -324,7 +324,7 @@ class TestDirectImageDashboard:
         assert "/api/agent" not in body
 
     def test_send_message_dispatches_direct_image_before_model_validation(self):
-        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final.py"
+        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final" / "pages.py"
         text = source.read_text(encoding="utf-8")
         start = text.index("async function sendMessage(taskIdOverride)")
         end = text.index("// ── Embed Settings Modal", start)
@@ -335,7 +335,7 @@ class TestDirectImageDashboard:
         assert dispatch < validation
 
     def test_direct_image_password_is_stored_as_64_bit_hash(self):
-        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final.py"
+        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final" / "pages.py"
         text = source.read_text(encoding="utf-8")
 
         match = re.search(
@@ -352,7 +352,7 @@ class TestDirectImageDashboard:
         assert "pickle" not in text
 
     def test_direct_image_unlock_is_session_only(self):
-        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final.py"
+        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final" / "pages.py"
         text = source.read_text(encoding="utf-8")
 
         assert "sessionStorage.getItem('cc_directImageUnlocked')" in text
@@ -362,7 +362,7 @@ class TestDirectImageDashboard:
         assert "setChk('directImageChk', 'cc_directImage')" not in text
 
     def test_direct_send_checks_unlock_state(self):
-        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final.py"
+        source = Path(__file__).resolve().parents[1] / "qdrant_proxy_final" / "pages.py"
         text = source.read_text(encoding="utf-8")
         start = text.index("async function sendDirectImage(text)")
         end = text.index("async function sendMessage(taskIdOverride)", start)

@@ -40,7 +40,7 @@ def test_jepa_status_card_js_wiring():
 
 def test_jepa_stats_endpoint_contract_declared():
     # Endpoint must remain wired in backend; do not alter payload keys.
-    src = (ROOT / "qdrant_proxy_final.py").read_text(encoding="utf-8")
+    src = "\n".join(f.read_text(encoding="utf-8") for f in sorted((ROOT / "qdrant_proxy_final").glob("*.py")))
     assert 'route == "/api/jepa/stats"' in src
     assert "def _handle_jepa_stats" in src
     proto = (ROOT / "jepa_protocol.py").read_text(encoding="utf-8")
@@ -50,7 +50,7 @@ def test_jepa_stats_endpoint_contract_declared():
 
 def test_jepa_status_card_embedded_dashboard_wiring():
     # The live dashboard served on :18787 is make_dashboard() in qdrant_proxy_final.py.
-    src = (ROOT / "qdrant_proxy_final.py").read_text(encoding="utf-8")
+    src = "\n".join(f.read_text(encoding="utf-8") for f in sorted((ROOT / "qdrant_proxy_final").glob("*.py")))
     for needle in [
         'id="jepaStatusCard"',
         'id="jepaStatusBadge"',

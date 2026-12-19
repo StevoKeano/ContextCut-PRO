@@ -88,7 +88,7 @@ def test_doctor_fts5_support_probes_real_sqlite():
 def test_doctor_cli_flag_wired_in_main_source():
     """``--doctor`` must short-circuit before the server starts."""
     import inspect
-    source = inspect.getsource(qp)
+    source = inspect.getsource(qp._legacy)
     main_block = source.split('if __name__ == "__main__":', 1)[-1]
     assert '"--doctor" in sys.argv' in main_block
     assert "run_doctor()" in main_block
