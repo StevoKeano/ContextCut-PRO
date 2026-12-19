@@ -43,3 +43,22 @@ When generating the build package for this tutorial, obey all Lab Factory v3.6 a
 1. Confirm docs/<YYYY-MM-DD>-<short-slug>.html passes verify_html() and node --check.
 2. Confirm neither the tutorial nor docs/tutorials.html contains unrelated dashboard/app markup and both are chmod 0644.
 3. Update docs/tutorials.html newest-first (leaving docs/index.html untouched), then commit and push.
+
+## Mandatory CSS, Mobile Layout, 3D Renderer & Data Rules
+
+1. **CSS Reset:** Use `* { box-sizing: border-box; }` (never `- { box-sizing: border-box; }`).
+2. **Sharp 3D Canvas & Sizing:**
+   - Set `renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));` on creation.
+   - Wrap the Three.js container with a `ResizeObserver` that updates `camera.aspect = width / height`, calls `camera.updateProjectionMatrix()`, and calls `renderer.setSize(width, height, false)`. Do NOT size only once on load or use `window.innerWidth`.
+3. **Android / Touch Controls:**
+   - Apply `touch-action: none;` directly on the `<canvas>`.
+   - Enable `controls.enableDamping = true; controls.dampingFactor = 0.08;` and call `controls.update()` every frame inside `requestAnimationFrame`.
+   - Any floating HUD/legend/label overlays placed over the canvas must use `pointer-events: none;` (re-enable `pointer-events: auto;` only on clickable buttons inside them).
+4. **Sidebar & Mobile Viewport (`max-width: 900px`):**
+   - Use `100dvh` (not `100vh`) on full-height layout shells so Android Chrome's address bar doesn't clip controls.
+   - Give the 3D stage grid/flex child `min-width: 0; min-height: 0; overflow: hidden;` so it never slides under or gets pushed by the sidebar.
+   - On `@media (max-width: 900px)`, collapse the sidebar by default (toggleable drawer) or stack it below the 3D stage (`grid-template-columns: 1fr; grid-template-rows: minmax(320px, 55dvh) auto;`).
+5. **Spaced-Repetition Quiz IDs:**
+   - Prefix every `srQuizzes` card `id` with its hunk/group/file name (e.g., `orch-hunk17-q2`), never bare `"q1"`, `"q2"`, `"q3"`, `"q4"`, so `Map` keys and `localStorage` entries never collide.
+6. **Clean Code Diffs:**
+   - Never output Markdown-linkified URLs inside code/diff strings (emit raw `"http://127.0.0.1:18788/v1"`, never `"[http://...](http://...)"`).
