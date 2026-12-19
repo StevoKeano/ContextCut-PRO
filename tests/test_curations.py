@@ -6,6 +6,8 @@ import pytest
 
 import qdrant_proxy_final as qpf
 
+EMPTY_CURATIONS = {"domains": {}, "pinned": [], "excluded": [], "authority": {}}
+
 
 @pytest.fixture(autouse=True)
 def _fresh_curations(tmp_path, monkeypatch):
@@ -13,73 +15,79 @@ def _fresh_curations(tmp_path, monkeypatch):
     p = tmp_path / ".curations.json"
     monkeypatch.setattr(qpf, "CURATIONS_PATH", p)
     qpf._curations_cache["mtime"] = None
-    qpf._curations_cache["data"] = []
+    qpf._curations_cache["data"] = dict(EMPTY_CURATIONS)
     yield
     qpf._curations_cache["mtime"] = None
-    qpf._curations_cache["data"] = []
+    qpf._curations_cache["data"] = dict(EMPTY_CURATIONS)
 
 
 class TestLoadSaveCurations:
-    def test_load_missing_returns_empty_list(self):
-        assert qpf.load_curations() == []
+    def test_load_missing_returns_empty_defaults(self):
+        assert qpf.load_curations() == EMPTY_CURATIONS
 
     def test_load_empty_after_missing(self):
         qpf.load_curations()
-        assert qpf.load_curations() == []
+        assert qpf.load_curations() == EMPTY_CURATIONS
 
     def test_save_then_load_round_trip(self):
-        data = [
-            {"id": "c1", "query": "what is ContextCut?", "response": "A RAG proxy."},
-            {"id": "c2", "query": "how to add files?", "response": "Use the KB upload."},
-        ]
+        data = {
+            "domains": {"rag": ["docs/readme.md"]},
+            "pinned": ["docs/notes.md"],
+            "excluded": ["junk/*"],
+            "authority": {"docs/readme.md": 2.0},
+        }
         qpf.save_curations(data)
         assert qpf.load_curations() == data
 
     def test_save_writes_valid_json_file(self):
-        data = [{"id": "x", "query": "q", "response": "a"}]
+        data = {
+            "domains": {"core": ["a.py"]},
+            "pinned": ["a.py"],
+            "excluded": [],
+            "authority": {"a.py": 1.5},
+        }
         qpf.save_curations(data)
         assert json.loads(qpf.CURATIONS_PATH.read_text(encoding="utf-8")) == data
 
     def test_save_rejects_bad_shape(self):
         with pytest.raises(ValueError):
-            qpf.save_curations({"not": "a list"})
+            qpf.save_curations(["not", "a", "dict"])
 
     def test_load_invalid_file_falls_back_to_empty(self):
         qpf.CURATIONS_PATH.write_text(
-            json.dumps({"wrong": "shape"}), encoding="utf-8"
+            json.dumps(["wrong", "shape"]), encoding="utf-8"
         )
-        assert qpf.load_curations() == []
+        assert qpf.load_curations() == EMPTY_CURATIONS
 
 
 class TestCurationsValid:
-    def test_empty_list_is_valid(self):
-        assert qpf._curations_valid([]) is True
+    def test_empty_dict_is_valid(self):
+        assert qpf._curations_valid({}) is True
 
-    def test_valid_entries(self):
-        data = [
-            {"id": "a", "query": "q", "response": "r"},
-            {"id": "b", "query": "q2", "response": "r2"},
-        ]
+    def test_full_valid_dict(self):
+        data = {
+            "domains": {"core": ["a.py", "b.py"]},
+            "pinned": ["a.py"],
+            "excluded": ["tmp/*"],
+            "authority": {"a.py": 2.0, "b.py": 1},
+        }
         assert qpf._curations_valid(data) is True
 
-    def test_dict_is_invalid(self):
-        assert qpf._curations_valid({"id": "a"}) is False
+    def test_list_is_invalid(self):
+        assert qpf._curations_valid([{"id": "a"}]) is False
 
-    def test_missing_id_is_invalid(self):
-        assert qpf._curations_valid([{"query": "q", "response": "r"}]) is False
+    def test_bad_domains_value_is_invalid(self):
+        assert qpf._curations_valid({"domains": {"core": "not-a-list"}}) is False
+        assert qpf._curations_valid({"domains": {"core": [123]}}) is False
 
-    def test_non_string_response_is_invalid(self):
-        assert (
-            qpf._curations_valid([{"id": "a", "query": "q", "response": 42}])
-            is False
-        )
+    def test_bad_pinned_or_excluded_is_invalid(self):
+        assert qpf._curations_valid({"pinned": "a.py"}) is False
+        assert qpf._curations_valid({"pinned": [42]}) is False
+        assert qpf._curations_valid({"excluded": [None]}) is False
 
-    def test_non_dict_entry_is_invalid(self):
-        assert qpf._curations_valid(["just a string"]) is False
-
-    def test_mixed_valid_invalid_is_invalid(self):
-        data = [{"id": "a", "query": "q", "response": "r"}, "nope"]
-        assert qpf._curations_valid(data) is False
+    def test_bad_authority_value_is_invalid(self):
+        assert qpf._curations_valid({"authority": {"a.py": "high"}}) is False
+        assert qpf._curations_valid({"authority": ["a.py"]}) is False
 
 
 def _apply_curations(fused, cur):
