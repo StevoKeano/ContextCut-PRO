@@ -1880,7 +1880,8 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
             return
         if _legacy.urllib.parse.urlparse(self.path).path == "/api/jepa/decode-pending":
             try:
-                _jepa = globals().get("_get_jepa")() if callable(globals().get("_get_jepa")) else globals().get("jp")
+                _get = getattr(_legacy, "_get_jepa", None)
+                _jepa = _get() if callable(_get) else globals().get("jp")
                 if _jepa is None or not hasattr(_jepa, "_decode_with_ollama"):
                     self._send_json({"ok": False, "error": "jepa_decoder_unavailable"}, 503)
                     return
@@ -1947,8 +1948,23 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "error": "Missing data_url"}, 400)
                     return
                 msgs = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url}}]}]
-                _jepa = globals().get("_get_jepa")() if callable(globals().get("_get_jepa")) else globals().get("jp")
-                report = _jepa.process_messages_for_jepa(msgs, session_id=sid) if _jepa is not None else {"error": "jepa_unavailable"}
+                _get = getattr(_legacy, "_get_jepa", None)
+                _jepa = _get() if callable(_get) else globals().get("jp")
+                result = _jepa.process_messages_for_jepa(msgs, session_id=sid) if _jepa is not None else None
+                if result is None:
+                    self._send_json({"ok": False, "filename": fname, "error": "jepa_unavailable"}, 503)
+                    return
+
+                _msgs, report = result if isinstance(result, tuple) and len(result) == 2 else (msgs, result)
+                if not isinstance(report, dict) or report.get("error") or int(report.get("errors") or 0) > 0:
+                    self._send_json({"ok": False, "filename": fname, "report": report}, 502)
+                    return
+
+                if int(report.get("indexed") or 0) <= 0:
+                    reason = "filtered_duplicate" if int(report.get("filtered") or 0) > 0 else "not_indexed"
+                    self._send_json({"ok": False, "filename": fname, "reason": reason, "report": report}, 409)
+                    return
+
                 self._send_json({"ok": True, "filename": fname, "report": report}, 200)
             except Exception as _ie:
                 self._send_json({"ok": False, "error": str(_ie)}, 500)
