@@ -1,10 +1,107 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Code Change Tutorials</title><style>body{margin:0;padding:36px 20px;background:#0b1220;color:#e6edf7;font-family:system-ui,sans-serif;}a{color:#7fd1ff;}li{margin:10px 0;padding:12px;background:#111a2b;border:1px solid #1e2a3d;border-radius:8px;list-style:none;}ul{padding:0;max-width:860px;}</style></head><body><h1>Code Change Tutorials</h1><p><a href="index.html">&larr; Home</a></p><ul><li><a href="2026-12-19-kb-ontorank-scoring.html"><span>2026-12-19</span> <strong>Commit dca8e6c - feat(kb): add OntoRank authority, domain, and usage-frequency scoring with tests</strong> <small>2026-12-19-kb-ontorank-scoring.html</small></a></li>
-<li><a href="2026-12-19-kb-curations-dict-schema.html"><span>2026-12-19</span> <strong>Commit 6965dda - feat(kb): switch curations sidecar to dict schema with authority/exclusion filtering, REST routes, UI, and tests</strong> <small>2026-12-19-kb-curations-dict-schema.html</small></a></li>
-<li><a href="2026-12-18-kb-glossary-bm25-expansion.html"><span>2026-12-18</span> <strong>Commit 3f4e8b6 - feat(kb): add glossary sidecar, BM25-only expansion, REST routes, and tests</strong> <small>2026-12-18-kb-glossary-bm25-expansion.html</small></a></li>
-<li><a href="2026-12-17-878e373-orch-director.html"><span>2026-12-17</span> <strong>Commit 878e373 - feat(orch): add director checkpoints, worktree isolation, and tier escalation</strong> <small>2026-12-17-878e373-orch-director.html</small></a></li>
-<li><a href="2026-12-16-jepa-visual-memory.html"><span>2026-12-16</span> <strong>Commit ea06763 - feat(jepa): limit file selection to 5 files with multi-select</strong> <small>2026-12-16-jepa-visual-memory.html</small></a></li>
-<li><a href="2026-12-15-hitl-routing-proactive-daemon.html"><span>2026-12-15</span> <strong>Commit a925b97 - feat: JEPA front-door, HITL gating, fast routing, proactive daemon</strong> <small>2026-12-15-hitl-routing-proactive-daemon.html</small></a></li>
-<li><a href="2026-12-14-orchestrator-loop-breaker.html"><span>2026-12-14</span> <strong>Commit 1b56b2c - chore(orch): ContextCut-PRO run 20261214-182916-a9d954</strong> <small>2026-12-14-orchestrator-loop-breaker.html</small></a></li>
-<li><a href="2026-12-14-jepa-front-door.html"><span>2026-12-14</span> <strong>Commit 6ab6923 - feat(jepa): add front-door delta filter, cross-modal latent index, and lazy VLM decode</strong> <small>2026-12-14-jepa-front-door.html</small></a></li>
-<li><a href="2026-12-14-context-mode-dual-fts5.html"><span>2026-12-14</span> <strong>Commit 59dbe36 - chore(orch): ContextCut-PRO run 20261214-142302-9c120e</strong> <small>2026-12-14-context-mode-dual-fts5.html</small></a></li>
-<li><a href="2026-12-14-context-mode-doctor.html"><span>2026-12-14</span> <strong>Commit 3405d3e - chore(orch): ContextCut-PRO run 20261214-145721-f7cffa</strong> <small>2026-12-14-context-mode-doctor.html</small></a></li></ul></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Code Change Tutorials</title>
+  <style>
+    body { margin: 0; padding: 36px 20px; background: #0b1220; color: #e6edf7; font-family: system-ui, sans-serif; }
+    a { color: #7fd1ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    a.tut-visited { color: #b794f4; }
+    a.tut-visited strong::after {
+      content: " ✓";
+      color: #4ade80;
+      font-weight: 600;
+      font-size: 0.9em;
+    }
+    li { margin: 10px 0; padding: 12px; background: #111a2b; border: 1px solid #1e2a3d; border-radius: 8px; list-style: none; }
+    ul { padding: 0; max-width: 860px; }
+    .meta-bar { max-width: 860px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 13px; color: #94a3b8; }
+    .reset-btn { background: #111a2b; color: #94a3b8; border: 1px solid #2c3e58; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+    .reset-btn:hover { color: #e6edf7; border-color: #7fd1ff; }
+  </style>
+</head>
+<body>
+  <h1>Code Change Tutorials</h1>
+  <div class="meta-bar">
+    <a href="index.html">&larr; Home</a>
+    <button class="reset-btn" id="resetVisitedBtn" type="button">Reset viewed status</button>
+  </div>
+  <ul>
+    <li><a href="2026-12-19-kb-ontorank-scoring.html"><span>2026-12-19</span> <strong>Commit dca8e6c - feat(kb): add OntoRank authority, domain, and usage-frequency scoring with tests</strong> <small>2026-12-19-kb-ontorank-scoring.html</small></a></li>
+    <li><a href="2026-12-19-kb-curations-dict-schema.html"><span>2026-12-19</span> <strong>Commit 6965dda - feat(kb): switch curations sidecar to dict schema with authority/exclusion filtering, REST routes, UI, and tests</strong> <small>2026-12-19-kb-curations-dict-schema.html</small></a></li>
+    <li><a href="2026-12-18-kb-glossary-bm25-expansion.html"><span>2026-12-18</span> <strong>Commit 3f4e8b6 - feat(kb): add glossary sidecar, BM25-only expansion, REST routes, and tests</strong> <small>2026-12-18-kb-glossary-bm25-expansion.html</small></a></li>
+    <li><a href="2026-12-17-878e373-orch-director.html"><span>2026-12-17</span> <strong>Commit 878e373 - feat(orch): add director checkpoints, worktree isolation, and tier escalation</strong> <small>2026-12-17-878e373-orch-director.html</small></a></li>
+    <li><a href="2026-12-16-jepa-visual-memory.html"><span>2026-12-16</span> <strong>Commit ea06763 - feat(jepa): limit file selection to 5 files with multi-select</strong> <small>2026-12-16-jepa-visual-memory.html</small></a></li>
+    <li><a href="2026-12-15-hitl-routing-proactive-daemon.html"><span>2026-12-15</span> <strong>Commit a925b97 - feat: JEPA front-door, HITL gating, fast routing, proactive daemon</strong> <small>2026-12-15-hitl-routing-proactive-daemon.html</small></a></li>
+    <li><a href="2026-12-14-orchestrator-loop-breaker.html"><span>2026-12-14</span> <strong>Commit 1b56b2c - chore(orch): ContextCut-PRO run 20261214-182916-a9d954</strong> <small>2026-12-14-orchestrator-loop-breaker.html</small></a></li>
+    <li><a href="2026-12-14-jepa-front-door.html"><span>2026-12-14</span> <strong>Commit 6ab6923 - feat(jepa): add front-door delta filter, cross-modal latent index, and lazy VLM decode</strong> <small>2026-12-14-jepa-front-door.html</small></a></li>
+    <li><a href="2026-12-14-context-mode-dual-fts5.html"><span>2026-12-14</span> <strong>Commit 59dbe36 - chore(orch): ContextCut-PRO run 20261214-142302-9c120e</strong> <small>2026-12-14-context-mode-dual-fts5.html</small></a></li>
+    <li><a href="2026-12-14-context-mode-doctor.html"><span>2026-12-14</span> <strong>Commit 3405d3e - chore(orch): ContextCut-PRO run 20261214-145721-f7cffa</strong> <small>2026-12-14-context-mode-doctor.html</small></a></li>
+  </ul>
+
+  <script>
+  (() => {
+    const KEY = 'si_tut_visited_v1';
+    const load = () => {
+      try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; }
+      catch (_) { return {}; }
+    };
+    const save = (data) => {
+      try { localStorage.setItem(KEY, JSON.stringify(data)); }
+      catch (_) {}
+    };
+    const normKey = (href) => {
+      try { return new URL(href, window.location.href).pathname; }
+      catch (_) { return href; }
+    };
+    const formatTs = (iso) => {
+      try {
+        return new Date(iso).toLocaleString(undefined, {
+          year: 'numeric', month: 'short', day: 'numeric',
+          hour: 'numeric', minute: '2-digit'
+        });
+      } catch (_) { return iso; }
+    };
+
+    const links = Array.from(document.querySelectorAll('ul li a'));
+    const applyState = () => {
+      const state = load();
+      links.forEach((a) => {
+        const k = normKey(a.href);
+        if (state[k]) {
+          a.classList.add('tut-visited');
+          a.title = `Last viewed: ${formatTs(state[k])}`;
+        } else {
+          a.classList.remove('tut-visited');
+          a.removeAttribute('title');
+        }
+      });
+    };
+
+    links.forEach((a) => {
+      const mark = () => {
+        const state = load();
+        state[normKey(a.href)] = new Date().toISOString();
+        save(state);
+        applyState();
+      };
+      a.addEventListener('click', mark);
+      a.addEventListener('auxclick', (e) => { if (e.button === 1) mark(); });
+    });
+
+    const resetBtn = document.getElementById('resetVisitedBtn');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        localStorage.removeItem(KEY);
+        applyState();
+      });
+    }
+
+    applyState();
+    window.addEventListener('pageshow', applyState);
+  })();
+  </script>
+</body>
+</html>
