@@ -302,74 +302,6 @@ hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
 hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
 
 // --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
-// --- Persist quiz answers in localStorage with date/time hover ---
-(() => {
-  const PAGE_KEY = 'si_tut_quiz_v1:' + window.location.pathname;
-  const load = () => {
-    try { return JSON.parse(localStorage.getItem(PAGE_KEY) || '{}') || {}; }
-    catch (_) { return {}; }
-  };
-  const save = (data) => {
-    try { localStorage.setItem(PAGE_KEY, JSON.stringify(data)); }
-    catch (_) {}
-  };
-  const formatTs = (iso) => {
-    try {
-      return new Date(iso).toLocaleString(undefined, {
-        year: 'numeric', month: 'short', day: 'numeric',
-        hour: 'numeric', minute: '2-digit'
-      });
-    } catch (_) { return iso; }
-  };
-
-  // Match common quiz option buttons rendered inside quiz containers
-  const restoreAndBind = () => {
-    const state = load();
-    const groups = document.querySelectorAll('.quiz-q, .quiz-item, [data-quiz-id], .quiz-block');
-    groups.forEach((group, gIdx) => {
-      const qKey = group.dataset.quizId || group.id || `q_${gIdx}`;
-      const buttons = group.querySelectorAll('button, .quiz-opt, input[type="radio"]');
-      const saved = state[qKey];
-
-      buttons.forEach((btn, bIdx) => {
-        // Restore visual state + hover timestamp
-        if (saved && saved.idx === bIdx) {
-          btn.classList.add('quiz-answered-saved');
-          if (btn.tagName === 'INPUT') btn.checked = true;
-          btn.title = `Answered: ${formatTs(saved.ts)}`;
-          group.title = `Answered: ${formatTs(saved.ts)}`;
-        }
-        // Save on click (do not block existing quiz grading handler)
-        if (!btn.dataset.persistBound) {
-          btn.dataset.persistBound = '1';
-          btn.addEventListener('click', () => {
-            const cur = load();
-            const ts = new Date().toISOString();
-            cur[qKey] = { idx: bIdx, ts };
-            save(cur);
-            buttons.forEach((b) => {
-              b.classList.remove('quiz-answered-saved');
-              b.removeAttribute('title');
-            });
-            btn.classList.add('quiz-answered-saved');
-            const label = `Answered: ${formatTs(ts)}`;
-            btn.title = label;
-            group.title = label;
-          });
-        }
-      });
-    });
-  };
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', restoreAndBind);
-  } else {
-    restoreAndBind();
-  }
-  // Re-bind if the tutorial dynamically renders quiz sections on tab/step switch
-  new MutationObserver(restoreAndBind).observe(document.body, { childList: true, subtree: true });
-})();
-
 const backTutorialsBtn = document.getElementById('backTutorialsBtn');
 if (backTutorialsBtn) {
   try {
@@ -513,12 +445,44 @@ function rateSr(card, rating) {
   else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
   else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
   else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
-  srState[card.id] = { box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  srState[card.id] = { ...prev, box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
   saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function _fmtSrTs(ms) {
+  try { return new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch (_) { return String(ms); }
+}
+function saveSrAnswer(card, idx) {
+  const prev = srState[card.id] || { box: 0, reps: 0 };
+  srState[card.id] = { ...prev, lastAnswer: idx, answeredAt: Date.now() };
+  saveSr();
 }
 function buildSrCardEl(card, badge) {
   registerSr(card);
   const el = document.createElement('div'); el.className = 'sr-card';
+  if (_savedSr.answeredAt) { el.title = `Answered: ${_fmtSrTs(_savedSr.answeredAt)}`; }
+  el.addEventListener('click', (ev) => {
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const idx = btns.indexOf(ev.target.closest('button'));
+    if (idx < 0 || idx >= (card.options || []).length) return;
+    saveSrAnswer(card, idx);
+    const tsLabel = `Answered: ${_fmtSrTs(srState[card.id].answeredAt)}`;
+    el.title = tsLabel;
+    btns.forEach((b, bi) => {
+      b.classList.toggle('quiz-answered-saved', bi === idx);
+      if (bi === idx) b.title = tsLabel; else b.removeAttribute('title');
+    });
+  }, true);
+  setTimeout(() => {
+    const s = srState[card.id];
+    if (!s || s.lastAnswer == null) return;
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const b = btns[s.lastAnswer];
+    if (b) {
+      b.classList.add('quiz-answered-saved');
+      if (s.answeredAt) b.title = `Answered: ${_fmtSrTs(s.answeredAt)}`;
+    }
+  }, 0);
   const head = document.createElement('div'); head.className = 'sr-head';
   const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
   if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
@@ -527,6 +491,7 @@ function buildSrCardEl(card, badge) {
   const opts = document.createElement('div'); opts.className = 'sr-opts';
   const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
   const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  const _savedSr = srState[card.id] || {};
   (card.options || []).forEach((optText, i) => {
     const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
     btn.addEventListener('click', () => {
