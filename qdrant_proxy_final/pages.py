@@ -2097,7 +2097,7 @@ function jepaRecallBadgeHtml(text) {{
     imgs += '<a href="' + u + '" target="_blank" rel="noopener">' +
       '<img class="jepa-recall-img" loading="lazy" src="' + u + '" alt="JEPA visual memory recall" ' +
       'onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement(\'a\'),' +
-      '{href:\'' + u + '\',target:\'_blank\',rel:\'noopener\',textContent:\'🖼 artifact: ' + u + '\'}));" /></a>';
+      '{{href:\'' + u + '\',target:\'_blank\',rel:\'noopener\',textContent:\'🖼 artifact: ' + u + '\'}}));" /></a>';
   }}
   return '<span class="jepa-recall-row">' + badge + imgs + '</span>';
 }}
@@ -2243,7 +2243,7 @@ function renderChatText(raw) {{
     cursor = b.end;
   }}
   html += renderInlineText(text.slice(cursor));
-  html += jepaRecallBadgeHtml(text);
+  html += jepaRecallBadgeHtml(raw);
   return html;
 }}
 
