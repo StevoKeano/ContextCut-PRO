@@ -363,6 +363,30 @@ python3 mcp_knowledge_server.py --help
 
 > Full authoritative flag lists: `python3 coding_agent.py --help`, `python3 orchestrator.py --help`, `python3 ingest.py --help`.
 
+### Split Implementer + Verifier Models (Large + Small)
+
+Use a larger reasoning/coding model (`muse-glimmer-1.5:latest` or `qwen4-cc:latest`) as the implementer and a smaller model (`gemma4:12b`) as the verifier so verification stays fast and reduces VRAM thrashing on a 24 GB GPU:
+
+```bash
+python3 ~/contextcut/orchestrator.py \
+  --mode run \
+  --workspace ~/dev/ContextCut-PRO \
+  --baseline "$(git -C ~/dev/ContextCut-PRO rev-parse HEAD)" \
+  --prompt "Implement the requested change and keep all existing tests passing." \
+  --implementer-model "muse-glimmer-1.5:latest" \
+  --verifier-model "gemma4:12b" \
+  --reasoning "low" \
+  --verifier-reasoning "none" \
+  --max-cycles 4 \
+  --implementer-max-steps 20 \
+  --verifier-max-steps 10 \
+  --check-command "pytest -q" \
+  --no-tts-live
+```
+
+> **Tip (24 GB VRAM):** If you prefer zero model-swap latency between cycles, set `--verifier-model` to the same model as `--implementer-model` with `--verifier-reasoning "none"`.
+
+
 ### Full startup scripts
 
 <details>
