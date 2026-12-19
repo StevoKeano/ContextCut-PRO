@@ -460,6 +460,7 @@ function saveSrAnswer(card, idx) {
 function buildSrCardEl(card, badge) {
   registerSr(card);
   const el = document.createElement('div'); el.className = 'sr-card';
+  const _savedSr = srState[card.id] || {};
   if (_savedSr.answeredAt) { el.title = `Answered: ${_fmtSrTs(_savedSr.answeredAt)}`; }
   el.addEventListener('click', (ev) => {
     const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
@@ -491,7 +492,6 @@ function buildSrCardEl(card, badge) {
   const opts = document.createElement('div'); opts.className = 'sr-opts';
   const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
   const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
-  const _savedSr = srState[card.id] || {};
   (card.options || []).forEach((optText, i) => {
     const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
     btn.addEventListener('click', () => {
