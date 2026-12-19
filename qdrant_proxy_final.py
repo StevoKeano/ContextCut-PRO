@@ -52,6 +52,7 @@ import urllib.error
 import urllib.parse
 import re
 import fnmatch
+import math
 from collections import deque
 from pathlib import Path
 from datetime import datetime
@@ -439,6 +440,75 @@ def save_curations(data) -> None:
     )
     _curations_cache["mtime"] = CURATIONS_PATH.stat().st_mtime
     _curations_cache["data"] = normalized
+
+
+USAGE_COUNTS_PATH = KB_DIR / ".usage_counts.json"
+_usage_counts_cache = {"mtime": None, "data": {}}
+
+
+def load_usage_counts() -> dict:
+    """Load the chunk usage counts dict. Returns {} if absent or invalid.
+
+    Mtime-checked so external edits take effect without a proxy restart.
+    """
+    try:
+        mtime = USAGE_COUNTS_PATH.stat().st_mtime
+    except OSError:
+        _usage_counts_cache["mtime"] = None
+        _usage_counts_cache["data"] = {}
+        return _usage_counts_cache["data"]
+    if _usage_counts_cache["mtime"] != mtime:
+        try:
+            data = json.loads(USAGE_COUNTS_PATH.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                data = {}
+        except Exception:
+            data = {}
+        _usage_counts_cache["mtime"] = mtime
+        _usage_counts_cache["data"] = data
+    return _usage_counts_cache["data"]
+
+
+def record_chunk_usage(sources: list) -> None:
+    """Increment usage counts for each non-empty source string and persist JSON."""
+    counts = load_usage_counts()
+    changed = False
+    for src in sources or []:
+        if isinstance(src, str) and src.strip():
+            counts[src] = int(counts.get(src, 0)) + 1
+            changed = True
+    if not changed:
+        return
+    try:
+        KB_DIR.mkdir(parents=True, exist_ok=True)
+        USAGE_COUNTS_PATH.write_text(
+            json.dumps(counts, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        _usage_counts_cache["mtime"] = USAGE_COUNTS_PATH.stat().st_mtime
+        _usage_counts_cache["data"] = counts
+    except OSError:
+        pass
+
+
+def compute_ontorank(src: str, cur: dict, usage: dict | None = None) -> tuple[float, list[str]]:
+    """Compute the ranking weight for a source file from curation + usage signals."""
+    weight = 1.0
+    reasons = []
+    if src in cur.get("authority", {}):
+        weight *= float(cur["authority"][src])
+        reasons.append(f"authority:{cur['authority'][src]}")
+    elif src in cur.get("pinned", []):
+        weight *= 1.5
+        reasons.append("pinned")
+    for dom, files in cur.get("domains", {}).items():
+        if src in files:
+            weight *= 1.2
+            reasons.append(f"domain:{dom}")
+    refs = int((usage or {}).get(src, 0))
+    if refs > 0:
+        weight *= 1.0 + 0.15 * math.log1p(refs)
+        reasons.append(f"refs:{refs}")
+    return (weight, reasons)
 
 
 LISTEN_PORT = int(os.getenv("CONTEXTCUT_PROXY_PORT", "18788"))
@@ -2417,11 +2487,10 @@ def qdrant_context(query: str) -> tuple[str, list[dict]]:
                             if payload is None:
                                 continue
                             fused.append((pid, val, payload))
-                        # curations: exclusion globs + authority/pin weights
+                        # curations: exclusion globs + ontorank weights
                         cur = load_curations()
+                        usage = load_usage_counts()
                         excluded_globs = cur.get("excluded", [])
-                        authority = cur.get("authority", {})
-                        pinned = set(cur.get("pinned", []))
                         excluded_count = 0
                         weighted = []
                         for pid, rrfv, payload in fused:
@@ -2429,13 +2498,10 @@ def qdrant_context(query: str) -> tuple[str, list[dict]]:
                             if any(fnmatch.fnmatch(src, g) for g in excluded_globs):
                                 excluded_count += 1
                                 continue
-                            if src in authority:
-                                weight = authority[src]
-                            elif src in pinned:
-                                weight = 1.5
-                            else:
-                                weight = 1.0
-                            weighted.append((pid, rrfv * weight, payload))
+                            weight, reasons = compute_ontorank(src, cur, usage)
+                            rrfv *= weight
+                            payload["_ontorank"] = {"score": round(weight, 2), "reasons": reasons}
+                            weighted.append((pid, rrfv, payload))
                         if excluded_count > 0:
                             _slog(f"[curations] excluded {excluded_count} chunk(s) from context")
                         fused = weighted
@@ -2499,6 +2565,10 @@ def qdrant_context(query: str) -> tuple[str, list[dict]]:
         if len(ctx_str) > MAX_CTX_CHARS:
             _slog(f"[contextcut] truncating context {len(ctx_str)} → {MAX_CTX_CHARS} chars")
             ctx_str = ctx_str[:MAX_CTX_CHARS] + "\n\n[...truncated...]"
+        try:
+            record_chunk_usage([m.get("source", "") for m in meta_out[:TOP_K]])
+        except Exception:
+            pass
         return ctx_str, meta_out
     except Exception as e:
         _slog(f"[contextcut] Qdrant error: {e}")
