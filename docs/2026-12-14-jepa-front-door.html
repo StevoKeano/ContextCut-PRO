@@ -296,10 +296,20 @@ function setSidebarHidden(hidden) {
 hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
 hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
 
-// --- Smart "← Tutorials" back button (returns to referring index when available) ---
+// --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
 const backTutorialsBtn = document.getElementById('backTutorialsBtn');
 if (backTutorialsBtn) {
+  try {
+    const backParam = new URLSearchParams(window.location.search).get('back');
+    if (backParam) {
+      const u = new URL(backParam);
+      if (u.protocol === 'https:' && u.hostname === 'stevokeano.github.io') {
+        backTutorialsBtn.href = u.href;
+      }
+    }
+  } catch (_) {}
   backTutorialsBtn.addEventListener('click', (e) => {
+    if (backTutorialsBtn.getAttribute('href') !== 'tutorials.html') return;
     try {
       if (document.referrer && new URL(document.referrer).href !== window.location.href && window.history.length > 1) {
         e.preventDefault();
