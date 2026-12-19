@@ -2096,8 +2096,7 @@ function jepaRecallBadgeHtml(text) {{
     const u = escAttr(rel);
     imgs += '<a href="' + u + '" target="_blank" rel="noopener">' +
       '<img class="jepa-recall-img" loading="lazy" src="' + u + '" alt="JEPA visual memory recall" ' +
-      'onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement(\'a\'),' +
-      '{{href:\'' + u + '\',target:\'_blank\',rel:\'noopener\',textContent:\'🖼 artifact: ' + u + '\'}}));" /></a>';
+      'onerror="this.onerror=null;this.parentNode.textContent=\\'🖼 artifact\\';" /></a>';
   }}
   return '<span class="jepa-recall-row">' + badge + imgs + '</span>';
 }}
