@@ -3555,14 +3555,14 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                     sanitized_hist = []
                     for m in chat_history:
                         if isinstance(m, dict):
-                            mm, _jr = jp.process_messages_for_jepa([m], session_id=session_id or "_default", source="agent")
+                            mm, _jr = jp.process_messages_for_jepa([m], session_id=sid or "_default", source="agent")
                             sanitized_hist.extend(mm)
                         else:
                             # LangChain message objects: only sanitize dict content payloads
                             try:
                                 content = getattr(m, "content", None)
                                 if isinstance(content, list):
-                                    mm, _jr = jp.process_messages_for_jepa([{"role": getattr(m, "type", "user"), "content": content}], session_id=session_id or "_default", source="agent")
+                                    mm, _jr = jp.process_messages_for_jepa([{"role": getattr(m, "type", "user"), "content": content}], session_id=sid or "_default", source="agent")
                                     if mm and mm[0].get("content") != content:
                                         m = m.__class__(content=mm[0]["content"])  # preserve type
                             except Exception:
@@ -3593,7 +3593,7 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                     try:
                         visual_hits = jp.retrieve_and_lazy_decode(
                             message,
-                            session_id=session_id,
+                            session_id=sid,
                             top_k=3,
                             score_threshold=_legacy.JEPA_DECODE_SCORE_THRESHOLD,
                             upstream=_legacy.get_current_upstream(),
