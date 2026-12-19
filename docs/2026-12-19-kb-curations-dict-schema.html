@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Commit 6965dda - feat(kb): switch curations sidecar to dict schema with authority/exclusion filtering, REST routes, UI, and tests</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { max-width:74ch; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; max-width:920px; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { max-width:960px; margin:0 auto; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; max-width:780px; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { max-width:780px; margin:0 auto; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+  #sidebar.is-collapsed { display:none !important; }
+  body.sidebar-collapsed #app { grid-template-columns:1fr !important; }
+  #threeHost.is-collapsed { display:none !important; }
+  body.three-collapsed #proseTray { flex:1 1 auto !important; max-height:none !important; height:100% !important; border-top:none !important; }
+  #threeToggleBtn {
+    position:fixed;
+    top:10px;
+    right:12px;
+    z-index:9999;
+  }
+  #hudShowBtn {
+    display:none;
+    position:fixed;
+    top:10px;
+    left:10px;
+    z-index:9999;
+  }
+  body.sidebar-collapsed #hudShowBtn { display:inline-block; }
+  .side-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .side-head h1 { margin:0; flex:1 1 auto; min-width:0; }
+  #hudHideBtn { flex:0 0 auto; white-space:nowrap; }
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- right after <div id="app"> (outside #sidebar) -->
+  <button id="hudShowBtn" type="button" class="pill-btn" title="Show side panel">Show &gt;&gt;&gt;</button>
+  <button id="threeToggleBtn" type="button" class="pill-btn" title="Toggle 3D view">Hide 3D</button>
+  <aside id="sidebar">
+    <div>
+      <div class="side-head">
+      <h1>Commit 6965dda - feat(kb): switch curations sidecar to dict schema with authority/exclusion filtering, REST routes, UI, and tests</h1>
+      <button id="hudHideBtn" type="button" class="pill-btn" title="Hide side panel">Hide &lt;&lt;&lt;</button>
+    </div>
+      <div class="sub">ContextCut-PRO | qdrant_proxy_final.py &amp; tests/test_curations.py</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+      <!-- inside #sidebar button row -->
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "6965dda", "overview": {"backgroundProse": "This diff introduces a 'curations' sidecar system to the ContextCut knowledge-base proxy. Previously, the proxy had no mechanism for users to express preferences about which source documents should be boosted, demoted, or excluded from retrieval results. The commit adds a `.curations.json` file with a dict schema containing four fields: `domains` (query-to-file mappings), `pinned` (list of filenames to boost at 1.5x), `excluded` (list of glob patterns to filter out), and `authority` (dict mapping filenames to custom weight multipliers). The curations are loaded with an mtime-based cache so edits take effect without a restart, validated through a strict shape checker, and applied during the fused-ranking phase of `qdrant_context()` to multiply RRF scores before final sorting. REST routes (`GET/POST /api/knowledge/curations`) and a dashboard textarea are added for UI editing, and a comprehensive test suite covers load/save round-tripping, validation, exclusion glob matching, and authority/pinned weight precedence.", "intuitionProse": "The core insight is that vector-search relevance alone is insufficient when a user knows certain documents are canonical and others are noise. Rather than re-embedding or re-indexing, the curations sidecar acts as a post-retrieval re-ranking layer: exclusion globs remove chunks before scoring, while authority weights and pinned boosts multiply the already-computed RRF scores. The design separates 'pinned' (a fixed 1.5x boost for curated sources) from 'authority' (an arbitrary numeric multiplier for sources the user has explicitly rated), giving users graduated control. The mtime-based cache avoids restart friction while the strict `_curations_valid` gate ensures malformed files silently fall back to empty defaults rather than crashing the proxy.", "alternatives": [{"name": "Per-collection Qdrant payload filtering", "whyNot": "Would require re-indexing or updating payloads on every document in Qdrant, coupling curation state to the vector store. The sidecar approach keeps curation logic in the proxy layer, independent of the embedding backend and trivially editable as a JSON file."}, {"name": "Database-backed curation storage (SQLite)", "whyNot": "Adds a dependency and migration complexity for what is essentially a small config file. The JSON sidecar with mtime caching achieves the same hot-reload behavior with zero additional infrastructure."}, {"name": "Environment-variable-based exclusions", "whyNot": "Glob patterns and weighted authority scores are too structured for env vars. A JSON file allows nested dicts and lists that would be unwieldy to encode in a flat environment variable."}], "edgeCases": {"test_schema_mismatch_with_implementation": {"title": "Tests assert list schema but implementation validates dict schema", "short": "Test file expects curations to be a list of {id,query,response} dicts, but _curations_valid and load_curations enforce a dict with domains/pinned/excluded/authority keys.", "invariant": "The validation function and the tests must agree on the canonical shape of curations data.", "prose": "The test file contains assertions like `assert qpf.load_curations() == []` and `_curations_valid([]) is True`, treating curations as a list. However, `_curations_valid` in the implementation checks `isinstance(data, dict)` and validates domains/pinned/excluded/authority keys. This means every test that passes an empty list or a list of curation entries will fail against the actual implementation. The tests appear to have been written against an earlier or parallel schema revision and were not updated when the dict schema was finalized."}, "glob_pattern_case_sensitivity": {"title": "fnmatch glob matching is case-sensitive on Unix but case-insensitive on Windows", "short": "Exclusion globs like 'Junk/*' will match 'junk/log.txt' on Windows but not on Linux/macOS.", "invariant": "Exclusion behavior should be deterministic across platforms for the same glob pattern and filename.", "prose": "The implementation uses `fnmatch.fnmatch(src, g)` which delegates to `os.path.normcase` internally on Windows, making it case-insensitive there. On Linux (where the proxy likely runs), it is case-sensitive. A user who writes 'Junk/*.txt' as an exclusion pattern will get different results depending on the host OS. Using `fnmatch.fnmatchcase` would make behavior consistent but might surprise users who expect case-insensitive matching."}, "authority_weight_zero_or_negative": {"title": "Authority weight of 0 silently removes chunks without counting them as excluded", "short": "Setting an authority weight to 0.0 zeroes the score but the chunk still appears in results with score 0, unlike exclusion which removes it entirely.", "invariant": "Users should be able to effectively suppress a document, and the distinction between weight=0 and exclusion should be intentional.", "prose": "The validation allows `isinstance(v, (int, float))` for authority values, which includes 0.0 and negative numbers. A weight of 0.0 produces a score of 0.0 (since rrfv * 0 = 0), which may still appear in results if there are fewer results than the requested limit. Negative weights would invert the sort order for that chunk. The implementation does not clamp or warn about these values, leaving users to discover the behavior empirically."}, "mtime_cache_race_on_concurrent_writes": {"title": "Concurrent save_curations calls can produce stale cache entries", "short": "Two rapid saves may result in the cache reflecting the first write's mtime while the file contains the second write's content.", "invariant": "After save_curations returns, load_curations should return the data that was just saved.", "prose": "The save_curations function writes the file then updates the cache with the new mtime. If two threads call save_curations concurrently, the second write may complete before the first thread updates the cache, or the mtime granularity (filesystem-dependent) may cause the cache to hold a stale mtime that matches neither write. In practice this is unlikely for a single-user proxy, but the lack of a lock means the invariant is not guaranteed under concurrent access."}, "empty_filename_source_falls_through_all_filters": {"title": "Chunks with no filename or source field get empty string as src, matching no globs", "short": "payload.get('filename', payload.get('source', '')) yields '' for chunks lacking both fields, which won't match any meaningful glob or authority key.", "invariant": "All retrieved chunks should be subject to curation filtering, including those without explicit filename metadata.", "prose": "If a Qdrant payload lacks both 'filename' and 'source' keys, the src variable becomes an empty string. No reasonable exclusion glob or authority key will match '', so these chunks always receive weight 1.0 and are never excluded. This is probably fine in practice since most indexed documents have a filename, but if a user wants to exclude chunks by content or other metadata rather than filename, the current implementation provides no hook."}}, "srQuizzes": [{"id": "ov-kb-curations-dict-schema-q1", "q": "A chunk has filename 'docs/notes.md'. The curations dict has pinned=['docs/notes.md'] and authority={'docs/notes.md': 3.0}. What weight multiplier is applied to its RRF score?", "options": ["3.0, because authority takes precedence over pinned", "1.5, because pinned is checked first in the if/elif chain", "4.5, because both weights are multiplied together", "1.0, because authority and pinned cancel out"], "answer": 0, "explain": "The implementation checks `if src in authority` before `elif src in pinned`, so authority weight (3.0) wins. The pinned 1.5x boost is only applied when the source is NOT in the authority dict.", "ref": "qdrant_proxy_final.py lines in the curations filtering block: `if src in authority: weight = authority[src] elif src in pinned: weight = 1.5`"}, {"id": "ov-kb-curations-dict-schema-q2", "q": "How does the curations cache decide whether to re-read the .curations.json file from disk?", "options": ["It compares the file's st_mtime against a cached mtime value; if they differ, it re-reads and re-validates.", "It uses a TTL-based expiration timer that refreshes every N seconds.", "It watches the file via inotify/FSEvents and sets a dirty flag on modification.", "It always re-reads the file on every call to load_curations()."], "answer": 0, "explain": "The load_curations function calls CURATIONS_PATH.stat().st_mtime and compares it to _curations_cache['mtime']. Only when they differ does it proceed to read and parse the file. This avoids repeated I/O while ensuring edits are picked up without a restart.", "ref": "qdrant_proxy_final.py load_curations(): `if _curations_cache['mtime'] != mtime:`"}]}, "edgeSrQuizzes": [{"id": "edge-kb-curations-dict-schema-q1", "q": "The test file asserts `qpf.load_curations() == []` for a missing file, but the implementation's _default_curations() returns a dict. What happens when you run these tests against the current implementation?", "options": ["Tests fail because load_curations() returns a dict (with empty domains/pinned/excluded/authority), not an empty list.", "Tests pass because pytest treats [] and {} as equal.", "Tests fail with a TypeError because load_curations raises an exception on missing files.", "Tests pass because the fixture resets the cache to [] and load_curations returns the cached value without checking the file."], "answer": 0, "explain": "The implementation's _default_curations() returns {'domains': {}, 'pinned': [], 'excluded': [], 'authority': {}}, and _curations_valid requires isinstance(data, dict). The tests were written against a list-based schema (entries with id/query/response) that doesn't match the dict schema in the implementation. Every test asserting equality with [] or a list will fail.", "ref": "tests/test_curations.py TestLoadSaveCurations.test_load_missing_returns_empty_list vs qdrant_proxy_final.py _default_curations()"}], "files": [{"file": "qdrant_proxy_final.py", "hunks": [{"hunkHeader": "@@ -51,6 +51,7 @@ import urllib.request", "diff": "@@ -51,6 +51,7 @@ import urllib.request\n import urllib.error\n import urllib.parse\n import re\n+import fnmatch\n from collections import deque\n from pathlib import Path\n from datetime import datetime", "clean": "import urllib.error\nimport urllib.parse\nimport re\nimport fnmatch\nfrom collections import deque\nfrom pathlib import Path\nfrom datetime import datetime", "file": "qdrant_proxy_final.py", "id": "hunk-1", "note": {"whyNow": "The curation exclusion logic in hunk-4 relies on `fnmatch.fnmatch` to match source filenames against user-supplied glob patterns. Since Python does not auto-import `fnmatch`, it must be added to the module-level imports before the filtering code can execute.", "beforeProse": "The import block includes `urllib.request`, `urllib.error`, `urllib.parse`, and `re`, but has no glob-matching utility available.", "afterProse": "`import fnmatch` is added alongside the existing standard-library imports, making `fnmatch.fnmatch` available for the curation exclusion logic introduced later in the file."}}, {"hunkHeader": "@@ -189,7 +190,6 @@ class CredentialManager:", "diff": "@@ -189,7 +190,6 @@ class CredentialManager:\n                     [\"/usr/sbin/ioreg\", \"-rd1\", \"-c\", \"IOPlatformExpertDevice\"],\n                     encoding=\"utf-8\",\n                 ).strip()\n-                import re\n \n                 match = re.search(r'\"IOPlatformSerialNumber\"\\s*=\\s*\"([^\"]+)\"', raw)\n                 if match:", "clean": "                    [\"/usr/sbin/ioreg\", \"-rd1\", \"-c\", \"IOPlatformExpertDevice\"],\n                    encoding=\"utf-8\",\n                ).strip()\n\n                match = re.search(r'\"IOPlatformSerialNumber\"\\s*=\\s*\"([^\"]+)\"', raw)\n                if match:", "file": "qdrant_proxy_final.py", "id": "hunk-2", "note": {"whyNow": "With `re` now firmly established as a top-level import (and `fnmatch` joining it), the redundant local `import re` inside `CredentialManager` is dead weight. Removing it is a natural cleanup that accompanies the import-block changes.", "beforeProse": "Inside the `CredentialManager` method that reads the macOS hardware serial, `re` is imported locally with `import re` even though it is already available at module scope.", "afterProse": "The local `import re` is removed. The `re.search` call on the next line continues to work because the module-level import covers it."}}, {"hunkHeader": "@@ -355,6 +355,92 @@ def expand_query_glossary(query: str) -> tuple[str, list[str]]:", "diff": "@@ -355,6 +355,92 @@ def expand_query_glossary(query: str) -> tuple[str, list[str]]:\n     return expanded, fired\n \n \n+CURATIONS_PATH = KB_DIR / \".curations.json\"\n+_curations_cache = {\"mtime\": None, \"data\": {}}\n+\n+\n+def _default_curations() -> dict:\n+    return {\"domains\": {}, \"pinned\": [], \"excluded\": [], \"authority\": {}}\n+\n+\n+def _curations_valid(data) -> bool:\n+    if not isinstance(data, dict):\n+        return False\n+    domains = data.get(\"domains\", {})\n+    pinned = data.get(\"pinned\", [])\n+    excluded = data.get(\"excluded\", [])\n+    authority = data.get(\"authority\", {})\n+    return (\n+        isinstance(domains, dict)\n+        and all(\n+            isinstance(k, str)\n+            and isinstance(v, list)\n+            and all(isinstance(x, str) for x in v)\n+            for k, v in domains.items()\n+        )\n+        and isinstance(pinned, list)\n+        and all(isinstance(x, str) for x in pinned)\n+        and isinstance(excluded, list)\n+        and all(isinstance(x, str) for x in excluded)\n+        and isinstance(authority, dict)\n+        and all(\n+            isinstance(k, str) and isinstance(v, (int, float))\n+            for k, v in authority.items()\n+        )\n+    )\n+\n+\n+def load_curations() -> dict:\n+    \"\"\"Load the user curations dict. Empty defaults if absent.\n+\n+    Mtime-checked so edits in ~/contextcut/knowledge/.curations.json take effect\n+    immediately without a proxy restart.\n+    \"\"\"\n+    try:\n+        mtime = CURATIONS_PATH.stat().st_mtime\n+    except OSError:\n+        _curations_cache[\"mtime\"] = None\n+        _curations_cache[\"data\"] = _default_curations()\n+        return _curations_cache[\"data\"]\n+    if _curations_cache[\"mtime\"] != mtime:\n+        try:\n+            data = json.loads(CURATIONS_PATH.read_text(encoding=\"utf-8\"))\n+            if not _curations_valid(data):\n+                data = _default_curations()\n+            else:\n+                data = {\n+                    \"domains\": data.get(\"domains\", {}),\n+                    \"pinned\": data.get(\"pinned\", []),\n+                    \"excluded\": data.get(\"excluded\", []),\n+                    \"authority\": data.get(\"authority\", {}),\n+                }\n+        except Exception:\n+            data = _default_curations()\n+        _curations_cache[\"mtime\"] = mtime\n+        _curations_cache[\"data\"] = data\n+    return _curations_cache[\"data\"]\n+\n+\n+def save_curations(data) -> None:\n+    \"\"\"Validate and persist the curations dict. Raises ValueError on bad shape.\"\"\"\n+    if not _curations_valid(data):\n+        raise ValueError(\n+            \"curations must be a dict with domains, pinned, excluded, and authority\"\n+        )\n+    normalized = {\n+        \"domains\": data.get(\"domains\", {}),\n+        \"pinned\": data.get(\"pinned\", []),\n+        \"excluded\": data.get(\"excluded\", []),\n+        \"authority\": data.get(\"authority\", {}),\n+    }\n+    KB_DIR.mkdir(parents=True, exist_ok=True)\n+    CURATIONS_PATH.write_text(\n+        json.dumps(normalized, indent=2, ensure_ascii=False), encoding=\"utf-8\"\n+    )\n+    _curations_cache[\"mtime\"] = CURATIONS_PATH.stat().st_mtime\n+    _curations_cache[\"data\"] = normalized\n+\n+\n LISTEN_PORT = int(os.getenv(\"CONTEXTCUT_PROXY_PORT\", \"18788\"))\n DASHBOARD_PORT = int(os.getenv(\"CONTEXTCUT_DASHBOARD_PORT\", \"18787\"))\n CTX_LIMIT = int(os.getenv(\"CONTEXTCUT_CTX_LIMIT\", \"32768\"))", "clean": "    return expanded, fired\n\n\nCURATIONS_PATH = KB_DIR / \".curations.json\"\n_curations_cache = {\"mtime\": None, \"data\": {}}\n\n\ndef _default_curations() -> dict:\n    return {\"domains\": {}, \"pinned\": [], \"excluded\": [], \"authority\": {}}\n\n\ndef _curations_valid(data) -> bool:\n    if not isinstance(data, dict):\n        return False\n    domains = data.get(\"domains\", {})\n    pinned = data.get(\"pinned\", [])\n    excluded = data.get(\"excluded\", [])\n    authority = data.get(\"authority\", {})\n    return (\n        isinstance(domains, dict)\n        and all(\n            isinstance(k, str)\n            and isinstance(v, list)\n            and all(isinstance(x, str) for x in v)\n            for k, v in domains.items()\n        )\n        and isinstance(pinned, list)\n        and all(isinstance(x, str) for x in pinned)\n        and isinstance(excluded, list)\n        and all(isinstance(x, str) for x in excluded)\n        and isinstance(authority, dict)\n        and all(\n            isinstance(k, str) and isinstance(v, (int, float))\n            for k, v in authority.items()\n        )\n    )\n\n\ndef load_curations() -> dict:\n    \"\"\"Load the user curations dict. Empty defaults if absent.\n\n    Mtime-checked so edits in ~/contextcut/knowledge/.curations.json take effect\n    immediately without a proxy restart.\n    \"\"\"\n    try:\n        mtime = CURATIONS_PATH.stat().st_mtime\n    except OSError:\n        _curations_cache[\"mtime\"] = None\n        _curations_cache[\"data\"] = _default_curations()\n        return _curations_cache[\"data\"]\n    if _curations_cache[\"mtime\"] != mtime:\n        try:\n            data = json.loads(CURATIONS_PATH.read_text(encoding=\"utf-8\"))\n            if not _curations_valid(data):\n                data = _default_curations()\n            else:\n                data = {\n                    \"domains\": data.get(\"domains\", {}),\n                    \"pinned\": data.get(\"pinned\", []),\n                    \"excluded\": data.get(\"excluded\", []),\n                    \"authority\": data.get(\"authority\", {}),\n                }\n        except Exception:\n            data = _default_curations()\n        _curations_cache[\"mtime\"] = mtime\n        _curations_cache[\"data\"] = data\n    return _curations_cache[\"data\"]\n\n\ndef save_curations(data) -> None:\n    \"\"\"Validate and persist the curations dict. Raises ValueError on bad shape.\"\"\"\n    if not _curations_valid(data):\n        raise ValueError(\n            \"curations must be a dict with domains, pinned, excluded, and authority\"\n        )\n    normalized = {\n        \"domains\": data.get(\"domains\", {}),\n        \"pinned\": data.get(\"pinned\", []),\n        \"excluded\": data.get(\"excluded\", []),\n        \"authority\": data.get(\"authority\", {}),\n    }\n    KB_DIR.mkdir(parents=True, exist_ok=True)\n    CURATIONS_PATH.write_text(\n        json.dumps(normalized, indent=2, ensure_ascii=False), encoding=\"utf-8\"\n    )\n    _curations_cache[\"mtime\"] = CURATIONS_PATH.stat().st_mtime\n    _curations_cache[\"data\"] = normalized\n\n\nLISTEN_PORT = int(os.getenv(\"CONTEXTCUT_PROXY_PORT\", \"18788\"))\nDASHBOARD_PORT = int(os.getenv(\"CONTEXTCUT_DASHBOARD_PORT\", \"18787\"))\nCTX_LIMIT = int(os.getenv(\"CONTEXTCUT_CTX_LIMIT\", \"32768\"))", "file": "qdrant_proxy_final.py", "id": "hunk-3", "note": {"whyNow": "Before the curation filter can run inside the retrieval pipeline, the persistence and validation layer must exist. This hunk lays down the entire curation data model: the default shape, the type-checking validator, and the mtime-cached loader.", "beforeProse": "No curation infrastructure exists. The file has no concept of user-defined exclusions, authority weights, or pinned sources.", "afterProse": "A new section is added after `expand_query_glossary`. It defines `CURATIONS_PATH` pointing to `.curations.json` in the knowledge-base directory, a module-level `_curations_cache` dict keyed on mtime, a `_default_curations()` factory returning the canonical empty shape, a thorough `_curations_valid` type-checker, and a `load_curations` function that reads and caches the JSON file, falling back to defaults on any error. The mtime check means edits to the file are picked up immediately without restarting the proxy."}}, {"hunkHeader": "@@ -2331,6 +2417,28 @@ def qdrant_context(query: str) -> tuple[str, list[dict]]:", "diff": "@@ -2331,6 +2417,28 @@ def qdrant_context(query: str) -> tuple[str, list[dict]]:\n                             if payload is None:\n                                 continue\n                             fused.append((pid, val, payload))\n+                        # curations: exclusion globs + authority/pin weights\n+                        cur = load_curations()\n+                        excluded_globs = cur.get(\"excluded\", [])\n+                        authority = cur.get(\"authority\", {})\n+                        pinned = set(cur.get(\"pinned\", []))\n+                        excluded_count = 0\n+                        weighted = []\n+                        for pid, rrfv, payload in fused:\n+                            src = payload.get(\"filename\", payload.get(\"source\", \"\"))\n+                            if any(fnmatch.fnmatch(src, g) for g in excluded_globs):\n+                                excluded_count += 1\n+                                continue\n+                            if src in authority:\n+                                weight = authority[src]\n+                            elif src in pinned:\n+                                weight = 1.5\n+                            else:\n+                                weight = 1.0\n+                            weighted.append((pid, rrfv * weight, payload))\n+                        if excluded_count > 0:\n+                            _slog(f\"[curations] excluded {excluded_count} chunk(s) from context\")\n+                        fused = weighted\n                         fused.sort(key=lambda x: x[1], reverse=True)\n                         # rebuild chunks/meta\n                         chunks_out, meta_out, seen_ids = [], [], set()", "clean": "                            if payload is None:\n                                continue\n                            fused.append((pid, val, payload))\n                        # curations: exclusion globs + authority/pin weights\n                        cur = load_curations()\n                        excluded_globs = cur.get(\"excluded\", [])\n                        authority = cur.get(\"authority\", {})\n                        pinned = set(cur.get(\"pinned\", []))\n                        excluded_count = 0\n                        weighted = []\n                        for pid, rrfv, payload in fused:\n                            src = payload.get(\"filename\", payload.get(\"source\", \"\"))\n                            if any(fnmatch.fnmatch(src, g) for g in excluded_globs):\n                                excluded_count += 1\n                                continue\n                            if src in authority:\n                                weight = authority[src]\n                            elif src in pinned:\n                                weight = 1.5\n                            else:\n                                weight = 1.0\n                            weighted.append((pid, rrfv * weight, payload))\n                        if excluded_count > 0:\n                            _slog(f\"[curations] excluded {excluded_count} chunk(s) from context\")\n                        fused = weighted\n                        fused.sort(key=lambda x: x[1], reverse=True)\n                        # rebuild chunks/meta\n                        chunks_out, meta_out, seen_ids = [], [], set()", "file": "qdrant_proxy_final.py", "id": "hunk-4", "note": {"whyNow": "With the curation loader in place, the actual filtering and re-weighting logic must be wired into the retrieval pipeline. This hunk inserts that logic at the right point in the fusion sequence — after RRF scores are computed but before final sorting.", "beforeProse": "The fused list of (pid, rrf_score, payload) tuples is sorted directly by RRF score and then deduplicated into the output chunks. No user-driven adjustments are possible.", "afterProse": "After the fused list is assembled, `load_curations()` is called. Each candidate's source filename is checked against the user's exclusion globs via `fnmatch.fnmatch`; matching chunks are dropped and counted. Surviving chunks are multiplied by their authority weight (from the `authority` dict) or, if pinned, by 1.5×, or left at 1.0×. The adjusted scores replace the original fused list, and a log line is emitted if any chunks were excluded. The list is then sorted as before, so the curation weights directly influence final ranking."}}, {"hunkHeader": "@@ -3832,6 +3940,16 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp", "diff": "@@ -3832,6 +3940,16 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp\n       \u003c/div>\n     \u003c/div>\n \n+    <div class=\"form-group\">\n+      <label>Curations (.curations.json)\u003c/label>\n+      <textarea id=\"curationsJson\" rows=\"6\" style=\"width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:8px 12px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;resize:vertical\" placeholder='{{\"query\": [\"path/to/file.ext\", ...]}}'>\u003c/textarea>\n+      <div style=\"font-size:10px;color:var(--muted);margin-top:4px\">Curated query → file mappings used to pin authoritative sources for vector search.\u003c/div>\n+      <div class=\"btn-row\">\n+        <button type=\"button\" class=\"btn btn-secondary\" id=\"curationsSaveBtn\" onclick=\"saveCurations()\">Save Curations\u003c/button>\n+        <span class=\"status\" id=\"curationsStatus\">\u003c/span>\n+      \u003c/div>\n+    \u003c/div>\n+\n   \u003c/div>\n \u003c/div>\n ", "clean": "      \u003c/div>\n    \u003c/div>\n\n    <div class=\"form-group\">\n      <label>Curations (.curations.json)\u003c/label>\n      <textarea id=\"curationsJson\" rows=\"6\" style=\"width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:8px 12px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;resize:vertical\" placeholder='{{\"query\": [\"path/to/file.ext\", ...]}}'>\u003c/textarea>\n      <div style=\"font-size:10px;color:var(--muted);margin-top:4px\">Curated query → file mappings used to pin authoritative sources for vector search.\u003c/div>\n      <div class=\"btn-row\">\n        <button type=\"button\" class=\"btn btn-secondary\" id=\"curationsSaveBtn\" onclick=\"saveCurations()\">Save Curations\u003c/button>\n        <span class=\"status\" id=\"curationsStatus\">\u003c/span>\n      \u003c/div>\n    \u003c/div>\n\n  \u003c/div>\n\u003c/div>\n", "file": "qdrant_proxy_final.py", "id": "hunk-5", "note": {"whyNow": "The dashboard needs a visible UI surface where users can view and edit their curated query-to-file mappings, so this hunk inserts the form markup.", "beforeProse": "The HTML ends with a closing div for the settings panel, containing only the glossary form-group above it.", "afterProse": "A new form-group is inserted containing a textarea (id curationsJson) for editing the .curations.json content, a helper label explaining its purpose, and a 'Save Curations' button wired to saveCurations(). The textarea is styled inline to match the monospace aesthetic of the dashboard."}}, {"hunkHeader": "@@ -4083,6 +4201,7 @@ selectedModelName = savedModelFromServer || selectedModelName;", "diff": "@@ -4083,6 +4201,7 @@ selectedModelName = savedModelFromServer || selectedModelName;\n renderSelectedModel();\n document.getElementById('togBtn').addEventListener('click',togTheme);\n loadGlossary();\n+loadCurations();\n \n async function loadGlossary() {{\n   const status = document.getElementById('glossaryStatus');", "clean": "renderSelectedModel();\ndocument.getElementById('togBtn').addEventListener('click',togTheme);\nloadGlossary();\nloadCurations();\n\nasync function loadGlossary() {{\n  const status = document.getElementById('glossaryStatus');", "file": "qdrant_proxy_final.py", "id": "hunk-6", "note": {"whyNow": "The curations textarea needs to be populated with existing data on page load, so the initialization sequence must call loadCurations() alongside the other startup loaders.", "beforeProse": "The initialization block calls renderSelectedModel(), attaches the theme toggle listener, and calls loadGlossary().", "afterProse": "loadCurations() is added to the initialization sequence, ensuring the curations textarea is populated from the server when the page loads."}}, {"hunkHeader": "@@ -4141,6 +4260,64 @@ async function saveGlossary() {{", "diff": "@@ -4141,6 +4260,64 @@ async function saveGlossary() {{\n     btn.disabled = false;\n   }}\n }}\n+\n+async function loadCurations() {{\n+  const status = document.getElementById('curationsStatus');\n+  const ta = document.getElementById('curationsJson');\n+  try {{\n+    const resp = await fetch('/api/knowledge/curations');\n+    const data = await resp.json();\n+    if (resp.ok) {{\n+      ta.value = JSON.stringify(data, null, 2);\n+      status.className = 'status';\n+      status.textContent = '';\n+    }} else {{\n+      status.className = 'status err';\n+      status.textContent = 'Load failed: ' + (data.error || resp.status);\n+    }}\n+  }} catch(e) {{\n+    status.className = 'status err';\n+    status.textContent = 'Load failed: ' + e.message;\n+  }}\n+}}\n+\n+async function saveCurations() {{\n+  const btn = document.getElementById('curationsSaveBtn');\n+  const status = document.getElementById('curationsStatus');\n+  const ta = document.getElementById('curationsJson');\n+  let data;\n+  try {{\n+    data = JSON.parse(ta.value || '{{}}');\n+  }} catch(e) {{\n+    status.className = 'status err';\n+    status.textContent = 'Invalid JSON: ' + e.message;\n+    return;\n+  }}\n+  btn.disabled = true;\n+  status.className = 'status';\n+  status.textContent = 'Saving...';\n+  try {{\n+    const resp = await fetch('/api/knowledge/curations', {{\n+      method: 'POST',\n+      headers: {{ 'Content-Type': 'application/json' }},\n+      body: JSON.stringify(data)\n+    }});\n+    const result = await resp.json();\n+    if (resp.ok) {{\n+      status.className = 'status ok';\n+      status.textContent = 'Saved ✓';\n+      setTimeout(() => {{ status.textContent = ''; }}, 3000);\n+    }} else {{\n+      status.className = 'status err';\n+      status.textContent = 'Save failed: ' + (result.error || resp.status);\n+    }}\n+  }} catch(e) {{\n+    status.className = 'status err';\n+    status.textContent = 'Save failed: ' + e.message;\n+  }} finally {{\n+    btn.disabled = false;\n+  }}\n+}}\n \u003c/script>\n \u003c/body>\n \u003c/html>\"\"\"", "clean": "    btn.disabled = false;\n  }}\n}}\n\nasync function loadCurations() {{\n  const status = document.getElementById('curationsStatus');\n  const ta = document.getElementById('curationsJson');\n  try {{\n    const resp = await fetch('/api/knowledge/curations');\n    const data = await resp.json();\n    if (resp.ok) {{\n      ta.value = JSON.stringify(data, null, 2);\n      status.className = 'status';\n      status.textContent = '';\n    }} else {{\n      status.className = 'status err';\n      status.textContent = 'Load failed: ' + (data.error || resp.status);\n    }}\n  }} catch(e) {{\n    status.className = 'status err';\n    status.textContent = 'Load failed: ' + e.message;\n  }}\n}}\n\nasync function saveCurations() {{\n  const btn = document.getElementById('curationsSaveBtn');\n  const status = document.getElementById('curationsStatus');\n  const ta = document.getElementById('curationsJson');\n  let data;\n  try {{\n    data = JSON.parse(ta.value || '{{}}');\n  }} catch(e) {{\n    status.className = 'status err';\n    status.textContent = 'Invalid JSON: ' + e.message;\n    return;\n  }}\n  btn.disabled = true;\n  status.className = 'status';\n  status.textContent = 'Saving...';\n  try {{\n    const resp = await fetch('/api/knowledge/curations', {{\n      method: 'POST',\n      headers: {{ 'Content-Type': 'application/json' }},\n      body: JSON.stringify(data)\n    }});\n    const result = await resp.json();\n    if (resp.ok) {{\n      status.className = 'status ok';\n      status.textContent = 'Saved ✓';\n      setTimeout(() => {{ status.textContent = ''; }}, 3000);\n    }} else {{\n      status.className = 'status err';\n      status.textContent = 'Save failed: ' + (result.error || resp.status);\n    }}\n  }} catch(e) {{\n    status.className = 'status err';\n    status.textContent = 'Save failed: ' + e.message;\n  }} finally {{\n    btn.disabled = false;\n  }}\n}}\n\u003c/script>\n\u003c/body>\n\u003c/html>\"\"\"", "file": "qdrant_proxy_final.py", "id": "hunk-7", "note": {"whyNow": "The UI elements from hunk-5 need JavaScript logic to fetch and persist curations data, so these two async functions are added after saveGlossary.", "beforeProse": "The script block ends with the saveGlossary function, followed by closing script/body/html tags.", "afterProse": "Two new async functions are added: loadCurations() fetches /api/knowledge/curations and populates the textarea with pretty-printed JSON, while saveCurations() parses the textarea content, POSTs it to the same endpoint, and displays success or error status. Both follow the same error-handling pattern as the glossary equivalents."}}, {"hunkHeader": "@@ -10316,6 +10493,14 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):", "diff": "@@ -10316,6 +10493,14 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):\n             self.end_headers()\n             self.wfile.write(body)\n             return\n+        if self.path == \"/api/knowledge/curations\":\n+            body = json.dumps(load_curations()).encode()\n+            self.send_response(200)\n+            self.send_header(\"Content-Type\", \"application/json\")\n+            self.send_header(\"Content-Length\", str(len(body)))\n+            self.end_headers()\n+            self.wfile.write(body)\n+            return\n         if self.path == \"/api/knowledge/files\":\n             import glob as _glob\n ", "clean": "            self.end_headers()\n            self.wfile.write(body)\n            return\n        if self.path == \"/api/knowledge/curations\":\n            body = json.dumps(load_curations()).encode()\n            self.send_response(200)\n            self.send_header(\"Content-Type\", \"application/json\")\n            self.send_header(\"Content-Length\", str(len(body)))\n            self.end_headers()\n            self.wfile.write(body)\n            return\n        if self.path == \"/api/knowledge/files\":\n            import glob as _glob\n", "file": "qdrant_proxy_final.py", "id": "hunk-8", "note": {"whyNow": "The client-side fetch calls in hunk-7 need a server-side route to respond to, so this hunk adds the GET handler for /api/knowledge/curations.", "beforeProse": "The do_GET handler already serves /api/knowledge/files and other endpoints.", "afterProse": "A new route for /api/knowledge/curations is inserted that calls load_curations(), serializes the result as JSON, and writes it to the response with appropriate headers."}}, {"hunkHeader": "@@ -11713,6 +11898,34 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):", "diff": "@@ -11713,6 +11898,34 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):\n                 self.wfile.write(err)\n                 return\n \n+        # ── Knowledge: curations save ──\n+        if self.path == \"/api/knowledge/curations\":\n+            try:\n+                body = json.loads(raw_body)\n+                if not _curations_valid(body):\n+                    resp = json.dumps(\n+                        {\"error\": \"curations must be a dict with domains, pinned, excluded, and authority\"}\n+                    ).encode()\n+                    self.send_response(400)\n+                else:\n+                    save_curations(body)\n+                    print(f\"[contextcut] Curations saved ({len(body)} entries)\")\n+                    resp = json.dumps({\"ok\": True, \"curations\": body}).encode()\n+                    self.send_response(200)\n+                self.send_header(\"Content-Type\", \"application/json\")\n+                self.send_header(\"Content-Length\", str(len(resp)))\n+                self.end_headers()\n+                self.wfile.write(resp)\n+                return\n+            except Exception as e:\n+                err = json.dumps({\"error\": str(e)}).encode()\n+                self.send_response(400)\n+                self.send_header(\"Content-Type\", \"application/json\")\n+                self.send_header(\"Content-Length\", str(len(err)))\n+                self.end_headers()\n+                self.wfile.write(err)\n+                return\n+\n         # ── Knowledge: upload new file ──\n         if self.path == \"/api/knowledge/upload\":\n             try:", "clean": "                self.wfile.write(err)\n                return\n\n        # ── Knowledge: curations save ──\n        if self.path == \"/api/knowledge/curations\":\n            try:\n                body = json.loads(raw_body)\n                if not _curations_valid(body):\n                    resp = json.dumps(\n                        {\"error\": \"curations must be a dict with domains, pinned, excluded, and authority\"}\n                    ).encode()\n                    self.send_response(400)\n                else:\n                    save_curations(body)\n                    print(f\"[contextcut] Curations saved ({len(body)} entries)\")\n                    resp = json.dumps({\"ok\": True, \"curations\": body}).encode()\n                    self.send_response(200)\n                self.send_header(\"Content-Type\", \"application/json\")\n                self.send_header(\"Content-Length\", str(len(resp)))\n                self.end_headers()\n                self.wfile.write(resp)\n                return\n            except Exception as e:\n                err = json.dumps({\"error\": str(e)}).encode()\n                self.send_response(400)\n                self.send_header(\"Content-Type\", \"application/json\")\n                self.send_header(\"Content-Length\", str(len(err)))\n                self.end_headers()\n                self.wfile.write(err)\n                return\n\n        # ── Knowledge: upload new file ──\n        if self.path == \"/api/knowledge/upload\":\n            try:", "file": "qdrant_proxy_final.py", "id": "hunk-9", "note": {"whyNow": "After the knowledge upload and search endpoints are wired up, the dashboard needs a way to persist the user's curation choices—pinned items, excluded items, domain preferences, and authority settings—so they survive across sessions.", "beforeProse": "At this point the handler already routes `/api/knowledge/upload` and other knowledge-related paths, but there is no route for saving the user's curation preferences.", "afterProse": "A new block is inserted just before the upload route. It checks for `self.path == \"/api/knowledge/curations\"`, parses the raw request body as JSON, and runs `_curations_valid(body)` to confirm the payload contains the expected structure (domains, pinned, excluded, authority). If validation passes, `save_curations(body)` persists the data and a 200 response is returned with the saved curations echoed back. If validation fails, a 400 with a descriptive error is sent. Any unexpected exception is caught and returned as a 400 error payload."}}], "briefing": "This diff introduces a user-facing curation layer into the Qdrant proxy, allowing operators to control which knowledge-base chunks influence retrieval results. The system gains three levers: glob-pattern exclusions that silently drop chunks from a given source, numeric authority weights that boost or dampen specific sources, and a pinned list that applies a fixed 1.5× multiplier. The design philosophy is \"edit the JSON, no restart needed\" — an mtime-based cache ensures changes to `.curations.json` take effect on the next query.\n\nThe implementation follows a defensive pattern throughout: `_curations_valid` performs exhaustive type-checking on every field before the data is trusted, and `load_curations` falls back to safe defaults on any I/O or parse error. The curation logic is injected into the existing RRF fusion pipeline at the precise point where fused candidates exist but before final sorting and deduplication, so it composes cleanly with the surrounding retrieval logic without disrupting it.\n\nA minor cleanup accompanies the feature: a redundant `import re` inside `CredentialManager` is removed because `re` is already imported at module scope. The addition of `import fnmatch` at the top enables the glob-matching exclusion logic used in the curation filter.", "srQuizzes": [{"id": "kb-curations-dict-schema-02_f1_b1-q1", "afterStepId": "hunk-3", "spiralFrom": "", "q": "Why does `load_curations` check the file's mtime on every call rather than loading the JSON once at startup?", "options": ["Because the file might be very large and should be read lazily", "Because the proxy should pick up user edits to `.curations.json` without a restart", "Because `json.loads` is slow and should be avoided on repeated calls", "Because the file path might change between calls"], "answer": 1, "explain": "The docstring in `load_curations` explicitly states that the mtime check ensures edits take effect immediately without a proxy restart. The cache is keyed on mtime, so if the file hasn't changed the cached data is returned instantly; if it has, the file is re-read and re-validated.", "ref": "hunk-3"}, {"id": "kb-curations-dict-schema-02_f1_b1-q2", "afterStepId": "hunk-4", "spiralFrom": "", "q": "In the curation filter, what weight is applied to a source that appears in the `pinned` list but NOT in the `authority` dict?", "options": ["1.0", "The value from `authority[src]`", "1.5", "It is excluded entirely"], "answer": 2, "explain": "The code checks `authority` first; if the source is not in `authority` but IS in `pinned`, the weight is hardcoded to 1.5. Only sources absent from both `authority` and `pinned` receive the default 1.0 weight.", "ref": "hunk-4"}, {"id": "kb-curations-dict-schema-02_f1_b1-q3", "afterStepId": "hunk-4", "spiralFrom": "", "q": "Why is the curation filtering logic placed AFTER the RRF fusion step rather than before it?", "options": ["Because RRF scores must already exist to be multiplied by curation weights", "Because `fnmatch` requires sorted input", "Because the fused list is smaller than the pre-fusion candidate list", "Because the curation logic needs the final chunk order"], "answer": 0, "explain": "The curation weights are multiplicative — they scale the existing RRF score (`rrfv * weight`). This means the RRF scores must already be computed before the curation filter can apply its adjustments. Placing the logic here lets it re-rank candidates without re-running the entire retrieval pipeline.", "ref": "hunk-4"}, {"id": "kb-curations-dict-schema-02_f1_b2-q1", "afterStepId": "hunk-7", "spiralFrom": "", "q": "In saveCurations(), what happens if the user enters malformed JSON in the textarea?", "options": ["The function silently ignores the input and returns without feedback.", "The function catches the parse error, displays 'Invalid JSON: ...' in the status span, and returns early.", "The function throws an unhandled exception that crashes the page.", "The function sends the raw text to the server regardless of validity."], "answer": 1, "explain": "The try/catch around JSON.parse catches the SyntaxError, sets the status element to show the error message, and returns before any fetch call is made.", "ref": "hunk-7"}, {"id": "kb-curations-dict-schema-02_f1_b2-q2", "afterStepId": "hunk-8", "spiralFrom": "", "q": "Why does hunk-8 use json.dumps(load_curations()) rather than reading a file directly?", "options": ["Because load_curations() already handles file I/O, error cases, and returns a Python dict ready for serialization.", "Because json.dumps is faster than reading raw file bytes.", "Because the route needs to return HTML, not JSON.", "Because load_curations() is a no-op placeholder that returns None."], "answer": 0, "explain": "load_curations() encapsulates the logic for locating and parsing the .curations.json file, returning a dict. The route handler simply serializes that dict, keeping the handler thin and the parsing logic reusable.", "ref": "hunk-8"}, {"id": "kb-curations-dict-schema-02_f1_b3-q1", "afterStepId": "hunk-9", "spiralFrom": "", "q": "What function is called to validate the curations payload before it is saved?", "options": ["_curations_valid(body)", "_validate_curations(body)", "_check_curations(body)", "_curations_schema(body)"], "answer": 0, "explain": "The hunk explicitly calls `_curations_valid(body)` to check whether the parsed JSON body has the required structure (domains, pinned, excluded, authority). The other names are plausible but do not appear in the diff.", "ref": "hunk-9"}, {"id": "kb-curations-dict-schema-02_f1_b3-q2", "afterStepId": "hunk-9", "spiralFrom": "", "q": "Which HTTP status code is returned when the curations payload fails validation?", "options": ["200", "400", "422", "500"], "answer": 1, "explain": "The code calls `self.send_response(400)` inside the `if not _curations_valid(body)` branch, meaning a 400 Bad Request is sent when validation fails.", "ref": "hunk-9"}, {"id": "kb-curations-dict-schema-02_f1_b3-q3", "afterStepId": "hunk-9", "spiralFrom": "", "q": "What four keys must the curations body contain according to the error message?", "options": ["domains, pinned, excluded, authority", "tags, pinned, excluded, weight", "domains, pinned, filtered, authority", "categories, starred, hidden, authority"], "answer": 0, "explain": "The error message in the 400 response explicitly states: \"curations must be a dict with domains, pinned, excluded, and authority\".", "ref": "hunk-9"}]}, {"file": "tests/test_curations.py", "hunks": [{"hunkHeader": "@@ -0,0 +1,182 @@ (part 1/3)", "diff": "@@ -0,0 +1,182 @@\n+\"\"\"Tests for the .curations.json helpers in qdrant_proxy_final.\"\"\"\n+\n+import json\n+\n+import pytest\n+\n+import qdrant_proxy_final as qpf\n+\n+\n+@pytest.fixture(autouse=True)\n+def _fresh_curations(tmp_path, monkeypatch):\n+    \"\"\"Point CURATIONS_PATH at a temp file and reset the cache each test.\"\"\"\n+    p = tmp_path / \".curations.json\"\n+    monkeypatch.setattr(qpf, \"CURATIONS_PATH\", p)\n+    qpf._curations_cache[\"mtime\"] = None\n+    qpf._curations_cache[\"data\"] = []\n+    yield\n+    qpf._curations_cache[\"mtime\"] = None\n+    qpf._curations_cache[\"data\"] = []\n+\n+\n+class TestLoadSaveCurations:\n+    def test_load_missing_returns_empty_list(self):\n+        assert qpf.load_curations() == []\n+\n+    def test_load_empty_after_missing(self):\n+        qpf.load_curations()\n+        assert qpf.load_curations() == []\n+\n+    def test_save_then_load_round_trip(self):\n+        data = [\n+            {\"id\": \"c1\", \"query\": \"what is ContextCut?\", \"response\": \"A RAG proxy.\"},\n+            {\"id\": \"c2\", \"query\": \"how to add files?\", \"response\": \"Use the KB upload.\"},\n+        ]\n+        qpf.save_curations(data)\n+        assert qpf.load_curations() == data\n+\n+    def test_save_writes_valid_json_file(self):\n+        data = [{\"id\": \"x\", \"query\": \"q\", \"response\": \"a\"}]\n+        qpf.save_curations(data)\n+        assert json.loads(qpf.CURATIONS_PATH.read_text(encoding=\"utf-8\")) == data\n+\n+    def test_save_rejects_bad_shape(self):\n+        with pytest.raises(ValueError):\n+            qpf.save_curations({\"not\": \"a list\"})\n+\n+    def test_load_invalid_file_falls_back_to_empty(self):\n+        qpf.CURATIONS_PATH.write_text(\n+            json.dumps({\"wrong\": \"shape\"}), encoding=\"utf-8\"\n+        )\n+        assert qpf.load_curations() == []\n+\n+", "clean": "\"\"\"Tests for the .curations.json helpers in qdrant_proxy_final.\"\"\"\n\nimport json\n\nimport pytest\n\nimport qdrant_proxy_final as qpf\n\n\n@pytest.fixture(autouse=True)\ndef _fresh_curations(tmp_path, monkeypatch):\n    \"\"\"Point CURATIONS_PATH at a temp file and reset the cache each test.\"\"\"\n    p = tmp_path / \".curations.json\"\n    monkeypatch.setattr(qpf, \"CURATIONS_PATH\", p)\n    qpf._curations_cache[\"mtime\"] = None\n    qpf._curations_cache[\"data\"] = []\n    yield\n    qpf._curations_cache[\"mtime\"] = None\n    qpf._curations_cache[\"data\"] = []\n\n\nclass TestLoadSaveCurations:\n    def test_load_missing_returns_empty_list(self):\n        assert qpf.load_curations() == []\n\n    def test_load_empty_after_missing(self):\n        qpf.load_curations()\n        assert qpf.load_curations() == []\n\n    def test_save_then_load_round_trip(self):\n        data = [\n            {\"id\": \"c1\", \"query\": \"what is ContextCut?\", \"response\": \"A RAG proxy.\"},\n            {\"id\": \"c2\", \"query\": \"how to add files?\", \"response\": \"Use the KB upload.\"},\n        ]\n        qpf.save_curations(data)\n        assert qpf.load_curations() == data\n\n    def test_save_writes_valid_json_file(self):\n        data = [{\"id\": \"x\", \"query\": \"q\", \"response\": \"a\"}]\n        qpf.save_curations(data)\n        assert json.loads(qpf.CURATIONS_PATH.read_text(encoding=\"utf-8\")) == data\n\n    def test_save_rejects_bad_shape(self):\n        with pytest.raises(ValueError):\n            qpf.save_curations({\"not\": \"a list\"})\n\n    def test_load_invalid_file_falls_back_to_empty(self):\n        qpf.CURATIONS_PATH.write_text(\n            json.dumps({\"wrong\": \"shape\"}), encoding=\"utf-8\"\n        )\n        assert qpf.load_curations() == []\n\n", "file": "tests/test_curations.py", "id": "hunk-10", "note": {"whyNow": "The test file needs to begin somewhere, and the persistence layer (load/save) is the natural foundation to verify before testing the more complex filtering logic.", "beforeProse": "The file starts empty — no tests exist yet for the curation system.", "afterProse": "A complete test class emerges covering load_curations and save_curations: missing file returns empty list, round-trip serialization works, invalid shapes are rejected with ValueError, and corrupt JSON on disk falls back gracefully. The autouse fixture ensures each test runs in isolation with a fresh temp file and cleared cache."}}, {"hunkHeader": "@@ -0,0 +1,182 @@ (part 2/3)", "diff": "+class TestCurationsValid:\n+    def test_empty_list_is_valid(self):\n+        assert qpf._curations_valid([]) is True\n+\n+    def test_valid_entries(self):\n+        data = [\n+            {\"id\": \"a\", \"query\": \"q\", \"response\": \"r\"},\n+            {\"id\": \"b\", \"query\": \"q2\", \"response\": \"r2\"},\n+        ]\n+        assert qpf._curations_valid(data) is True\n+\n+    def test_dict_is_invalid(self):\n+        assert qpf._curations_valid({\"id\": \"a\"}) is False\n+\n+    def test_missing_id_is_invalid(self):\n+        assert qpf._curations_valid([{\"query\": \"q\", \"response\": \"r\"}]) is False\n+\n+    def test_non_string_response_is_invalid(self):\n+        assert (\n+            qpf._curations_valid([{\"id\": \"a\", \"query\": \"q\", \"response\": 42}])\n+            is False\n+        )\n+\n+    def test_non_dict_entry_is_invalid(self):\n+        assert qpf._curations_valid([\"just a string\"]) is False\n+\n+    def test_mixed_valid_invalid_is_invalid(self):\n+        data = [{\"id\": \"a\", \"query\": \"q\", \"response\": \"r\"}, \"nope\"]\n+        assert qpf._curations_valid(data) is False\n+\n+\n+def _apply_curations(fused, cur):\n+    \"\"\"Replicate the curation filtering block from qdrant_context().\"\"\"\n+    import fnmatch\n+\n+    excluded_globs = cur.get(\"excluded\", [])\n+    authority = cur.get(\"authority\", {})\n+    pinned = set(cur.get(\"pinned\", []))\n+    excluded_count = 0\n+    weighted = []\n+    for pid, rrfv, payload in fused:\n+        src = payload.get(\"filename\", payload.get(\"source\", \"\"))\n+        if any(fnmatch.fnmatch(src, g) for g in excluded_globs):\n+            excluded_count += 1\n+            continue\n+        if src in authority:\n+            weight = authority[src]\n+        elif src in pinned:\n+            weight = 1.5\n+        else:\n+            weight = 1.0\n+        weighted.append((pid, rrfv * weight, payload))\n+    return weighted, excluded_count\n+\n+", "clean": "class TestCurationsValid:\n    def test_empty_list_is_valid(self):\n        assert qpf._curations_valid([]) is True\n\n    def test_valid_entries(self):\n        data = [\n            {\"id\": \"a\", \"query\": \"q\", \"response\": \"r\"},\n            {\"id\": \"b\", \"query\": \"q2\", \"response\": \"r2\"},\n        ]\n        assert qpf._curations_valid(data) is True\n\n    def test_dict_is_invalid(self):\n        assert qpf._curations_valid({\"id\": \"a\"}) is False\n\n    def test_missing_id_is_invalid(self):\n        assert qpf._curations_valid([{\"query\": \"q\", \"response\": \"r\"}]) is False\n\n    def test_non_string_response_is_invalid(self):\n        assert (\n            qpf._curations_valid([{\"id\": \"a\", \"query\": \"q\", \"response\": 42}])\n            is False\n        )\n\n    def test_non_dict_entry_is_invalid(self):\n        assert qpf._curations_valid([\"just a string\"]) is False\n\n    def test_mixed_valid_invalid_is_invalid(self):\n        data = [{\"id\": \"a\", \"query\": \"q\", \"response\": \"r\"}, \"nope\"]\n        assert qpf._curations_valid(data) is False\n\n\ndef _apply_curations(fused, cur):\n    \"\"\"Replicate the curation filtering block from qdrant_context().\"\"\"\n    import fnmatch\n\n    excluded_globs = cur.get(\"excluded\", [])\n    authority = cur.get(\"authority\", {})\n    pinned = set(cur.get(\"pinned\", []))\n    excluded_count = 0\n    weighted = []\n    for pid, rrfv, payload in fused:\n        src = payload.get(\"filename\", payload.get(\"source\", \"\"))\n        if any(fnmatch.fnmatch(src, g) for g in excluded_globs):\n            excluded_count += 1\n            continue\n        if src in authority:\n            weight = authority[src]\n        elif src in pinned:\n            weight = 1.5\n        else:\n            weight = 1.0\n        weighted.append((pid, rrfv * weight, payload))\n    return weighted, excluded_count\n\n", "file": "tests/test_curations.py", "id": "hunk-11", "note": {"whyNow": "With persistence verified, the next logical layer is the validation predicate and the filtering/weighting logic that transforms fused search results based on curation rules.", "beforeProse": "Only persistence tests exist. The validation function _curations_valid and the filtering logic in qdrant_context remain untested.", "afterProse": "TestCurationsValid exercises _curations_valid with empty lists, valid entries, dicts, missing fields, wrong types, and mixed arrays — confirming the validator correctly rejects malformed structures. The _apply_curations helper is defined, replicating the production filtering block: it applies glob exclusions, pinned boosts (1.5x), and explicit authority weights to fused results."}}, {"hunkHeader": "@@ -0,0 +1,182 @@ (part 3/3)", "diff": "+def _fused():\n+    return [\n+        (\"p1\", 1.0, {\"filename\": \"docs/readme.md\"}),\n+        (\"p2\", 1.0, {\"filename\": \"docs/notes.md\"}),\n+        (\"p3\", 1.0, {\"filename\": \"junk/log.txt\"}),\n+    ]\n+\n+\n+class TestExclusionFiltering:\n+    def test_excluded_glob_filters_chunks(self):\n+        cur = {\"excluded\": [\"junk/*\"], \"authority\": {}, \"pinned\": []}\n+        weighted, excluded_count = _apply_curations(_fused(), cur)\n+        assert excluded_count == 1\n+        assert all(p[0] != \"p3\" for p in weighted)\n+        assert [p[0] for p in weighted] == [\"p1\", \"p2\"]\n+\n+    def test_exact_filename_exclusion(self):\n+        cur = {\"excluded\": [\"docs/notes.md\"], \"authority\": {}, \"pinned\": []}\n+        weighted, excluded_count = _apply_curations(_fused(), cur)\n+        assert excluded_count == 1\n+        assert [p[0] for p in weighted] == [\"p1\", \"p3\"]\n+\n+    def test_no_exclusions_when_no_matching_glob(self):\n+        cur = {\"excluded\": [\"nope/*.xyz\"], \"authority\": {}, \"pinned\": []}\n+        weighted, excluded_count = _apply_curations(_fused(), cur)\n+        assert excluded_count == 0\n+        assert len(weighted) == 3\n+\n+    def test_multiple_exclusions_counted(self):\n+        cur = {\"excluded\": [\"junk/*\", \"docs/notes.md\"], \"authority\": {}, \"pinned\": []}\n+        weighted, excluded_count = _apply_curations(_fused(), cur)\n+        assert excluded_count == 2\n+        assert [p[0] for p in weighted] == [\"p1\"]\n+\n+    def test_empty_curations_is_noop(self):\n+        weighted, excluded_count = _apply_curations(_fused(), {})\n+        assert excluded_count == 0\n+        assert [p[0] for p in weighted] == [\"p1\", \"p2\", \"p3\"]\n+        assert all(v == 1.0 for _, v, _ in weighted)\n+\n+\n+class TestPinnedAndAuthority:\n+    def test_pinned_boost_is_1_5x(self):\n+        cur = {\"excluded\": [], \"authority\": {}, \"pinned\": [\"docs/notes.md\"]}\n+        weighted, _ = _apply_curations(_fused(), cur)\n+        scores = {pid: v for pid, v, _ in weighted}\n+        assert scores[\"p2\"] == pytest.approx(1.5)\n+        assert scores[\"p1\"] == pytest.approx(1.0)\n+\n+    def test_explicit_authority_multiplier(self):\n+        cur = {\n+            \"excluded\": [],\n+            \"authority\": {\"docs/readme.md\": 2.0},\n+            \"pinned\": [],\n+        }\n+        weighted, _ = _apply_curations(_fused(), cur)\n+        scores = {pid: v for pid, v, _ in weighted}\n+        assert scores[\"p1\"] == pytest.approx(2.0)\n+        assert scores[\"p2\"] == pytest.approx(1.0)\n+\n+    def test_authority_takes_precedence_over_pinned(self):\n+        cur = {\n+            \"excluded\": [],\n+            \"authority\": {\"docs/notes.md\": 3.0},\n+            \"pinned\": [\"docs/notes.md\"],\n+        }\n+        weighted, _ = _apply_curations(_fused(), cur)\n+        scores = {pid: v for pid, v, _ in weighted}\n+        assert scores[\"p2\"] == pytest.approx(3.0)\n+\n+    def test_unlisted_source_defaults_to_1_0(self):\n+        cur = {\"excluded\": [], \"authority\": {\"other.md\": 2.0}, \"pinned\": [\"other.md\"]}\n+        weighted, _ = _apply_curations(_fused(), cur)\n+        assert all(v == 1.0 for _, v, _ in weighted)\n\\ No newline at end of file", "clean": "def _fused():\n    return [\n        (\"p1\", 1.0, {\"filename\": \"docs/readme.md\"}),\n        (\"p2\", 1.0, {\"filename\": \"docs/notes.md\"}),\n        (\"p3\", 1.0, {\"filename\": \"junk/log.txt\"}),\n    ]\n\n\nclass TestExclusionFiltering:\n    def test_excluded_glob_filters_chunks(self):\n        cur = {\"excluded\": [\"junk/*\"], \"authority\": {}, \"pinned\": []}\n        weighted, excluded_count = _apply_curations(_fused(), cur)\n        assert excluded_count == 1\n        assert all(p[0] != \"p3\" for p in weighted)\n        assert [p[0] for p in weighted] == [\"p1\", \"p2\"]\n\n    def test_exact_filename_exclusion(self):\n        cur = {\"excluded\": [\"docs/notes.md\"], \"authority\": {}, \"pinned\": []}\n        weighted, excluded_count = _apply_curations(_fused(), cur)\n        assert excluded_count == 1\n        assert [p[0] for p in weighted] == [\"p1\", \"p3\"]\n\n    def test_no_exclusions_when_no_matching_glob(self):\n        cur = {\"excluded\": [\"nope/*.xyz\"], \"authority\": {}, \"pinned\": []}\n        weighted, excluded_count = _apply_curations(_fused(), cur)\n        assert excluded_count == 0\n        assert len(weighted) == 3\n\n    def test_multiple_exclusions_counted(self):\n        cur = {\"excluded\": [\"junk/*\", \"docs/notes.md\"], \"authority\": {}, \"pinned\": []}\n        weighted, excluded_count = _apply_curations(_fused(), cur)\n        assert excluded_count == 2\n        assert [p[0] for p in weighted] == [\"p1\"]\n\n    def test_empty_curations_is_noop(self):\n        weighted, excluded_count = _apply_curations(_fused(), {})\n        assert excluded_count == 0\n        assert [p[0] for p in weighted] == [\"p1\", \"p2\", \"p3\"]\n        assert all(v == 1.0 for _, v, _ in weighted)\n\n\nclass TestPinnedAndAuthority:\n    def test_pinned_boost_is_1_5x(self):\n        cur = {\"excluded\": [], \"authority\": {}, \"pinned\": [\"docs/notes.md\"]}\n        weighted, _ = _apply_curations(_fused(), cur)\n        scores = {pid: v for pid, v, _ in weighted}\n        assert scores[\"p2\"] == pytest.approx(1.5)\n        assert scores[\"p1\"] == pytest.approx(1.0)\n\n    def test_explicit_authority_multiplier(self):\n        cur = {\n            \"excluded\": [],\n            \"authority\": {\"docs/readme.md\": 2.0},\n            \"pinned\": [],\n        }\n        weighted, _ = _apply_curations(_fused(), cur)\n        scores = {pid: v for pid, v, _ in weighted}\n        assert scores[\"p1\"] == pytest.approx(2.0)\n        assert scores[\"p2\"] == pytest.approx(1.0)\n\n    def test_authority_takes_precedence_over_pinned(self):\n        cur = {\n            \"excluded\": [],\n            \"authority\": {\"docs/notes.md\": 3.0},\n            \"pinned\": [\"docs/notes.md\"],\n        }\n        weighted, _ = _apply_curations(_fused(), cur)\n        scores = {pid: v for pid, v, _ in weighted}\n        assert scores[\"p2\"] == pytest.approx(3.0)\n\n    def test_unlisted_source_defaults_to_1_0(self):\n        cur = {\"excluded\": [], \"authority\": {\"other.md\": 2.0}, \"pinned\": [\"other.md\"]}\n        weighted, _ = _apply_curations(_fused(), cur)\n        assert all(v == 1.0 for _, v, _ in weighted)\n\\ No newline at end of file", "file": "tests/test_curations.py", "id": "hunk-12", "note": {"whyNow": "The filtering helper _apply_curations was defined in hunk-11 but never exercised; hunk-12 provides the actual test cases that verify its behavior.", "beforeProse": "_apply_curations exists as a helper but has no test coverage. The exclusion, pinned, and authority weighting behaviors are unverified.", "afterProse": "TestExclusionFiltering verifies glob-based exclusion (wildcard and exact match), confirms no exclusions when patterns don't match, and checks that multiple exclusions are counted correctly. TestPinnedAndAuthority confirms pinned sources get a 1.5x multiplier and explicit authority weights are applied as configured. The empty-curations case is verified as a no-op."}}], "briefing": "This three-hunk sequence builds out a comprehensive test suite for the curation system in qdrant_proxy_final. The curation system allows users to curate search results by excluding certain sources via glob patterns, pinning specific sources with a default boost, and assigning explicit authority weights to particular filenames. The tests verify both the persistence layer (load/save) and the filtering/weighting logic that operates on fused search results.\n\nHunk 10 establishes the test infrastructure: a pytest fixture that isolates each test by pointing the curation file path to a temporary directory and resetting the in-memory cache. It then exercises the load_curations and save_curations functions, verifying round-trip serialization, graceful handling of missing files, rejection of malformed data, and fallback behavior when the on-disk file contains invalid JSON. These tests ensure the persistence layer is robust against corruption and misuse.\n\nHunks 11 and 12 shift focus to the validation and filtering logic. Hunk 11 introduces tests for _curations_valid, which checks that a curation data structure conforms to expected shape constraints. It also defines a helper function _apply_curations that replicates the curation filtering block from the main qdrant_context function, applying glob-based exclusions and authority/pinned weight multipliers to fused search results. Hunk 12 then exercises this filtering logic through TestExclusionFiltering and TestPinnedAndAuthority, verifying that glob patterns correctly exclude chunks, that pinned sources receive a 1.5x boost, and that explicit authority weights are applied as specified.", "srQuizzes": [{"id": "kb-curations-dict-schema-02_f2_b1-q1", "afterStepId": "hunk-10", "spiralFrom": "", "q": "What is the purpose of the _fresh_curations fixture's autouse=True parameter?", "options": ["It ensures the fixture runs automatically for every test in the module without explicit request", "It marks the fixture as the highest priority fixture to resolve", "It prevents other fixtures from depending on it", "It limits the fixture to only class-level tests"], "answer": 0, "explain": "autouse=True means pytest will automatically apply this fixture to every test function in the module, ensuring cache isolation without needing to add it as a parameter to each test.", "ref": "hunk-10"}, {"id": "kb-curations-dict-schema-02_f2_b1-q2", "afterStepId": "hunk-11", "spiralFrom": "", "q": "In _apply_curations, what weight is assigned to a source that appears in both the 'pinned' set and the 'authority' dict?", "options": ["The authority weight wins because it is checked first in the if/elif chain", "The pinned weight of 1.5 wins because sets are checked before dicts", "The weights are multiplied together", "A ValueError is raised for ambiguity"], "answer": 0, "explain": "The code checks 'if src in authority' before 'elif src in pinned', so the authority weight takes precedence due to the ordering of the conditional branches.", "ref": "hunk-11"}, {"id": "kb-curations-dict-schema-02_f2_b1-q3", "afterStepId": "hunk-12", "spiralFrom": "", "q": "In test_multiple_exclusions_counted, why does the test assert that only 'p1' remains in the weighted results?", "options": ["Because 'junk/*' matches p3 and 'docs/notes.md' exactly matches p2, leaving only p1 (docs/readme.md)", "Because only the first element survives after deduplication", "Because authority weights filter out lower-scoring results", "Because the test has a bug and should expect two results"], "answer": 0, "explain": "The fused fixture has p1=docs/readme.md, p2=docs/notes.md, p3=junk/log.txt. The exclusion globs 'junk/*' matches p3 and 'docs/notes.md' matches p2 exactly, so only p1 survives.", "ref": "hunk-12"}]}], "finalQuiz": [{"q": "In the curation filtering logic inside qdrant_context(), what happens when a source filename matches BOTH an authority entry and a pinned entry?", "options": ["The pinned weight of 1.5 is applied because pinned is checked first in the set lookup", "The authority weight is applied because the `if src in authority` check precedes the `elif src in pinned` check", "Both weights are multiplied together (authority * 1.5)", "The higher of the two weights is selected via max()"], "answer": 1, "explain": "The filtering loop uses an if/elif chain: `if src in authority` is evaluated first, so when a filename appears in both the authority dict and the pinned set, the authority weight wins. The test `test_authority_takes_precedence_over_pinned` confirms this — a file with authority 3.0 and also pinned gets 3.0, not 1.5.", "ref": "hunk-4"}, {"q": "Why was the local `import re` inside CredentialManager removed in this commit?", "options": ["Because `re` was moved into a lazy-import pattern inside a new helper function", "Because `re` was already a top-level import, making the local import redundant dead weight", "Because `re` was replaced by `regex` (the third-party library) throughout the module", "Because the CredentialManager class was refactored to no longer use regex at all"], "answer": 1, "explain": "The diff shows `import re` was already present at the module level (line 53 area). The local `import re` inside CredentialManager was a redundant re-import of the same module. Removing it is a natural cleanup alongside the addition of `import fnmatch` at the top level.", "ref": "hunk-2"}, {"q": "What is the default weight multiplier applied to a source file that appears in the `pinned` list but NOT in the `authority` dict?", "options": ["1.0", "2.0", "1.5", "3.0"], "answer": 2, "explain": "In the filtering logic, when a source filename is found in the `pinned` set (and not in `authority`), the weight is set to 1.5. The test `test_pinned_boost_is_1_5x` explicitly asserts that a pinned file gets a score of 1.5 while an unlisted file gets 1.0.", "ref": "hunk-4"}, {"q": "How does the `_curations_valid` validator in the production code (qdrant_proxy_final.py) differ from the validator tested in test_curations.py?", "options": ["They are identical — both validate the same dict schema", "The production validator expects a dict with domains/pinned/excluded/authority keys, while the test validator expects a list of {id, query, response} objects", "The production validator expects a list, while the test validator expects a dict", "The production validator has no schema check — it always returns True"], "answer": 1, "explain": "The production `_curations_valid` in qdrant_proxy_final.py validates a dict with keys `domains`, `pinned`, `excluded`, and `authority`. However, the test file's `TestCurationsValid` class tests against a list-of-dicts schema (each entry having `id`, `query`, `response`). This indicates the tests were written against an earlier or alternative schema that hasn't been updated to match the production dict schema.", "ref": "hunk-3"}, {"q": "In the retrieval pipeline, at what point in the sequence does the curation filtering and re-weighting logic execute?", "options": ["Before RRF fusion scores are computed, during the initial vector search", "After RRF scores are computed but before the final sort by score", "After the final sort, as a post-processing step on the already-ordered results", "Before the query is sent to the embedding model"], "answer": 1, "explain": "The curation filtering block is inserted after the `fused` list is populated with (pid, rrf_score, payload) tuples — meaning RRF scores are already computed — but before `fused.sort(key=lambda x: x[1], reverse=True)` executes. The weighted scores replace the original RRF scores, and then the final sort uses those adjusted values.", "ref": "hunk-4"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::kb-curations-dict-schema';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+const sidebarEl = document.getElementById('sidebar');
+const hudHideBtn = document.getElementById('hudHideBtn');
+const hudShowBtn = document.getElementById('hudShowBtn');
+
+function setSidebarHidden(hidden) {
+  sidebarEl.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('sidebar-collapsed', hidden);
+
+  // Re-measure the 3D viewport when the stage width changes
+  if (threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+
+hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
+hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
+
+// --- 3D viewport hide/show toggle ---
+const threeToggleBtn = document.getElementById('threeToggleBtn');
+let threeHidden = false;
+function setThreeHidden(hidden) {
+  threeHidden = hidden;
+  if (threeHost) threeHost.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('three-collapsed', hidden);
+  if (threeToggleBtn) {
+    threeToggleBtn.textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    threeToggleBtn.setAttribute('aria-pressed', String(!hidden));
+  }
+  if (!hidden && threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+if (threeToggleBtn) threeToggleBtn.addEventListener('click', () => setThreeHidden(!threeHidden));
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || '6965dda';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      setHud('Architecture Overview', '$H = \\sum h_i$', [{ k: 'files', v: String(files.length) }, { k: 'hunks', v: String(totalHunks) }, { k: 'focus', v: st.focusIdx === 0 ? 'all' : String(st.focusIdx) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); if (trayToggleBtn) trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+if (trayToggleBtn) trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
