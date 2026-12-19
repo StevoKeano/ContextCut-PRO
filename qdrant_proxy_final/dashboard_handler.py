@@ -3888,8 +3888,8 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                                                 output_data, limit=2000
                                             )
                                             for record in reversed(tool_records):
-                                                if _legacy.record.get("run_id") == tool_run_id:
-                                                    _legacy.record["result"] = output_str
+                                                if record.get("run_id") == tool_run_id:
+                                                    record["result"] = output_str
                                                     break
                                             print(f"[{_legacy.datetime.now().strftime('%H:%M:%S')}] [Agent] \u2705 {tool_name} -> {output_str[:80]}", flush=True)
                                             started_at = tool_started.pop(tool_run_id, None)
@@ -3953,7 +3953,7 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                             )
                         except _AgentAbort:
                             raise
-                        except StreamChunkTimeoutError as e:
+                        except _legacy.StreamChunkTimeoutError as e:
                             err_msg = _legacy._stream_chunk_timeout_message(e)
                             emit({'error': err_msg})
                             print(f"[{_legacy.datetime.now().strftime('%H:%M:%S')}] [Agent] \u274c {err_msg}", flush=True)
