@@ -51,6 +51,7 @@ import urllib.request
 import urllib.error
 import urllib.parse
 import re
+import fnmatch
 from collections import deque
 from pathlib import Path
 from datetime import datetime
@@ -189,7 +190,6 @@ class CredentialManager:
                     ["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
                     encoding="utf-8",
                 ).strip()
-                import re
 
                 match = re.search(r'"IOPlatformSerialNumber"\s*=\s*"([^"]+)"', raw)
                 if match:
@@ -353,6 +353,92 @@ def expand_query_glossary(query: str) -> tuple[str, list[str]]:
         return query, fired
     expanded = query + " " + " ".join(additions)
     return expanded, fired
+
+
+CURATIONS_PATH = KB_DIR / ".curations.json"
+_curations_cache = {"mtime": None, "data": {}}
+
+
+def _default_curations() -> dict:
+    return {"domains": {}, "pinned": [], "excluded": [], "authority": {}}
+
+
+def _curations_valid(data) -> bool:
+    if not isinstance(data, dict):
+        return False
+    domains = data.get("domains", {})
+    pinned = data.get("pinned", [])
+    excluded = data.get("excluded", [])
+    authority = data.get("authority", {})
+    return (
+        isinstance(domains, dict)
+        and all(
+            isinstance(k, str)
+            and isinstance(v, list)
+            and all(isinstance(x, str) for x in v)
+            for k, v in domains.items()
+        )
+        and isinstance(pinned, list)
+        and all(isinstance(x, str) for x in pinned)
+        and isinstance(excluded, list)
+        and all(isinstance(x, str) for x in excluded)
+        and isinstance(authority, dict)
+        and all(
+            isinstance(k, str) and isinstance(v, (int, float))
+            for k, v in authority.items()
+        )
+    )
+
+
+def load_curations() -> dict:
+    """Load the user curations dict. Empty defaults if absent.
+
+    Mtime-checked so edits in ~/contextcut/knowledge/.curations.json take effect
+    immediately without a proxy restart.
+    """
+    try:
+        mtime = CURATIONS_PATH.stat().st_mtime
+    except OSError:
+        _curations_cache["mtime"] = None
+        _curations_cache["data"] = _default_curations()
+        return _curations_cache["data"]
+    if _curations_cache["mtime"] != mtime:
+        try:
+            data = json.loads(CURATIONS_PATH.read_text(encoding="utf-8"))
+            if not _curations_valid(data):
+                data = _default_curations()
+            else:
+                data = {
+                    "domains": data.get("domains", {}),
+                    "pinned": data.get("pinned", []),
+                    "excluded": data.get("excluded", []),
+                    "authority": data.get("authority", {}),
+                }
+        except Exception:
+            data = _default_curations()
+        _curations_cache["mtime"] = mtime
+        _curations_cache["data"] = data
+    return _curations_cache["data"]
+
+
+def save_curations(data) -> None:
+    """Validate and persist the curations dict. Raises ValueError on bad shape."""
+    if not _curations_valid(data):
+        raise ValueError(
+            "curations must be a dict with domains, pinned, excluded, and authority"
+        )
+    normalized = {
+        "domains": data.get("domains", {}),
+        "pinned": data.get("pinned", []),
+        "excluded": data.get("excluded", []),
+        "authority": data.get("authority", {}),
+    }
+    KB_DIR.mkdir(parents=True, exist_ok=True)
+    CURATIONS_PATH.write_text(
+        json.dumps(normalized, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    _curations_cache["mtime"] = CURATIONS_PATH.stat().st_mtime
+    _curations_cache["data"] = normalized
 
 
 LISTEN_PORT = int(os.getenv("CONTEXTCUT_PROXY_PORT", "18788"))
@@ -2331,6 +2417,28 @@ def qdrant_context(query: str) -> tuple[str, list[dict]]:
                             if payload is None:
                                 continue
                             fused.append((pid, val, payload))
+                        # curations: exclusion globs + authority/pin weights
+                        cur = load_curations()
+                        excluded_globs = cur.get("excluded", [])
+                        authority = cur.get("authority", {})
+                        pinned = set(cur.get("pinned", []))
+                        excluded_count = 0
+                        weighted = []
+                        for pid, rrfv, payload in fused:
+                            src = payload.get("filename", payload.get("source", ""))
+                            if any(fnmatch.fnmatch(src, g) for g in excluded_globs):
+                                excluded_count += 1
+                                continue
+                            if src in authority:
+                                weight = authority[src]
+                            elif src in pinned:
+                                weight = 1.5
+                            else:
+                                weight = 1.0
+                            weighted.append((pid, rrfv * weight, payload))
+                        if excluded_count > 0:
+                            _slog(f"[curations] excluded {excluded_count} chunk(s) from context")
+                        fused = weighted
                         fused.sort(key=lambda x: x[1], reverse=True)
                         # rebuild chunks/meta
                         chunks_out, meta_out, seen_ids = [], [], set()
@@ -3832,6 +3940,16 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp
       </div>
     </div>
 
+    <div class="form-group">
+      <label>Curations (.curations.json)</label>
+      <textarea id="curationsJson" rows="6" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:8px 12px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;resize:vertical" placeholder='{{"query": ["path/to/file.ext", ...]}}'></textarea>
+      <div style="font-size:10px;color:var(--muted);margin-top:4px">Curated query → file mappings used to pin authoritative sources for vector search.</div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-secondary" id="curationsSaveBtn" onclick="saveCurations()">Save Curations</button>
+        <span class="status" id="curationsStatus"></span>
+      </div>
+    </div>
+
   </div>
 </div>
 
@@ -4083,6 +4201,7 @@ selectedModelName = savedModelFromServer || selectedModelName;
 renderSelectedModel();
 document.getElementById('togBtn').addEventListener('click',togTheme);
 loadGlossary();
+loadCurations();
 
 async function loadGlossary() {{
   const status = document.getElementById('glossaryStatus');
@@ -4121,6 +4240,64 @@ async function saveGlossary() {{
   status.textContent = 'Saving...';
   try {{
     const resp = await fetch('/api/knowledge/glossary', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify(data)
+    }});
+    const result = await resp.json();
+    if (resp.ok) {{
+      status.className = 'status ok';
+      status.textContent = 'Saved ✓';
+      setTimeout(() => {{ status.textContent = ''; }}, 3000);
+    }} else {{
+      status.className = 'status err';
+      status.textContent = 'Save failed: ' + (result.error || resp.status);
+    }}
+  }} catch(e) {{
+    status.className = 'status err';
+    status.textContent = 'Save failed: ' + e.message;
+  }} finally {{
+    btn.disabled = false;
+  }}
+}}
+
+async function loadCurations() {{
+  const status = document.getElementById('curationsStatus');
+  const ta = document.getElementById('curationsJson');
+  try {{
+    const resp = await fetch('/api/knowledge/curations');
+    const data = await resp.json();
+    if (resp.ok) {{
+      ta.value = JSON.stringify(data, null, 2);
+      status.className = 'status';
+      status.textContent = '';
+    }} else {{
+      status.className = 'status err';
+      status.textContent = 'Load failed: ' + (data.error || resp.status);
+    }}
+  }} catch(e) {{
+    status.className = 'status err';
+    status.textContent = 'Load failed: ' + e.message;
+  }}
+}}
+
+async function saveCurations() {{
+  const btn = document.getElementById('curationsSaveBtn');
+  const status = document.getElementById('curationsStatus');
+  const ta = document.getElementById('curationsJson');
+  let data;
+  try {{
+    data = JSON.parse(ta.value || '{{}}');
+  }} catch(e) {{
+    status.className = 'status err';
+    status.textContent = 'Invalid JSON: ' + e.message;
+    return;
+  }}
+  btn.disabled = true;
+  status.className = 'status';
+  status.textContent = 'Saving...';
+  try {{
+    const resp = await fetch('/api/knowledge/curations', {{
       method: 'POST',
       headers: {{ 'Content-Type': 'application/json' }},
       body: JSON.stringify(data)
@@ -10316,6 +10493,14 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == "/api/knowledge/curations":
+            body = json.dumps(load_curations()).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/api/knowledge/files":
             import glob as _glob
 
@@ -11698,6 +11883,34 @@ class DashboardHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
                     save_glossary(body)
                     print(f"[contextcut] Glossary saved ({len(body)} entries)")
                     resp = json.dumps({"ok": True}).encode()
+                    self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+                return
+            except Exception as e:
+                err = json.dumps({"error": str(e)}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
+
+        # ── Knowledge: curations save ──
+        if self.path == "/api/knowledge/curations":
+            try:
+                body = json.loads(raw_body)
+                if not _curations_valid(body):
+                    resp = json.dumps(
+                        {"error": "curations must be a dict with domains, pinned, excluded, and authority"}
+                    ).encode()
+                    self.send_response(400)
+                else:
+                    save_curations(body)
+                    print(f"[contextcut] Curations saved ({len(body)} entries)")
+                    resp = json.dumps({"ok": True, "curations": body}).encode()
                     self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(resp)))
