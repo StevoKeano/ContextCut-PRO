@@ -11,7 +11,11 @@
 - The user runs `./start.sh` and `./stop.sh` manually.
 
 ## Key Files
-- `qdrant_proxy_final.py` — main PRO server (dashboard + proxy in one file)
+- `qdrant_proxy_final/` — main PRO server package:
+  - `__init__.py` — live façade forwarding reads/writes to `legacy.py`
+  - `legacy.py` — core proxy logic, globals, Qdrant/OntoRank helpers, CLI (`--doctor`)
+  - `dashboard_handler.py` — HTTP `do_GET` / `do_POST` routes and streaming handlers
+  - `pages.py` — embedded HTML/JS/CSS dashboard assets
 - `agent_handler.py` — LangChain agent tools + checkpoint system
 - `capabilities.py` — self-knowledge: capabilities doc loader, always-on blurb, meta-question router
 - `CAPABILITIES.md` — user-facing capabilities/usage doc (single source of truth for self-knowledge)
@@ -19,7 +23,7 @@
 - `ingest.py` — Qdrant file watcher + ingester
 
 ## Config
-- `.env` overrides defaults in `qdrant_proxy_final.py`
+- `.env` overrides defaults in `qdrant_proxy_final/legacy.py`
 - `CONTEXTCUT_MODEL` — chat model (default `qwen3:14b-q8_0`)
 - `CONTEXTCUT_CTX_LIMIT` — context window (default 32768, now 16384)
 - `CONTEXTCUT_SCAN_MODEL` — separate model for confidence scan (default: unset = disabled).
@@ -87,7 +91,7 @@
 ## Self-Knowledge (capabilities)
 - Single source of truth: `CAPABILITIES.md`; loaded by `capabilities.py` (`capabilities_text()`, cached).
 - Always-on: `CAPABILITIES_BLURB` is appended to the agent system prompt (`get_system_prompt()`)
-  and to normal-chat `SYSTEM_BASE` (`qdrant_proxy_final.py`).
+  and to normal-chat `SYSTEM_BASE` (`qdrant_proxy_final/legacy.py`).
 - On-demand: agent tool `contextcut_help()` returns the full doc; `is_meta_question()` in
   `capabilities.py` routes meta questions to a trusted capabilities block in `inject_context()`
   (normal chat) and in the `/api/agent` path.

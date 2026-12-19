@@ -196,7 +196,7 @@ Run each process in its own terminal:
 # Terminal 1 — proxy + dashboard
 cd ~/contextcut
 set -a; . ./.env; set +a
-venv/bin/python qdrant_proxy_final.py
+venv/bin/python -m qdrant_proxy_final.legacy
 ```
 
 ```bash
@@ -328,7 +328,7 @@ ss -lntp | grep ':8910' || echo "MCP not running on 8910"
 
 ```bash
 # Proxy / dashboard server
-python3 qdrant_proxy_final.py --doctor   # preflight diagnostics (then exits)
+python3 -m qdrant_proxy_final.legacy --doctor   # preflight diagnostics (then exits)
 
 # Headless coding worker / orchestrator / ingest / MCP
 python3 coding_agent.py --help
@@ -339,7 +339,7 @@ python3 mcp_knowledge_server.py --help
 
 | Flag | Applies to | Description |
 |---|---|---|
-| `--doctor` | `qdrant_proxy_final.py` | Preflight diagnostics: checks upstream LLM + Qdrant reachability and SQLite FTS5 (`porter`/`trigram`). Prints a ready-to-copy client snippet; exits `0` when local checks pass, `1` on FTS5 failure. |
+| `--doctor` | `qdrant_proxy_final/legacy.py` | Preflight diagnostics: checks upstream LLM + Qdrant reachability and SQLite FTS5 (`porter`/`trigram`). Prints a ready-to-copy client snippet; exits `0` when local checks pass, `1` on FTS5 failure. |
 | `--workspace PATH` | `coding_agent.py`, `orchestrator.py` | Workspace root (required for runs). |
 | `--prompt TEXT` / `--prompt-file FILE` | `orchestrator.py` | Implementer mandate (file wins if both given). |
 | `--model`, `--base-url`, `--api-key`, `--max-steps`, `--max-tokens`, `--timeout` | `coding_agent.py` | Model/endpoint and run limits (defaults from `CONTEXTCUT_*` env). |
@@ -412,7 +412,7 @@ fi
 set -a
 source "$INST/.env"
 set +a
-"$INST/venv/bin/python" "$INST/qdrant_proxy_final.py" >> "$INST/pro.log" 2>&1 &
+"$INST/venv/bin/python" -m qdrant_proxy_final.legacy >> "$INST/pro.log" 2>&1 &
 echo $! > "$PROXY_PIDFILE"
 
 # Wait for proxy ready marker (means .env synced + collection fixed)
