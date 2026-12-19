@@ -2517,7 +2517,7 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
 
                 # Also update .env so ingest.py picks up the change on restart
                 try:
-                    env_path = _legacy.Path(__file__).parent / ".env"
+                    env_path = _legacy.Path(__file__).resolve().parent.parent / ".env"
                     env_lines = {}
                     if env_path.exists():
                         for line in env_path.read_text().splitlines():
@@ -2560,7 +2560,7 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                         try:
                             import subprocess
 
-                            ingest_path = _legacy.Path(__file__).parent / "ingest.py"
+                            ingest_path = _legacy.Path(__file__).resolve().parent.parent / "ingest.py"
                             if ingest_path.exists():
                                 env = _legacy.os.environ.copy()
                                 env["CONTEXTCUT_EMBED_MODE"] = _legacy._EMBED_MODE
@@ -2621,7 +2621,7 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
             try:
                 import subprocess
 
-                ingest_path = _legacy.Path(__file__).parent / "ingest.py"
+                ingest_path = _legacy.Path(__file__).resolve().parent.parent / "ingest.py"
                 if not ingest_path.exists():
                     raise FileNotFoundError(f"ingest.py not found at {ingest_path}")
 

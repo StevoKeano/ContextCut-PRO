@@ -174,7 +174,7 @@ class CredentialManager:
     If copied to another machine, the file is useless."""
 
     _cred_file = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), ".contextcut_creds.enc"
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".contextcut_creds.enc"
     )
 
     @staticmethod
@@ -545,7 +545,7 @@ DIFFUSION_ENABLED = os.getenv("DIFFUSION_ENABLED", "true").strip().lower() in (
 OUTPUTS_DIR = Path(
     os.getenv(
         "DIFFUSION_OUTPUT_DIR",
-        str(Path(__file__).resolve().parent / "outputs" / "images"),
+        str(Path(__file__).resolve().parent.parent / "outputs" / "images"),
     )
 ).expanduser().resolve()
 diffusion_client.configure(DIFFUSION_WORKER_URL, DIFFUSION_ENABLED)
@@ -897,7 +897,7 @@ OPENCODE_CACHE = _env_bool("CONTEXTCUT_OPENCODE_CACHE", False)
 # denied in opencode config. Keep ON unless you want prompts to fail closed.
 OPENCODE_AUTO = _env_bool("CONTEXTCUT_OPENCODE_AUTO", True)
 AGENT_KB_DEFAULT = _env_bool("CONTEXTCUT_AGENT_KB", False)
-_DEFAULT_WORKSPACE = str(Path(__file__).resolve().parent)
+_DEFAULT_WORKSPACE = str(Path(__file__).resolve().parent.parent)
 _ENV_AGENT_WORKSPACE = os.getenv("CONTEXTCUT_AGENT_WORKSPACE", "").strip()
 _ENV_OPENCODE_WORKSPACE = os.getenv("CONTEXTCUT_OPENCODE_WORKSPACE", "").strip()
 OPENCODE_WORKSPACE = (
@@ -1355,10 +1355,10 @@ _APPROVALS_LOCK = threading.Lock()
 # ── SQLite persistence ──────────────────────────────────────────────────────────
 
 SESSION_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), ".contextcut_sessions.db"
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".contextcut_sessions.db"
 )
 _JSON_LEGACY = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), ".contextcut_sessions.json"
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".contextcut_sessions.json"
 )
 
 
@@ -2176,7 +2176,7 @@ def _handle_signal(signum, frame):
 
 
 # ── Load .env into os.environ early so module-level defaults reflect .env ──
-_env_path = Path(__file__).parent / ".env"
+_env_path = Path(__file__).resolve().parent.parent / ".env"
 if _env_path.exists():
     for _line in _env_path.read_text().splitlines():
         if "=" in _line and not _line.startswith("#"):
@@ -2292,7 +2292,7 @@ def _sync_env_on_startup():
     On fresh install, .env (set by install.sh) is authoritative for ingest.py.
     Runtime creds (from dashboard settings) take precedence when set."""
     try:
-        env_path = Path(__file__).parent / ".env"
+        env_path = Path(__file__).resolve().parent.parent / ".env"
         env_lines = {}
         if env_path.exists():
             for line in env_path.read_text().splitlines():
@@ -2335,7 +2335,7 @@ def _sync_env_on_startup():
 def _persist_env_key(key: str, value: str) -> None:
     """Update or append a single key in the local .env file."""
     try:
-        env_path = Path(__file__).parent / ".env"
+        env_path = Path(__file__).resolve().parent.parent / ".env"
         lines = env_path.read_text().splitlines() if env_path.exists() else []
         out = []
         found = False
@@ -3372,7 +3372,7 @@ class ProxyHandler(_SuppressBrokenPipe, BaseHTTPRequestHandler):
 
     def _write_error(self, msg: str):
         try:
-            err_path = os.path.join(os.path.dirname(__file__), ".proxy_error")
+            err_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".proxy_error")
             with open(err_path, "a") as f:
                 f.write(f"{datetime.now()} | {msg}\n")
         except Exception:
@@ -4319,7 +4319,7 @@ if __name__ == "__main__":
         pass
 
     # Write ready marker so start.sh knows we're initialized
-    _READY_FILE = Path(__file__).parent / ".proxy_ready"
+    _READY_FILE = Path(__file__).resolve().parent.parent / ".proxy_ready"
     _READY_FILE.write_text("ready\n")
 
     dash = ReusableHTTPServer((BIND_HOST, DASHBOARD_PORT), DashboardHandler)
