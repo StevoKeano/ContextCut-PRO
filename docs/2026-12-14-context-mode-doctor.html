@@ -699,7 +699,7 @@ const modules = [
       ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
       ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
       ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
-      setHud('Architecture Overview', '$H = \\sum h_i$', [{ k: 'files', v: String(files.length) }, { k: 'hunks', v: String(totalHunks) }, { k: 'focus', v: st.focusIdx === 0 ? 'all' : String(st.focusIdx) }]);
+      // HUD removed: Architecture Overview (H = sum h_i)
       trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
       if ((DATA.overview.alternatives || []).length) {
         const g = document.createElement('div'); g.className = 'tradeoff-grid';
