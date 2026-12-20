@@ -1326,7 +1326,7 @@ def malformed_tool_call_message(calls: list[dict]) -> str:
     return (
         "The model emitted a malformed text-based tool call instead of using the "
         f"native tool interface ({attempted}). No tool was executed. Switch Agent "
-        "mode to a compatible model such as qwen3:14b-q8_0 or qwen3:32b, or turn "
+        "mode to a compatible model such as qwen4-cc:latest or qwen3:32b, or turn "
         "Agent OFF and retry."
     )
 
@@ -1453,7 +1453,7 @@ def _confidence_scan(
         return None
     scan_model = (_SCAN_MODEL or model or
                   os.environ.get("CONTEXTCUT_SCAN_MODEL") or
-                  os.environ.get("CONTEXTCUT_MODEL") or "qwen3:14b-q8_0")
+                  os.environ.get("CONTEXTCUT_MODEL") or "qwen4-cc:latest")
     llm = ChatOpenAI(
         model=scan_model,
         openai_api_base=upstream + "/v1",
@@ -1543,7 +1543,7 @@ def _deep_confidence_scan(
                 return ts
         return None
     scan_model = (model or _SCAN_MODEL or os.environ.get("CONTEXTCUT_SCAN_MODEL") or
-                  os.environ.get("CONTEXTCUT_MODEL") or "qwen3:14b-q8_0")
+                  os.environ.get("CONTEXTCUT_MODEL") or "qwen4-cc:latest")
 
     _ts_mod = None
     try:
@@ -4296,7 +4296,7 @@ def build_agent(model_name: str = None, upstream: str = None,
     extra["max_tokens"] = max_tokens if max_tokens and max_tokens > 0 else AGENT_MAX_TOKENS
 
     llm = ChatOpenAI(
-        model=model_name or "qwen3:14b-q8_0",
+        model=model_name or "qwen4-cc:latest",
         openai_api_base=upstream + "/v1",
         openai_api_key=api_key or "not-needed",
         temperature=0.3,
@@ -4313,7 +4313,7 @@ def build_agent(model_name: str = None, upstream: str = None,
     )
     telemetry = AgentTelemetryCallbackHandler(
         reasoning_mode=reasoning_mode,
-        model_used=model_name or "qwen3:14b-q8_0",
+        model_used=model_name or "qwen4-cc:latest",
     )
     if _is_strata_model(model_name, upstream, provider):
         print(
@@ -4365,7 +4365,7 @@ def build_agent(model_name: str = None, upstream: str = None,
     if task_id:
         callbacks.append(
             CheckpointCallbackHandler(
-                task_id, goal or "", model_name or "qwen3:14b-q8_0"
+                task_id, goal or "", model_name or "qwen4-cc:latest"
             )
         )
     agent = agent.with_config({"callbacks": callbacks})

@@ -1382,7 +1382,7 @@ tr.cloud-off td{{background:#0a1a2e!important;color:#22c55e!important;border-top
       <div class="model-row">
         <span class="model-label">Model:</span>
         <div class="model-combo">
-          <input class="model-input" id="modelInput" type="text" value="{_legacy._selected_model}" placeholder="e.g. qwen3:14b-q8_0" onchange="onModelInputChange()">
+          <input class="model-input" id="modelInput" type="text" value="{_legacy._selected_model}" placeholder="e.g. qwen4-cc:latest" onchange="onModelInputChange()">
           <select class="model-select" id="modelSelect" title="Available models" onchange="if(this.value){{setChatModel(this.value);this.value=\'\';}}">
             <option value="">▾</option>
           </select>

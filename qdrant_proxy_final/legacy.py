@@ -517,7 +517,7 @@ CTX_LIMIT = int(os.getenv("CONTEXTCUT_CTX_LIMIT", "32768"))
 TOP_K = int(os.getenv("CONTEXTCUT_TOP_K", "5"))
 MIN_SCORE = float(os.getenv("CONTEXTCUT_MIN_SCORE", "0.50"))
 MAX_CTX_CHARS = int(os.getenv("CONTEXTCUT_MAX_CTX_CHARS", str(CTX_LIMIT * 3)))
-DEFAULT_MODEL = os.getenv("CONTEXTCUT_MODEL", "qwen3:14b-q8_0")
+DEFAULT_MODEL = os.getenv("CONTEXTCUT_MODEL", "qwen4-cc:latest")
 PROXY_RETRIES = int(os.getenv("CONTEXTCUT_RETRIES", "2"))
 PROXY_RETRY_BACKOFF = float(os.getenv("CONTEXTCUT_RETRY_BACKOFF", "1.0"))
 
@@ -844,13 +844,13 @@ def model_tool_template_warning(model_name: str, upstream: str | None = None,
         if not has_tool_caps:
             warning = (
                 f"Model '{model_name}' does not advertise tool support. Agent mode "
-                "may fail; switch to qwen3:14b-q8_0 or qwen3:32b, or turn Agent OFF."
+                "may fail; switch to qwen4-cc:latest or qwen3:32b, or turn Agent OFF."
             )
         elif not has_tool_template:
             warning = (
                 f"Model '{model_name}' advertises tools but its Ollama template has "
                 "no tool-call scaffolding. If it prints raw <function=...> text, "
-                "switch to qwen3:14b-q8_0 or qwen3:32b, or turn Agent OFF."
+                "switch to qwen4-cc:latest or qwen3:32b, or turn Agent OFF."
             )
     except Exception:
         warning = None
