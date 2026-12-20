@@ -748,7 +748,11 @@ def format_visual_recall_block(hits: list[dict[str, Any]]) -> str:
             lines.append(f"[Visual recall {aid[:12]} score={score} {cached}]\n(no decoded text)\nImage: {link}")
     if not lines:
         return ""
-    inner = "## Visual memory recall (JEPA, lazy-decoded)\n\n" + "\n\n---\n\n".join(lines)
+    inner = (
+        "## Visual memory recall (JEPA, lazy-decoded)\n"
+        "When referencing a recalled image, include its exact `Image: /api/jepa/artifact/...` line in your reply.\n\n"
+        + "\n\n---\n\n".join(lines)
+    )
     return "<session_recall source=\"jepa_visual\">\n" + inner + "\n</session_recall>"
 
 # ---------------------------------------------------------------------------
