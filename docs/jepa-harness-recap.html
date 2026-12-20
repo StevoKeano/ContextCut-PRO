@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JEPA Sidecar Benchmark &amp; Automation Harness Recap</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #161e27;
+      --card-2: #1c2632;
+      --border: #2a3746;
+      --text: #e6edf3;
+      --muted: #8b9bb0;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --purple: #a78bfa;
+      --red: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.55;
+      padding: 2rem 1.25rem 4rem;
+    }
+    .wrap { max-width: 1020px; margin: 0 auto; }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.25rem;
+      margin-bottom: 1.75rem;
+    }
+    .eyebrow {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 0.4rem;
+    }
+    h1 { margin: 0 0 0.5rem; font-size: 1.85rem; letter-spacing: -0.02em; }
+    h2 {
+      font-size: 1.2rem;
+      margin: 2rem 0 0.85rem;
+      padding-bottom: 0.35rem;
+      border-bottom: 1px solid var(--border);
+      color: var(--text);
+    }
+    h3 { font-size: 1rem; margin: 0 0 0.4rem; color: var(--accent); }
+    p { margin: 0.5rem 0; color: var(--text); }
+    .sub { color: var(--muted); font-size: 0.95rem; }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.9rem;
+      margin: 1.25rem 0;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1rem;
+      margin: 1rem 0;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.15rem;
+    }
+    .kpi-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .kpi-value {
+      font-size: 1.65rem;
+      font-weight: 700;
+      font-family: var(--mono);
+      margin: 0.2rem 0;
+      color: var(--green);
+    }
+    .kpi-value.accent { color: var(--accent); }
+    .kpi-value.purple { color: var(--purple); }
+    .kpi-note { font-size: 0.82rem; color: var(--muted); }
+    .arch-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+      margin: 1rem 0;
+    }
+    .node {
+      flex: 1 1 210px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.85rem 1rem;
+    }
+    .node-title { font-weight: 700; font-size: 0.95rem; }
+    .node-meta { font-family: var(--mono); font-size: 0.78rem; color: var(--accent); margin: 0.15rem 0 0.35rem; }
+    .arrow { font-family: var(--mono); color: var(--muted); font-size: 1.2rem; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 0.9rem;
+    }
+    th, td {
+      padding: 0.65rem 0.85rem;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      background: var(--card-2);
+      color: var(--muted);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    tr:last-child td { border-bottom: none; }
+    td.num { font-family: var(--mono); }
+    .badge {
+      display: inline-block;
+      padding: 0.12rem 0.45rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-family: var(--mono);
+      font-weight: 600;
+    }
+    .b-green { background: rgba(52, 211, 153, 0.15); color: var(--green); }
+    .b-blue { background: rgba(56, 189, 248, 0.15); color: var(--accent); }
+    .b-amber { background: rgba(251, 191, 36, 0.15); color: var(--amber); }
+    .bar-group { margin: 0.6rem 0; }
+    .bar-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.84rem;
+      font-family: var(--mono);
+      margin-bottom: 0.25rem;
+    }
+    .bar-track {
+      height: 14px;
+      background: #0b0f14;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; border-radius: 6px; }
+    ul { margin: 0.4rem 0 0.2rem; padding-left: 1.2rem; }
+    li { margin: 0.35rem 0; }
+    code, pre {
+      font-family: var(--mono);
+      background: #0b0f14;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    code { padding: 0.1rem 0.35rem; font-size: 0.84em; color: var(--accent); }
+    pre { padding: 0.85rem 1rem; overflow-x: auto; font-size: 0.82rem; color: #dbeafe; margin: 0.6rem 0; }
+    .note-box {
+      background: rgba(56, 189, 248, 0.08);
+      border-left: 3px solid var(--accent);
+      padding: 0.75rem 1rem;
+      border-radius: 0 8px 8px 0;
+      margin: 1rem 0;
+      font-size: 0.9rem;
+    }
+    .warn-box {
+      background: rgba(251, 191, 36, 0.08);
+      border-left: 3px solid var(--amber);
+      padding: 0.75rem 1rem;
+      border-radius: 0 8px 8px 0;
+      margin: 1rem 0;
+      font-size: 0.9rem;
+    }
+    footer {
+      margin-top: 2.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+  
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="eyebrow">ContextCut-PRO · Local Automation Benchmark · Dec 19, 2026</div>
+      <h1>JEPA Sidecar Benchmark &amp; Automation LLM Harness Recap</h1>
+      <p class="sub">End-to-end LAN performance of <code>jepa_embed_server.py</code> (<code>openclip:ViT-L-14:laion2b_s32b_b82k</code>, 768-d, CUDA) running on the Windows RTX 4090 host and called from <code>openclaw</code> (Ubuntu).</p>
+    </header>
+
+    <div class="grid-4">
+      <div class="card">
+        <div class="kpi-label">Peak Throughput (C=4)</div>
+        <div class="kpi-value">42.16 FPS</div>
+        <div class="kpi-note">8×–42× above 1–5 FPS diff-gated target</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Best C=4 Median (p50)</div>
+        <div class="kpi-value accent">90.6 ms</div>
+        <div class="kpi-note">Down from 116.4 ms baseline</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Single-Frame Floor (C=1)</div>
+        <div class="kpi-value purple">65.1 ms</div>
+        <div class="kpi-note">15.24 FPS · 7.2 ms p50–p99 spread</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Latent Space Output</div>
+        <div class="kpi-value accent">768-d</div>
+        <div class="kpi-note">L2-normalized float32 vector on CUDA</div>
+      </div>
+    </div>
+
+    <h2>1. Distributed Stack Under Test</h2>
+    <div class="arch-row">
+      <div class="node">
+        <div class="node-title">openclaw (Ubuntu)</div>
+        <div class="node-meta">192.168.137.252</div>
+        <div class="sub">Control client, <code>qdrant_proxy_final.legacy</code>, benchmark harness (<code>bench_jepa.py</code>), and Qdrant on <code>:6333</code> (<code>contextcut_mm_latent</code>).</div>
+      </div>
+      <div class="arrow">&rarr; LAN &rarr;</div>
+      <div class="node">
+        <div class="node-title">Windows RTX 4090 Host</div>
+        <div class="node-meta">192.168.137.1:8190</div>
+        <div class="sub">Standalone <code>E:\dev\jepa\jepa_embed_server.py</code> serving <code>GET /health</code> and <code>POST /v1/embed</code> with <code>ViT-L-14</code> on CUDA.</div>
+      </div>
+    </div>
+
+    <div class="note-box">
+      <strong>Health Check Verified:</strong> <code>{"ok":true,"backend":"openclip:ViT-L-14:laion2b_s32b_b82k","model":"ViT-L-14","dim":768,"device":"cuda"}</code><br/>
+      <strong>Repo Status:</strong> <code>tools/jepa_embed_server.py</code> is already tracked in <code>ContextCut-PRO</code> on GitHub (commit <code>6ab6923</code>, original FP32). The Windows standalone copy holds the <code>bfloat16</code> AMP edit.
+    </div>
+
+    <h2>2. Benchmark Results: FP32 Baseline vs. bfloat16 AMP</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Concurrency</th>
+          <th>Precision</th>
+          <th>Throughput</th>
+          <th>p50</th>
+          <th>p95</th>
+          <th>p99</th>
+          <th>Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Baseline</td>
+          <td class="num">1</td>
+          <td><span class="badge b-blue">FP32</span></td>
+          <td class="num">15.24 FPS</td>
+          <td class="num">65.1 ms</td>
+          <td class="num">68.6 ms</td>
+          <td class="num">72.3 ms</td>
+          <td>Lowest single-frame latency; rock-solid 7 ms tail spread</td>
+        </tr>
+        <tr>
+          <td>AMP Test</td>
+          <td class="num">1</td>
+          <td><span class="badge b-amber">bfloat16</span></td>
+          <td class="num">12.78 FPS</td>
+          <td class="num">77.6 ms</td>
+          <td class="num">82.4 ms</td>
+          <td class="num">84.5 ms</td>
+          <td>+12.5 ms autocast dispatch overhead at batch_size=1</td>
+        </tr>
+        <tr>
+          <td>Baseline</td>
+          <td class="num">4</td>
+          <td><span class="badge b-blue">FP32</span></td>
+          <td class="num">31.95 FPS</td>
+          <td class="num">116.4 ms</td>
+          <td class="num">159.8 ms</td>
+          <td class="num">252.9 ms</td>
+          <td>Threadpool overlaps CPU decode/LAN with GPU work</td>
+        </tr>
+        <tr>
+          <td>AMP Test</td>
+          <td class="num">4</td>
+          <td><span class="badge b-amber">bfloat16</span></td>
+          <td class="num">36.36 FPS</td>
+          <td class="num">112.1 ms</td>
+          <td class="num">140.3 ms</td>
+          <td class="num">180.1 ms</td>
+          <td>+14% throughput; p99 tail latency cut by ~73 ms (-29%)</td>
+        </tr>
+        <tr>
+          <td>Latest Warm Run</td>
+          <td class="num">4</td>
+          <td><span class="badge b-green">Peak</span></td>
+          <td class="num">42.16 FPS</td>
+          <td class="num">90.6 ms</td>
+          <td class="num">138.1 ms</td>
+          <td class="num">227.2 ms</td>
+          <td>Best throughput and C=4 median latency recorded</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="card" style="margin-top: 1rem;">
+      <h3>Throughput Comparison (FPS &mdash; higher is better)</h3>
+      <div class="bar-group">
+        <div class="bar-label"><span>C=1 · bfloat16 AMP</span><span>12.78 FPS</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width: 30%; background: var(--amber);"></div></div>
+      </div>
+      <div class="bar-group">
+        <div class="bar-label"><span>C=1 · FP32</span><span>15.24 FPS</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width: 36%; background: var(--accent);"></div></div>
+      </div>
+      <div class="bar-group">
+        <div class="bar-label"><span>C=4 · FP32</span><span>31.95 FPS</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width: 76%; background: var(--accent);"></div></div>
+      </div>
+      <div class="bar-group">
+        <div class="bar-label"><span>C=4 · bfloat16 AMP</span><span>36.36 FPS</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width: 86%; background: var(--purple);"></div></div>
+      </div>
+      <div class="bar-group">
+        <div class="bar-label"><span>C=4 · Latest Warm Run</span><span>42.16 FPS</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width: 100%; background: var(--green);"></div></div>
+      </div>
+    </div>
+
+    <h2>3. Key Code Finding: FP32 vs. 16-bit bfloat16 AMP</h2>
+    <p>In <code>E:\dev\jepa\jepa_embed_server.py</code> (lines 221–225), switching from plain <code>torch.no_grad()</code> (32-bit FP32) to <code>bfloat16</code> AMP runs the heavy <code>encode_image()</code> forward pass on the RTX 4090 Tensor Cores. The <code>feat = feat.float()</code> line right after only casts the tiny finished 768-element output vector back to float32 so L2 normalization matches existing Qdrant vectors.</p>
+    <pre>use_amp = str(DEVICE).startswith("cuda")
+with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
+    image = _preprocess(img).unsqueeze(0).to(DEVICE, non_blocking=True)
+    feat = _model.encode_image(image)
+feat = feat.float()
+feat = feat / feat.norm(dim=-1, keepdim=True)
+return feat[0].detach().cpu().tolist()</pre>
+
+    <h2>4. Can This System Power an Automation LLM Harness?</h2>
+    <p><strong>Yes—comfortably.</strong> For a local-first, diff-gated computer-use agent loop targeting <strong>1–5 FPS</strong>, your perception sidecar is not the bottleneck. You already have <strong>3×–15× headroom at C=1</strong> and <strong>8×–42× headroom at C=4</strong> over the LAN.</p>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>What This Sidecar Is Great For</h3>
+        <ul>
+          <li><strong>Diff-gated screen watching:</strong> Embed screenshots at ~65–90 ms, compute cosine distance against the previous frame, and wake the heavy LLM/VLM only when state actually changes.</li>
+          <li><strong>Fast semantic UI recall:</strong> Match live screen crops or frames against indexed states in Qdrant (<code>contextcut_mm_latent</code>) in milliseconds.</li>
+          <li><strong>GPU co-tenancy on the RTX 4090:</strong> <code>bfloat16</code> AMP cuts C=4 tail latency by ~29%, helping the embedder coexist with local Ollama inference.</li>
+          <li><strong>Low operational footprint:</strong> Single Python file on Windows; no full repo clone required to run the sidecar.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Known Limits &amp; Design Boundaries</h3>
+        <ul>
+          <li><strong>Not a temporal video predictor:</strong> <code>openclip:ViT-L-14</code> encodes single static frames into a shared image/text latent space—it does not model motion physics or frame-to-frame trajectories like a full Meta V-JEPA predictor.</li>
+          <li><strong>CPU/network overhead dominates C=1:</strong> Base64 encoding, JSON wrapping, PNG decoding, and LAN transfer dominate single-frame latency more than GPU math on an RTX 4090.</li>
+          <li><strong>Manual sync across machines:</strong> Edits made in <code>E:\dev\jepa\jepa_embed_server.py</code> do not automatically sync back to <code>ContextCut-PRO/tools/jepa_embed_server.py</code> on GitHub.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="warn-box">
+      <strong>Practical Takeaway:</strong> You do <em>not</em> need to optimize further before building your event-driven automation loop. Leave the sidecar running as-is and focus on the control loop:
+      <ol style="margin: 0.4rem 0 0; padding-left: 1.25rem;">
+        <li>Capture frame on a 1–5 Hz tick &rarr; send to <code>/v1/embed</code>.</li>
+        <li>Compare cosine similarity against the last embedded state (skip LLM call if unchanged).</li>
+        <li>Only invoke the reasoning LLM/VLM + action executor when the delta crosses your threshold.</li>
+      </ol>
+    </div>
+
+    <h2>5. Optional Future Optimizations (Only If Needed)</h2>
+    <ul>
+      <li><strong>Drop PNG + base64 JSON:</strong> Switch <code>POST /v1/embed</code> to accept raw multipart JPEG/WebP bytes to cut LAN payload size and CPU decode time in half.</li>
+      <li><strong>Test real co-tenancy:</strong> Re-run <code>bench_jepa.py</code> while an Ollama model is actively generating tokens on the RTX 4090 to verify the worst-case floor.</li>
+      <li><strong>Keep GitHub in sync:</strong> Copy the finalized Windows <code>bfloat16</code> edit into <code>~/dev/ContextCut-PRO/tools/jepa_embed_server.py</code> and commit/push if you want the repo baseline to match production.</li>
+    </ul>
+
+    
+    <h2>6. Windows Implementation Plan: Diff-Gated Capture Loop</h2>
+    <p>Because the active desktop runs on <strong>Windows</strong> (<code>192.168.137.1</code>) and <code>openclaw</code> (<code>192.168.137.252</code>) stays headless, running the screen watcher directly on Windows avoids bouncing full screenshots over the LAN. The watcher calls <code>http://127.0.0.1:8190/v1/embed</code> over loopback and only notifies <code>openclaw</code> when the frame meaningfully changes.</p>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Capture Library Choice</h3>
+        <ul>
+          <li><strong><code>mss</code> (start here):</strong> <code>pip install mss pillow</code> &mdash; pure Python, multi-monitor Windows support, low memory overhead at 30–60 FPS.</li>
+          <li><strong><code>dxcam</code> (upgrade if needed):</strong> <code>pip install dxcam</code> &mdash; Windows Desktop Duplication API for ultra-low latency or full-screen Direct3D (240+ FPS).</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>PNG Decode &amp; Loopback Findings</h3>
+        <ul>
+          <li><strong><code>2156&times;984</code> PNG (158 KB):</strong> <code>base64</code> decode is <strong>0.39 ms</strong>; PNG decode+RGB is <strong>~20.0 ms</strong> (~50 FPS/core).</li>
+          <li><strong>Fast-path options:</strong> Use <code>compress_level=1</code> on save, and optionally resize (e.g., <code>640&times;360</code>) before encoding since <code>ViT-L-14</code> resizes to <code>224&times;224</code> anyway.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top: 1rem;">
+      <h3>Minimal Windows Watcher (<code>watch_windows.py</code>)</h3>
+      <pre>import base64, io, json, time, urllib.request
+import mss
+from PIL import Image
+
+EMBED_URL = "http://127.0.0.1:8190/v1/embed"
+CHANGE_THRESHOLD = 0.97  # Lower = less sensitive; tune on real frames
+POLL_SECONDS = 0.5       # 2 Hz polling
+MONITOR_INDEX = 1        # 1 = primary monitor, 0 = all monitors
+
+def embed_png(png_bytes: bytes) -> list[float]:
+    b64 = base64.b64encode(png_bytes).decode()
+    req = urllib.request.Request(
+        EMBED_URL,
+        data=json.dumps({"image_b64": b64, "mime": "image/png"}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read().decode())["vector"]
+
+def cosine(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b))  # L2-normalized vectors
+
+def grab_png(sct: mss.mss) -> bytes:
+    shot = sct.grab(sct.monitors[MONITOR_INDEX])
+    img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+    # Optional fast win: img = img.resize((640, 360))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", compress_level=1)
+    return buf.getvalue()
+
+def main() -> None:
+    prev_vec = None
+    with mss.mss() as sct:
+        while True:
+            png_bytes = grab_png(sct)
+            vec = embed_png(png_bytes)
+            if prev_vec is None:
+                print("Initial state indexed.")
+                prev_vec = vec
+            else:
+                sim = cosine(prev_vec, vec)
+                if sim &lt; CHANGE_THRESHOLD:
+                    print(f"Screen changed (cosine={sim:.4f}) -&gt; wake LLM / notify openclaw")
+                    prev_vec = vec
+                    # Hook: POST vec + screenshot (or event) to openclaw here
+            time.sleep(POLL_SECONDS)
+
+if __name__ == "__main__":
+    main()</pre>
+    </div>
+
+    <div class="note-box">
+      <strong>Next Step:</strong> Tune <code>CHANGE_THRESHOLD</code> on two real frames (idle blinking cursor &asymp; <code>0.995+</code> vs. new dialog/tab &lt; <code>0.92</code>), then hook the changed branch into <code>openclaw</code> (Qdrant <code>contextcut_mm_latent</code> on <code>:6333</code> + LLM/VLM wake-up).
+    </div>
+
+    <footer>
+      Generated from live LAN benchmark data between <code>openclaw</code> (<code>192.168.137.252</code>) and Windows RTX 4090 (<code>192.168.137.1:8190</code>) · Dec 19, 2026.
+    </footer>
+  </div>
+</body>
+</html>
