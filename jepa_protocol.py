@@ -55,7 +55,7 @@ JEPA_EMBED_URL = os.getenv("JEPA_EMBED_URL", "http://192.168.137.1:8190/v1/embed
 JEPA_QDRANT_COLLECTION = os.getenv("JEPA_QDRANT_COLLECTION", "contextcut_mm_latent").strip() or "contextcut_mm_latent"
 JEPA_VECTOR_DIM = _env_int("JEPA_VECTOR_DIM", 768)
 JEPA_DELTA_THRESHOLD = _env_float("JEPA_DELTA_THRESHOLD", 0.06)
-JEPA_DECODE_SCORE_THRESHOLD = _env_float("JEPA_DECODE_SCORE_THRESHOLD", 0.72)
+JEPA_DECODE_SCORE_THRESHOLD = _env_float("JEPA_DECODE_SCORE_THRESHOLD", 0.15)
 JEPA_LAZY_VLM_MODEL = os.getenv("JEPA_LAZY_VLM_MODEL", "qwen3.5:27b").strip() or "qwen3.5:27b"
 
 # Minimum raw image payload size (bytes) before JEPA front-door applies.
