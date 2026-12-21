@@ -39,13 +39,14 @@ class TestBuildAgent:
     @patch("agent_handler.create_agent")
     def test_uses_default_model(self, mock_create_agent, mock_chat):
         from agent_handler import build_agent
+        from qdrant_proxy_final.legacy import DEFAULT_MODEL
 
         mock_agent = MagicMock()
         mock_create_agent.return_value = mock_agent
 
         build_agent(upstream="http://localhost:11434")
         call_kwargs = mock_chat.call_args[1]
-        assert call_kwargs["model"] == "qwen3:14b-q8_0"
+        assert call_kwargs["model"] == DEFAULT_MODEL
 
     @patch("agent_handler.ChatOpenAI")
     @patch("agent_handler.create_agent")
@@ -643,3 +644,53 @@ class TestBuildMessagesFromHistory:
         history = [{"role": "unknown", "content": "test"}]
         msgs = build_messages_from_history(history)
         assert len(msgs) == 0
+
+
+class TestGuardrailInterruptOnSubset:
+    """Guardrail: every key in build_agent's interrupt_on dict must be a registered tool name."""
+
+    @patch("agent_handler.ChatOpenAI")
+    @patch("agent_handler.create_agent")
+    def test_interrupt_on_keys_are_registered_tools(self, mock_create_agent, mock_chat):
+        """interrupt_on keys must be a subset of ALL_TOOLS names (no dead entries)."""
+        from agent_handler import build_agent, ALL_TOOLS
+
+        mock_create_agent.return_value = MagicMock()
+        build_agent(upstream="http://localhost:11434")
+
+        # Extract interrupt_on from the HumanInTheLoopMiddleware instance
+        middleware = mock_create_agent.call_args[1]["middleware"]
+        hitl_middleware = next(
+            (m for m in middleware if type(m).__name__ == "HumanInTheLoopMiddleware"),
+            None,
+        )
+        assert hitl_middleware is not None, "HumanInTheLoopMiddleware not found"
+
+        interrupt_keys = set(hitl_middleware.interrupt_on.keys())
+        registered_tool_names = {t.name for t in ALL_TOOLS}
+
+        # Guardrail: interrupt_on must not reference tools that don't exist
+        dead_keys = interrupt_keys - registered_tool_names
+        assert not dead_keys, f"interrupt_on references unregistered tools: {dead_keys}"
+
+    @patch("agent_handler.ChatOpenAI")
+    @patch("agent_handler.create_agent")
+    def test_middleware_order_is_hitl_contexttuning_emptystop(self, mock_create_agent, mock_chat):
+        """Middleware order must be: HITL → ContextTuning → EmptyStopRecovery."""
+        from agent_handler import build_agent
+
+        mock_create_agent.return_value = MagicMock()
+        build_agent(upstream="http://localhost:11434")
+
+        middleware = mock_create_agent.call_args[1]["middleware"]
+        middleware_names = [type(m).__name__ for m in middleware]
+
+        # Guardrail: exact order matters for correct interception flow
+        expected = [
+            "HumanInTheLoopMiddleware",
+            "ContextTuningMiddleware",
+            "EmptyStopRecoveryMiddleware",
+        ]
+        assert middleware_names == expected, (
+            f"Middleware order mismatch: got {middleware_names}, expected {expected}"
+        )

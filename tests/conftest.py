@@ -54,7 +54,7 @@ def make_handler():
     Returns a callable: ``(path, method, body=b'', handler_cls=None) -> (status_code, body_bytes)``
     where *body_bytes* is everything the handler wrote to *wfile*.
     """
-    from qdrant_proxy_final import DashboardHandler
+    from qdrant_proxy_final.dashboard_handler import DashboardHandler
 
     def _make(path="/", method="GET", body=b"", handler_cls=None):
         handler_cls = handler_cls or DashboardHandler

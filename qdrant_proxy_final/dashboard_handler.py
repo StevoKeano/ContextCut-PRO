@@ -3006,6 +3006,12 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                         if approval_id and gate_id and approval_id != gate_id:
                             stale = True
                         else:
+                            # Guardrail: len(decisions) must match len(actions) in the pending gate
+                            actions = gate.get("actions")
+                            if actions is not None and len(decisions) != len(actions):
+                                raise ValueError(
+                                    f"len(decisions)={len(decisions)} must equal len(actions)={len(actions)}"
+                                )
                             gate["decisions"] = decisions
                             gate["event"].set()
                 if stale:
@@ -3246,7 +3252,7 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                     pass
                 except Exception as e:
                     try:
-                        emit({"type": "error", "message": str(e), "traceback": _tb.format_exc()})
+                        emit({"type": "error", "message": str(e), "traceback": _tb.format_exc(), "success": False})
                     except Exception:
                         pass
                 try:
@@ -3464,11 +3470,11 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                                 f"Agent timed out ({_legacy.AGENT_TIMEOUT}s wall-clock). "
                                 "Try simplifying the prompt."
                             )
-                            _oc_emit({"type": "error", "error": output})
+                            _oc_emit({"type": "error", "error": output, "success": False})
                         except Exception as opencode_exc:
                             output = f"❌ OpenCode failed: {opencode_exc}"
                             _oc_err = output
-                            _oc_emit({"type": "error", "error": output})
+                            _oc_emit({"type": "error", "error": output, "success": False})
                         if _legacy._opencode_sessions.get(sid):
                             _legacy._opencode_sessions[task_id] = _legacy._opencode_sessions[sid]
                             ckpt_mgr.save_task_meta(task_id, {"opencode_session_id": _legacy._opencode_sessions[sid]})
@@ -3478,7 +3484,7 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                                 or "✅ OpenCode finished but returned no textual response."
                             )
                         output = _legacy._strip_font_tags(output)
-                        _oc_emit({"type": "done", "response": output})
+                        _oc_emit({"type": "done", "response": output, "success": True})
                         try:
                             self.wfile.write(
                                 f"event: checkpoint\ndata: {_legacy.json.dumps({'task_id': task_id})}\n\n".encode()
@@ -3992,7 +3998,7 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                                 )
                             else:
                                 err_msg = f"Agent error: {e}"
-                            emit({'error': err_msg})
+                            emit({'type': 'error', 'error': err_msg, 'success': False})
                             full_output = err_msg
                             print(f"[{_legacy.datetime.now().strftime('%H:%M:%S')}] [Agent] \u274c {err_msg[:200]}", flush=True)
                             raise _AgentAbort()
@@ -4067,7 +4073,7 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                             flush=True,
                         )
                         try:
-                            emit({"response": final_output, "type": "done"})
+                            emit({"response": final_output, "type": "done", "success": True})
                         except _AgentAbort:
                             pass
                         done_emitted = True
@@ -4355,8 +4361,8 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                         traceback.print_exc()
                         full_output = f"❌ Agent stream failed: {stream_exc}"
                         try:
-                            _agent_sse({"type": "error", "error": full_output})
-                            _agent_sse({"type": "done", "response": full_output})
+                            _agent_sse({"type": "error", "error": full_output, "success": False})
+                            _agent_sse({"type": "done", "response": full_output, "success": False})
                         except Exception:
                             pass
 

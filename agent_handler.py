@@ -693,6 +693,12 @@ class CheckpointManager:
 
     def save(self, task_id: str, data: dict) -> Path | None:
         step = data.get("step_number", 1)
+        # Guardrail: enforce monotonically increasing step_number
+        latest = self.latest_step_number(task_id)
+        if latest > 0 and step <= latest:
+            raise ValueError(
+                f"step_number must be greater than {latest} (got {step})"
+            )
         try:
             path = self._task_dir(task_id) / f"{int(step):04d}.json"
             data["timestamp"] = data.get("timestamp") or datetime.now().isoformat()
@@ -1316,7 +1322,9 @@ def textual_tool_call_retry_message(calls: list[dict]) -> str:
 
 
 def malformed_tool_call_message(calls: list[dict]) -> str:
-    """Clean fallback shown when raw tool syntax cannot be repaired."""
+    """Clean fallback shown when raw tool syntax can't be repaired."""
+    from qdrant_proxy_final.legacy import DEFAULT_MODEL
+
     details = []
     for call in calls:
         name = call.get("name", "unknown")
@@ -1324,10 +1332,9 @@ def malformed_tool_call_message(calls: list[dict]) -> str:
         details.append(f"{name}({json.dumps(args, ensure_ascii=False)})" if args else f"{name}()")
     attempted = ", ".join(details) or "unknown tool"
     return (
-        "The model emitted a malformed text-based tool call instead of using the "
-        f"native tool interface ({attempted}). No tool was executed. Switch Agent "
-        "mode to a compatible model such as qwen4-cc:latest or qwen3:32b, or turn "
-        "Agent OFF and retry."
+        "The model emitted a malformed text-based tool call, not the native tool interface "
+        f"({attempted}). No tools were executed. Switch Agent mode to a compatible model like {DEFAULT_MODEL} "
+        "or qwen3:32b, or turn Agent OFF and retry."
     )
 
 
@@ -3560,74 +3567,127 @@ ctx_execute_file = tool(context_mode_sandbox.ctx_execute_file)
 ctx_search = tool(context_mode_sandbox.ctx_search)
 ctx_resume = tool(context_mode_sandbox.ctx_resume)
 
-ALL_TOOLS = [
+# ── Tool registry ─────────────────────────────────────────────────────────────
+# ALL_TOOLS is grouped by family; TOOL_DESCRIPTIONS mirrors the same grouping.
+# Keep both in sync — /api/agent/tools and several tests rely on them.
+
+# Filesystem & shell
+_FILESYSTEM_TOOLS = [
     shell_exec,
     read_file,
     write_file,
     append_file,
     diff_files,
     list_dir,
+]
+
+# Web & knowledge base
+_KNOWLEDGE_TOOLS = [
     web_search,
     fetch_url,
     vector_search,
-    system_info,
-    get_context_logs,
-    get_session_stats,
     ingest_file,
     list_knowledge,
     delete_knowledge,
+]
+
+# Session introspection & self-knowledge
+_SESSION_TOOLS = [
+    system_info,
+    get_context_logs,
+    get_session_stats,
     contextcut_help,
+]
+
+# Compute & planning
+_COMPUTE_TOOLS = [
     run_python,
     run_sql,
     plan,
+    compose_tool,
+]
+
+# Persistent memory
+_MEMORY_TOOLS = [
     remember,
     recall,
     forget,
-    compose_tool,
+]
+
+# EMCraft interactive 3D lab
+_EMCRAFT_TOOLS = [
     init_emcraft_shell,
     append_emcraft_module,
     verify_emcraft_html,
+]
+
+# Git & GitHub
+_GIT_TOOLS = [
     git_create_branch,
     git_commit_verified,
     gh_create_pr,
+]
+
+# Context-mode sandbox
+_CONTEXT_MODE_TOOLS = [
     ctx_execute,
     ctx_execute_file,
     ctx_search,
     ctx_resume,
 ]
 
+ALL_TOOLS = (
+    _FILESYSTEM_TOOLS
+    + _KNOWLEDGE_TOOLS
+    + _SESSION_TOOLS
+    + _COMPUTE_TOOLS
+    + _MEMORY_TOOLS
+    + _EMCRAFT_TOOLS
+    + _GIT_TOOLS
+    + _CONTEXT_MODE_TOOLS
+)
+
 TOOL_DESCRIPTIONS = {
+    # Filesystem & shell
     "shell_exec": "Run ONE command without a shell (git, apt, compile, processes). No chaining: ; && || | & $() backticks < > are rejected. NOT for Python — use run_python.",
-    "read_file": "Read any local file (text or binary). Use instead of shell_exec cat.",
-    "write_file": "Write / overwrite a local file (auto-backup), max 120 lines or 4,500 chars per call. Use instead of shell_exec echo/heredoc.",
+    "read_file": "Read any local file (text or binary). Use in place of shell_exec cat.",
+    "write_file": "Write / overwrite a local file (auto-backup), max 120 lines or 4,500 chars per call. Use in place of shell_exec echo/heredoc.",
     "append_file": "Append the next section to a file (max 120 lines or 4,500 chars per call); use for files over 100 lines.",
     "diff_files": "Unified diff between two files.",
-    "list_dir": "Directory tree listing. Use instead of shell_exec ls.",
+    "list_dir": "Directory tree listing. Use in place of shell_exec ls.",
+    # Web & knowledge base
     "web_search": "DuckDuckGo web search for up-to-date information.",
     "fetch_url": "Fetch a URL as plain text.",
     "vector_search": "Query the local knowledge base (Qdrant RAG). Use for questions about the codebase or ingested docs.",
-    "system_info": "CPU / RAM / GPU / disk snapshot. Use instead of shell_exec free/df/nvidia-smi.",
-    "get_context_logs": "Retrieve conversation history for a session.",
-    "get_session_stats": "Token counts and context usage for a session.",
     "ingest_file": "Re-ingest a knowledge file into Qdrant.",
     "list_knowledge": "List all files in KB with chunk counts from Qdrant.",
     "delete_knowledge": "Delete vectors for a file from Qdrant (not the file itself).",
+    # Session introspection & self-knowledge
+    "system_info": "CPU / RAM / GPU / disk snapshot. Use in place of shell_exec free/df/nvidia-smi.",
+    "get_context_logs": "Retrieve conversation history for a session.",
+    "get_session_stats": "Token counts and context usage for a session.",
     "contextcut_help": "Return ContextCut PRO's capabilities and usage guide. Use for questions about your own features or how to use ContextCut PRO.",
+    # Compute & planning
     "run_python": "Execute Python code inline (calculations, data analysis, text processing, quick scripts). Never use it to read or inspect files—use read_file. NOT for long-running processes.",
     "run_sql": "Run a SELECT query on the session database.",
     "plan": "Create a structured multi-step plan for complex tasks that need multiple tool calls.",
+    "compose_tool": "Create a new compound tool that chains multiple primitive tools.",
+    # Persistent memory
     "remember": "Store a fact in persistent memory (key-value across sessions).",
     "recall": "Retrieve facts from persistent memory (optionally by key). Call at conversation start.",
     "forget": "Delete a fact from persistent memory by key.",
-    "compose_tool": "Create a new compound tool that chains multiple primitive tools.",
+    # EMCraft interactive 3D lab
     "init_emcraft_shell": "Create a locked EMCraft interactive 3D HTML shell with vertical sidebar CSS, WebGL stage, and smooth wheel zoom.",
     "append_emcraft_module": "Insert a modules.push({...}) block at /* === EMCRAFT_MODULES_ANCHOR === */ in an EMCraft HTML file.",
     "verify_emcraft_html": "Run headless Playwright smoke tests across all EMCraft modules and fail on any layout collapse or JS runtime error.",
+    # Git & GitHub
     "git_create_branch": "Create and check out a new git branch ([A-Za-z0-9._/-] names only).",
     "git_commit_verified": "Stage modified/untracked non-secret files and git commit. Requires approval unless unattended.",
     "gh_create_pr": "Open a GitHub PR with gh pr create and return the PR URL. Requires approval unless unattended.",
+    # TTS (injected via extra_tools, not in ALL_TOOLS)
     "speak": "Read text aloud with the local BlueTTS voice service; supports [voice] markers for multi-speaker lines.",
     "audio_briefing": "Read a multi-agent briefing aloud with distinct voices per role (orchestrator=david, researcher=noa, coder/reviewer=adam).",
+    # Context-mode sandbox
     "ctx_execute": "Run short filtering/analysis code (python3 -c or bash -c) in a sandboxed workspace subprocess; preload env vars stripped, call journaled to Context Mode.",
     "ctx_execute_file": "Execute Python code with TARGET_FILE=<path> set in the sandbox env, so the snippet can process that file.",
     "ctx_search": "Batch-query the Context Mode knowledge store and return matching snippets with scores.",
@@ -4332,8 +4392,8 @@ def build_agent(model_name: str = None, upstream: str = None,
             HumanInTheLoopMiddleware(
                 interrupt_on={
                     "shell_exec": {"allowed_decisions": ["approve", "reject"]},
-                    "content_write": {"allowed_decisions": ["approve", "reject"]},
-                    "publish_content": {"allowed_decisions": ["approve", "reject"]},
+                    "write_file": {"allowed_decisions": ["approve", "reject"]},
+                    "append_file": {"allowed_decisions": ["approve", "reject"]},
                     "delete_knowledge": {"allowed_decisions": ["approve", "reject"]},
                     "git_commit_verified": {"allowed_decisions": ["approve", "reject"]},
                     "gh_create_pr": {"allowed_decisions": ["approve", "reject"]},

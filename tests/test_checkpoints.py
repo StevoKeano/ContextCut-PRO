@@ -248,6 +248,50 @@ class TestCheckpointCrashRecovery:
         assert total_tok < 50000
 
 
+class TestGuardrailCheckpointStepNumberMonotonic:
+    """Guardrail: CheckpointManager.save must enforce monotonically increasing step numbers."""
+
+    def test_save_rejects_non_monotonic_step_number(self, tmp_path: Path):
+        """save() must reject a step_number <= latest existing step (prevents overwrite)."""
+        from agent_handler import CheckpointManager
+
+        mgr = CheckpointManager(base_dir=tmp_path)
+        mgr.save("mono-task", {
+            "step_number": 1, "tool_name": "t", "tool_input": {},
+            "tool_output": "x", "goal": "g", "model_used": "m",
+        })
+        mgr.save("mono-task", {
+            "step_number": 2, "tool_name": "t", "tool_input": {},
+            "tool_output": "y", "goal": "g", "model_used": "m",
+        })
+
+        # Guardrail: attempting to save step 2 again (or lower) must raise
+        with pytest.raises(ValueError, match="step_number must be greater than"):
+            mgr.save("mono-task", {
+                "step_number": 2, "tool_name": "t", "tool_input": {},
+                "tool_output": "z", "goal": "g", "model_used": "m",
+            })
+
+        # Guardrail: step 1 (lower) must also be rejected
+        with pytest.raises(ValueError, match="step_number must be greater than"):
+            mgr.save("mono-task", {
+                "step_number": 1, "tool_name": "t", "tool_input": {},
+                "tool_output": "w", "goal": "g", "model_used": "m",
+            })
+
+    def test_save_allows_first_step_number_one(self, tmp_path: Path):
+        """save() accepts step_number=1 for a fresh task (no prior checkpoints)."""
+        from agent_handler import CheckpointManager
+
+        mgr = CheckpointManager(base_dir=tmp_path)
+        # Should not raise
+        mgr.save("fresh-task", {
+            "step_number": 1, "tool_name": "t", "tool_input": {},
+            "tool_output": "x", "goal": "g", "model_used": "m",
+        })
+        assert mgr.latest_step_number("fresh-task") == 1
+
+
 class TestCheckpointCallbackHandler:
     @patch("agent_handler.CheckpointManager")
     def test_on_tool_end_saves_checkpoint(self, MockCkptMgr):

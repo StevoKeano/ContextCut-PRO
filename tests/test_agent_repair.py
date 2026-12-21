@@ -226,7 +226,8 @@ def test_unrepairable_raw_call_returns_clean_error(make_handler):
     events = _parse_sse(raw)
     final = [data for name, data in events if name == "done"][-1]
     assert "malformed text-based tool call" in final["response"]
-    assert "qwen3:14b-q8_0" in final["response"]
+    from qdrant_proxy_final.legacy import DEFAULT_MODEL
+    assert DEFAULT_MODEL in final["response"]
 
 
 def test_non_streaming_raw_tool_call_is_retried(make_handler):
@@ -307,3 +308,55 @@ class TestModelToolTemplateWarning:
         from qdrant_proxy_final import model_tool_template_warning
 
         assert model_tool_template_warning("gpt-4o", provider="OpenAI") is None
+
+
+class TestGuardrailSSETerminalStatus:
+    """Guardrail: SSE done/error events must carry an explicit success flag."""
+
+    def test_done_event_has_explicit_success_flag(self, make_handler):
+        """The terminal 'done' event must include a 'success' field (True or False)."""
+        agent = _FakeAgent(["test output"])
+        status, raw = _run_agent(make_handler, agent)
+
+        assert status == 200
+        events = _parse_sse(raw)
+        done_events = [data for name, data in events if name == "done"]
+        assert done_events, "No 'done' event found"
+
+        final = done_events[-1]
+        # Guardrail: terminal event must have an explicit success flag
+        assert "success" in final, (
+            f"Terminal 'done' event missing 'success' flag: {final}"
+        )
+        assert isinstance(final["success"], bool), (
+            f"'success' flag must be bool, got {type(final['success'])}"
+        )
+
+    def test_error_event_has_explicit_success_flag(self, make_handler):
+        """When the agent raises an exception, the error+done events must carry success flags."""
+
+        class _FailingAgent:
+            def with_config(self, *_args, **_kwargs):
+                return self
+
+            async def astream_events(self, _stream_input, config=None, version="v2"):
+                raise RuntimeError("simulated failure")
+                yield  # unreachable, makes this an async generator
+
+            async def aget_state(self, _config):
+                return {}
+
+        status, raw = _run_agent(make_handler, _FailingAgent())
+        assert status == 200  # SSE always returns 200; errors are in the stream
+        events = _parse_sse(raw)
+        error_events = [data for name, data in events if name == "error"]
+        assert error_events, "No 'error' event found in failure stream"
+
+        error_event = error_events[-1]
+        # Guardrail: error event must have an explicit success flag set to False
+        assert "success" in error_event, (
+            f"Error event missing 'success' flag: {error_event}"
+        )
+        assert error_event["success"] is False, (
+            f"Error event success flag must be False, got {error_event['success']}"
+        )

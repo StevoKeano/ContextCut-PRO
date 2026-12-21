@@ -6,6 +6,9 @@ from . import legacy as _legacy
 
 class _FacadeModule(types.ModuleType):
     def __getattr__(self, name: str):
+        if name == "DashboardHandler":
+            from .dashboard_handler import DashboardHandler
+            return DashboardHandler
         return getattr(_legacy, name)
 
     def __setattr__(self, name: str, value):

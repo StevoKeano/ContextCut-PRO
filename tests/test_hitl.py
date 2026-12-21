@@ -166,3 +166,43 @@ def test_extract_interrupt_requests_shape():
     reqs = qp._extract_interrupt_requests(State())
     assert reqs[0]["actions"][0]["name"] == "shell_exec"
     assert reqs[0]["actions"][0]["args"] == {"command": "id"}
+
+
+def test_approve_endpoint_rejects_mismatched_decisions_length(make_handler):
+    """Guardrail: /api/agent/approve must reject when len(decisions) != len(actions)."""
+    gate = {"event": threading.Event(), "decisions": None, "created": 0, "actions": [{"name": "a"}, {"name": "b"}]}
+    with qp._APPROVALS_LOCK:
+        qp._APPROVALS["task-length-check"] = gate
+    try:
+        # 2 actions expected, but only 1 decision provided
+        status, raw = make_handler(
+            "/api/agent/approve",
+            "POST",
+            b'{"task_id":"task-length-check","decisions":[{"type":"approve"}]}',
+        )
+        assert status == 400
+        assert not gate["event"].is_set()
+        assert gate["decisions"] is None
+    finally:
+        with qp._APPROVALS_LOCK:
+            qp._APPROVALS.pop("task-length-check", None)
+
+
+def test_approve_endpoint_accepts_matching_decisions_length(make_handler):
+    """Guardrail: /api/agent/approve accepts when len(decisions) == len(actions)."""
+    gate = {"event": threading.Event(), "decisions": None, "created": 0, "actions": [{"name": "a"}]}
+    with qp._APPROVALS_LOCK:
+        qp._APPROVALS["task-length-ok"] = gate
+    try:
+        # 1 action expected, 1 decision provided
+        status, raw = make_handler(
+            "/api/agent/approve",
+            "POST",
+            b'{"task_id":"task-length-ok","decisions":[{"type":"approve"}]}',
+        )
+        assert status == 200
+        assert gate["event"].is_set()
+        assert gate["decisions"] == [{"type": "approve"}]
+    finally:
+        with qp._APPROVALS_LOCK:
+            qp._APPROVALS.pop("task-length-ok", None)

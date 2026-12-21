@@ -1,5 +1,6 @@
 """Tests for raw/textual tool-call detection and repair helpers."""
 
+from qdrant_proxy_final.legacy import DEFAULT_MODEL
 from agent_handler import (
     extract_textual_tool_calls,
     malformed_tool_call_message,
@@ -82,4 +83,4 @@ class TestRepairMessages:
         )
         assert "malformed text-based tool call" in msg
         assert "<function=" not in msg
-        assert "qwen3:14b-q8_0" in msg
+        assert DEFAULT_MODEL in msg

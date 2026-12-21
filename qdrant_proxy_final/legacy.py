@@ -4109,8 +4109,11 @@ async def _resolve_approval_requests(
 
 
 
-# Re-exported from dashboard_handler.py
-from .dashboard_handler import DashboardHandler
+# Re-exported from dashboard_handler.py (lazy import to avoid circular dependency)
+def _get_dashboard_handler():
+    """Lazy import to break circular dependency."""
+    from .dashboard_handler import DashboardHandler
+    return DashboardHandler
 
 
 
@@ -4322,7 +4325,7 @@ if __name__ == "__main__":
     _READY_FILE = Path(__file__).resolve().parent.parent / ".proxy_ready"
     _READY_FILE.write_text("ready\n")
 
-    dash = ReusableHTTPServer((BIND_HOST, DASHBOARD_PORT), DashboardHandler)
+    dash = ReusableHTTPServer((BIND_HOST, DASHBOARD_PORT), _get_dashboard_handler())
     threading.Thread(target=dash.serve_forever, daemon=True).start()
 
     print(
