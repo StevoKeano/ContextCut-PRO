@@ -3977,11 +3977,11 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
                             raise
                         except _legacy.StreamChunkTimeoutError as e:
                             err_msg = _legacy._stream_chunk_timeout_message(e)
-                            emit({'error': err_msg})
+                            emit({'type': 'error', 'success': False, 'error': err_msg})
                             print(f"[{_legacy.datetime.now().strftime('%H:%M:%S')}] [Agent] \u274c {err_msg}", flush=True)
                             raise _AgentAbort()
                         except _legacy.asyncio.TimeoutError:
-                            emit({'error': f'Agent timed out ({_legacy.AGENT_TIMEOUT}s wall-clock). Try simplifying the prompt.'})
+                            emit({'type': 'error', 'success': False, 'error': f'Agent timed out ({_legacy.AGENT_TIMEOUT}s wall-clock). Try simplifying the prompt.'})
                             print(f"[{_legacy.datetime.now().strftime('%H:%M:%S')}] [Agent] \u23f0 Timeout", flush=True)
                             raise _AgentAbort()
                         except Exception as e:

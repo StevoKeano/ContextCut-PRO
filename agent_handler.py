@@ -4401,6 +4401,12 @@ def build_agent(model_name: str = None, upstream: str = None,
                 description_prefix="High-impact tool requires approval",
             )
         )
+    else:
+        print(
+            f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] \u26a0 HumanInTheLoopMiddleware unavailable; "
+            "high-impact tools will run without approval gating",
+            flush=True,
+        )
     if ContextTuningMiddleware is not None:
         context_tuning = ContextTuningMiddleware(
             provider=provider,
@@ -4410,8 +4416,20 @@ def build_agent(model_name: str = None, upstream: str = None,
         )
         context_tuning.reset_inspection_budget()
         middleware.append(context_tuning)
+    else:
+        print(
+            f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] \u26a0 ContextTuningMiddleware unavailable; "
+            "context tuning disabled",
+            flush=True,
+        )
     if EmptyStopRecoveryMiddleware is not None and EMPTY_STOP_RECOVERY_LIMIT > 0:
         middleware.append(EmptyStopRecoveryMiddleware())
+    elif EmptyStopRecoveryMiddleware is not None:
+        print(
+            f"[{datetime.now().strftime('%H:%M:%S')}] [Agent] \u26a0 EmptyStopRecoveryMiddleware disabled "
+            "(EMPTY_STOP_RECOVERY_LIMIT=0)",
+            flush=True,
+        )
     agent = create_agent(
         model=llm,
         tools=tools,

@@ -3941,7 +3941,7 @@ setInterval(ccOpsLoad,5000);
 def _agent_config(task_id: str) -> dict:
     return {
         "recursion_limit": AGENT_RECURSION_LIMIT,
-        "configurable": {"thread_id": task_id or "default"},
+        "configurable": {"thread_id": task_id or f"anon-{uuid.uuid4()}"},
     }
 
 
