@@ -58,11 +58,10 @@ def _audit_db() -> Path:
     return p
 
 
-def _secret() -> bytes:
-    s = os.environ.get("CC_LEASE_SECRET")
-    if not s:
-        s = secrets.token_hex(32)
-    return s.encode()
+_DEFAULT_SECRET = secrets.token_hex(32)
+
+def _secret() -> str:
+    return os.environ.get("CC_LEASE_SECRET") or _DEFAULT_SECRET
 
 
 def _audit(event: str, session_id: str, user_id: str, doc_id: str, tile_ref: str = "") -> None:
