@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera Eyes — Phone Camera Web App Build Log</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; font-family: -apple-system, system-ui, sans-serif;
+    background: #111; color: #ddd; line-height: 1.6; max-width: 860px; margin-inline: auto;
+  }
+  h1 { font-size: 1.4rem; color: #fff; }
+  h2 { font-size: 1.1rem; color: #7cf; margin-top: 2em; border-bottom: 1px solid #333; padding-bottom: 4px; }
+  .meta { color: #888; font-size: 0.85rem; }
+  pre {
+    background: #1a1a1a; border: 1px solid #333; border-radius: 8px;
+    padding: 14px; overflow-x: auto; font-size: 0.82rem; white-space: pre-wrap;
+  }
+  code { color: #fc6; }
+  .ok { color: #8f8; font-weight: 600; }
+  .fail { color: #f88; }
+  .warn { color: #fc6; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+  td, th { border: 1px solid #333; padding: 8px 10px; text-align: left; }
+  th { background: #1a1a1a; }
+</style>
+</head>
+<body>
+
+<h1>Camera Eyes — Standalone Phone Camera Web App</h1>
+<p class="meta">Built 2026-12-29 &middot; commit <code>212bc3b</code> &middot; <code>camera_app/server.py</code> &middot; port 8787</p>
+
+<h2>Initial Prompt</h2>
+<pre>Build a minimal, standalone, remote-accessible phone camera web app and server
+(no Claude, no Anthropic SDK, no `opus-eyes`).
+
+Bind to `0.0.0.0:8787` (confirmed free on `openclaw`; ContextCut-PRO stays
+untouched on `18787`/`18788`).
+
+Stack &amp; Endpoints to integrate:
+- Vision / Image Interpretation: Ollama on Windows RTX 4090
+  (`http://192.168.137.1:11434`) using `qwen4-cc:latest` (check its API format
+  and verify it accepts the base64 image).
+- Text-to-Speech (Verbal Response): Local BlueTTS at `http://192.168.137.1:8000/v1`
+  using voice `noa` and format `wav` (with browser `window.speechSynthesis` as an
+  automatic fallback if BlueTTS fails or times out).
+- Optional JEPA Sidecar: `http://192.168.137.1:8190/v1/embed` (only if easy to
+  log/check; do not block photo interpretation on it).
+
+Requirements:
+1. Single lightweight backend (Python FastAPI or stdlib HTTP server / Node Express)
+   serving both the API and a single-page mobile-first HTML frontend from
+   `0.0.0.0:8787`.
+2. Mobile frontend:
+   - Relative API URLs only (so it works seamlessly behind a Cloudflare Tunnel).
+   - Rear camera capture via `&lt;input type="file" accept="image/*" capture="environment"&gt;`.
+   - Resize/compress photo client-side before POSTing to `/api/interpret`.
+   - Status indicator: Ready -&gt; Uploading -&gt; Interpreting -&gt; Done (plus error display).
+3. `POST /api/interpret`:
+   - Accept the uploaded photo, send it to `qwen4-cc:latest` on
+     `http://192.168.137.1:11434` for a clear, concise description.
+   - Return JSON `{ "text": "...", "speech": "...", "audio_url": "..." }`
+     (where `audio_url` streams the BlueTTS `wav` response if available).
+4. Frontend displays `text` immediately and plays the spoken audio automatically
+   (with a Replay / Mute button for mobile Safari/Chrome autoplay rules).
+5. Verify CORS, proxy headers, and upload size limits work behind
+   `cloudflared tunnel --url http://localhost:8787`.
+6. Output the exact two commands to run the server and the Cloudflare Tunnel.</pre>
+
+<h2>Successful Paths</h2>
+
+<table>
+<tr><th>Step</th><th>Result</th></tr>
+<tr>
+  <td>Ollama vision API verified</td>
+  <td class="ok">PASS</td>
+</tr>
+<tr>
+  <td>BlueTTS availability</td>
+  <td class="warn">DOWN (fallback engaged)</td>
+</tr>
+<tr>
+  <td>JEPA sidecar reachable</td>
+  <td class="ok">PASS</td>
+</tr>
+<tr>
+  <td>Server binds 0.0.0.0:8787</td>
+  <td class="ok">PASS</td>
+</tr>
+<tr>
+  <td>Frontend served at /</td>
+  <td class="ok">PASS (HTTP 200)</td>
+</tr>
+<tr>
+  <td>POST /api/interpret (local)</td>
+  <td class="ok">PASS (HTTP 200, 31.9s)</td>
+</tr>
+<tr>
+  <td>Cloudflare quick tunnel</td>
+  <td class="ok">PASS (HTTP 200)</td>
+</tr>
+<tr>
+  <td>POST /api/interpret (via tunnel)</td>
+  <td class="ok">PASS (HTTP 200)</td>
+</tr>
+</table>
+
+<h2>Verification Details</h2>
+
+<h3>1. Ollama vision — qwen4-cc:latest accepts base64 image</h3>
+<pre>curl -s http://192.168.137.1:11434/api/tags
+<span class="ok">→ qwen4-cc:latest capabilities: ["completion","vision","tools","thinking"]</span>
+
+curl -s -X POST http://192.168.137.1:11434/api/generate \
+  -d '{"model":"qwen4-cc:latest","prompt":"describe","images":["<base64>"],"stream":false}'
+<span class="ok">→ 200 OK — image accepted, description returned</span></pre>
+
+<h3>2. BlueTTS — currently down, fallback active</h3>
+<pre>curl -s http://192.168.137.1:8000/v1/models
+<span class="fail">→ connection refused (service not running)</span>
+
+Frontend automatically falls back to window.speechSynthesis.
+When BlueTTS comes up, audio_url will populate automatically.</pre>
+
+<h3>3. JEPA sidecar — reachable, non-blocking</h3>
+<pre>curl -s -X POST http://192.168.137.1:8190/v1/embed \
+  -H "Content-Type: application/json" -d '{"image_b64":"<base64>"}'
+<span class="ok">→ 200 OK (logged best-effort, does not block interpretation)</span></pre>
+
+<h3>4. Server health</h3>
+<pre>curl -s http://localhost:8787/api/health
+<span class="ok">→ {"ollama":true,"tts":false}</span></pre>
+
+<h3>5. Local interpret round-trip</h3>
+<pre>curl -s -X POST http://localhost:8787/api/interpret \
+  -F "photo=@test.jpg;type=image/jpeg"
+<span class="ok">→ HTTP 200 in 31.9s</span>
+{
+  "text": "The image is a solid, uniform red square with no visible content...",
+  "speech": "The image is a solid, uniform red square...",
+  "audio_url": ""   ← empty because BlueTTS is down; frontend uses speechSynthesis
+}</pre>
+
+<h3>6. Cloudflare tunnel — full round-trip</h3>
+<pre>cloudflared tunnel --url http://localhost:8787 --protocol http2
+<span class="ok">→ Registered tunnel connection (protocol=http2)</span>
+
+curl -s -X POST https://afternoon-situations-dialog-pix.trycloudflare.com/api/interpret \
+  -F "photo=@test.jpg;type=image/jpeg"
+<span class="ok">→ HTTP 200 — full pipeline works through Cloudflare edge</span></pre>
+
+<h2>Run Commands</h2>
+<pre><code># Terminal 1 — start the server
+python3 ~/dev/ContextCut-PRO/camera_app/server.py
+
+# Terminal 2 — start the Cloudflare tunnel
+cloudflared tunnel --url http://localhost:8787 --protocol http2</code></pre>
+<p class="meta">Note: <code>--protocol http2</code> is required on this network; the default QUIC connection stalls after precheck.</p>
+
+<h2>Architecture</h2>
+<pre>Phone browser
+  │  &lt;input capture="environment"&gt; → canvas resize (max 1024px, JPEG q0.75)
+  │  POST /api/interpret (multipart, ≤12 MB)
+  ▼
+FastAPI server (0.0.0.0:8787)
+  ├── POST → Ollama /api/generate (qwen4-cc:latest, base64 image)
+  ├── POST → BlueTTS /v1/audio/speech (voice=noa, wav) → /api/audio/{id}
+  │         └── fallback: window.speechSynthesis (automatic)
+  └── POST → JEPA /v1/embed (best-effort log, non-blocking)
+  ▲
+  │  cloudflared tunnel --url http://localhost:8787 --protocol http2
+  ▼
+https://&lt;random&gt;.trycloudflare.com</pre>
+
+</body>
+</html>
