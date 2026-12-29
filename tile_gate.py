@@ -30,6 +30,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageDraw, ImageFont
 
+import ownership_ledger
+
 LEASE_TTL = 15
 TILE_PX = 512
 TILE_DPI = 150
@@ -203,6 +205,113 @@ def _doc_sha8(doc_path: Path) -> str:
     return hashlib.sha256(doc_path.read_bytes()).hexdigest()[:8]
 
 
+def _doc_sha256(doc_path: Path) -> str:
+    return hashlib.sha256(doc_path.read_bytes()).hexdigest()
+
+
+def _ledger_enabled() -> bool:
+    return os.environ.get("CC_REQUIRE_LEDGER") == "1"
+
+
+def _revoke_lease_log_for_owner(doc_id: str, owner_pubkey: str) -> None:
+    """Persist lease revocation for the previous owner across restarts."""
+    con = sqlite3.connect(_audit_db())
+    try:
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS revoked_owners("
+            "doc_id TEXT, owner_pubkey TEXT, revoked_at TEXT, "
+            "PRIMARY KEY(doc_id, owner_pubkey))"
+        )
+        con.execute(
+            "INSERT OR REPLACE INTO revoked_owners(doc_id, owner_pubkey, revoked_at) "
+            "VALUES (?, ?, ?)",
+            (doc_id, owner_pubkey, datetime.now(timezone.utc).isoformat()),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def _owner_revoked(doc_id: str, owner_pubkey: str) -> bool:
+    con = sqlite3.connect(_audit_db())
+    try:
+        cur = con.execute(
+            "SELECT 1 FROM revoked_owners WHERE doc_id = ? AND owner_pubkey = ?",
+            (doc_id, owner_pubkey),
+        )
+        return cur.fetchone() is not None
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        con.close()
+
+
+def _ownership_gate(doc_id: str, requester: str) -> JSONResponse | None:
+    """Return a 403 response if the doc has an ownership record and the
+    requester is not the current ACTIVE owner. None means access allowed."""
+    state = ownership_ledger.get_asset_state(doc_id)
+    if state is None:
+        return None
+    if requester == state["owner_pubkey"] and state["status"] == "ACTIVE":
+        return None
+    return JSONResponse({"error": "ownership frozen or transferred"}, status_code=403)
+
+
+def _ownership_tx(doc_id: str, action: str, body: dict) -> JSONResponse:
+    """Shared handler for mint/freeze/transfer POST bodies."""
+    doc_path = _resolve_doc(doc_id)
+    if doc_path is None:
+        return JSONResponse({"error": "doc not found or path traversal rejected"},
+                            status_code=400)
+    doc_sha256 = str(body.get("doc_sha256") or _doc_sha256(doc_path))
+    signature = str(body.get("signature", ""))
+    try:
+        if action == "MINT":
+            tx = ownership_ledger.mint(doc_id, doc_sha256,
+                                       str(body.get("owner_pubkey", "")), signature)
+        elif action == "FREEZE":
+            tx = ownership_ledger.freeze(doc_id, str(body.get("owner_pubkey", "")),
+                                         signature)
+            _revoke_lease_log_for_owner(doc_id, str(body.get("owner_pubkey", "")))
+        else:  # TRANSFER
+            tx = ownership_ledger.transfer(
+                doc_id, str(body.get("from_pubkey", "")),
+                str(body.get("to_pubkey", "")), signature)
+            _revoke_lease_log_for_owner(doc_id, str(body.get("from_pubkey", "")))
+    except PermissionError:
+        return JSONResponse({"error": "invalid signature or unauthorized actor"},
+                            status_code=403)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"status": "ok", "tx": tx}
+
+
+@app.post("/api/vault/ownership/mint")
+async def ownership_mint(request: Request):
+    body = await request.json()
+    return _ownership_tx(str(body.get("doc_id", "")), "MINT", body)
+
+
+@app.post("/api/vault/ownership/freeze")
+async def ownership_freeze(request: Request):
+    body = await request.json()
+    return _ownership_tx(str(body.get("doc_id", "")), "FREEZE", body)
+
+
+@app.post("/api/vault/ownership/transfer")
+async def ownership_transfer(request: Request):
+    body = await request.json()
+    return _ownership_tx(str(body.get("doc_id", "")), "TRANSFER", body)
+
+
+@app.get("/api/vault/ownership/{doc_id}")
+async def ownership_state(doc_id: str):
+    state = ownership_ledger.get_asset_state(doc_id)
+    if state is None:
+        return JSONResponse({"error": "no ownership record"}, status_code=404)
+    return {**state, "chain_valid": ownership_ledger.verify_chain(doc_id)}
+
+
 @app.post("/api/vault/lease")
 async def lease(request: Request):
     body = await request.json()
@@ -215,6 +324,10 @@ async def lease(request: Request):
     if doc_path is None:
         return JSONResponse({"error": "doc not found or path traversal rejected"},
                             status_code=400)
+
+    gate = _ownership_gate(doc_id, user_id)
+    if gate is not None:
+        return gate
 
     session_id = uuid.uuid4().hex
     _audit("LEASE_ISSUED", session_id, user_id, doc_id)
@@ -245,6 +358,10 @@ async def renew(request: Request):
     session_id = payload["sid"]
     if session_id in _REVOKED_SIDS:
         return JSONResponse({"error": "lease revoked"}, status_code=401)
+
+    gate = _ownership_gate(payload["doc"], payload["sub"])
+    if gate is not None:
+        return gate
 
     _audit("LEASE_RENEWED", session_id, payload["sub"], payload["doc"])
     return {
@@ -284,6 +401,10 @@ async def tile(doc_id: str, page_idx: int, request: Request,
         return JSONResponse({"error": "lease not valid for this document"},
                             status_code=403)
 
+    gate = _ownership_gate(doc_id, payload["sub"])
+    if gate is not None:
+        return gate
+
     doc_path = _resolve_doc(doc_id)
     if doc_path is None:
         return JSONResponse({"error": "doc not found"}, status_code=404)
@@ -308,6 +429,15 @@ async def tile(doc_id: str, page_idx: int, request: Request,
             "X-Tile-Ref": tile_ref,
         },
     )
+
+
+@app.get("/")
+async def viewer():
+    html = Path(__file__).with_name("tile_viewer.html")
+    if html.is_file():
+        return Response(content=html.read_text(encoding="utf-8"),
+                        media_type="text/html")
+    return JSONResponse({"error": "tile_viewer.html not found"}, status_code=404)
 
 
 def main() -> None:
