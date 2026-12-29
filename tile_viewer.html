@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ContextCut Tile Viewer</title>
+<style>
+  body { background:#111; color:#eee; font-family:monospace; margin:1rem; }
+  #controls { margin-bottom:1rem; display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+  input, button { background:#222; color:#eee; border:1px solid #444; padding:.4rem .6rem; }
+  button { cursor:pointer; }
+  #status { color:#8f8; }
+  canvas { border:1px solid #333; background:#000; }
+  #grid { display:grid; grid-template-columns:repeat(4, 512px); gap:2px; }
+  canvas.tile { display:block; }
+</style>
+</head>
+<body>
+<h1>ContextCut — Forensic Tile Viewer</h1>
+<div id="controls">
+  <label>doc_id <input id="docId" type="text" value="sample.pdf"></label>
+  <label>user_id <input id="userId" type="text" value="demo-user"></label>
+  <button id="openBtn">Open Document</button>
+  <button id="closeBtn">Close / Release Lease</button>
+  <span id="status">idle</span>
+</div>
+<div id="grid"></div>
+
+<script>
+"use strict";
+
+const TILE_PX = 512;
+const RENEW_MS = 10000; // renew before the 15s TTL expires
+
+let leaseToken = null;
+let sessionId = null;
+let docId = null;
+let pageIdx = 0;
+let renewTimer = null;
+let tiles = [];
+
+const statusEl = document.getElementById("status");
+const gridEl = document.getElementById("grid");
+
+function setStatus(msg) { statusEl.textContent = msg; }
+
+function clearAll() {
+  for (const c of tiles) {
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+  }
+}
+
+function stopRenewal() {
+  if (renewTimer) { clearInterval(renewTimer); renewTimer = null; }
+}
+
+function startRenewal() {
+  stopRenewal();
+  renewTimer = setInterval(async () => {
+    if (!leaseToken) return;
+    try {
+      const r = await fetch("/api/vault/lease/renew", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + leaseToken }
+      });
+      if (r.status === 401) {
+        leaseToken = null;
+        stopRenewal();
+        clearAll();
+        setStatus("lease expired/revoked — canvas cleared");
+        return;
+      }
+      const j = await r.json();
+      leaseToken = j.lease_token;
+      setStatus("lease renewed (session " + sessionId.slice(0, 6) + ")");
+    } catch (e) {
+      setStatus("renew failed: " + e);
+    }
+  }, RENEW_MS);
+}
+
+async function openDoc() {
+  docId = document.getElementById("docId").value.trim();
+  const userId = document.getElementById("userId").value.trim();
+  gridEl.innerHTML = "";
+  tiles = [];
+  pageIdx = 0;
+
+  const r = await fetch("/api/vault/lease", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId, doc_id: docId })
+  });
+  if (!r.ok) { setStatus("lease failed: HTTP " + r.status); return; }
+  const j = await r.json();
+  leaseToken = j.lease_token;
+  sessionId = j.session_id;
+  setStatus("lease acquired — " + j.page_count + " pages");
+  startRenewal();
+  await loadPage(0, j.page_count);
+}
+
+async function loadPage(idx, pageCount) {
+  if (idx < 0 || idx >= pageCount) return;
+  pageIdx = idx;
+  gridEl.innerHTML = "";
+  tiles = [];
+  const cols = Math.ceil(window.innerWidth / TILE_PX);
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < cols; col++) {
+      const c = document.createElement("canvas");
+      c.className = "tile";
+      c.width = TILE_PX;
+      c.height = TILE_PX;
+      c.addEventListener("contextmenu", e => e.preventDefault());
+      gridEl.appendChild(c);
+      tiles.push(c);
+      await drawTile(c, row, col);
+    }
+  }
+}
+
+async function drawTile(canvas, row, col) {
+  const r = await fetch(
+    "/api/vault/tile/" + encodeURIComponent(docId) + "/" + pageIdx +
+    "?row=" + row + "&col=" + col,
+    { headers: { "Authorization": "Bearer " + leaseToken } }
+  );
+  if (r.status === 401) {
+    leaseToken = null;
+    stopRenewal();
+    clearAll();
+    setStatus("401 — lease invalid, canvas cleared");
+    return;
+  }
+  if (!r.ok) return;
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.onload = () => {
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
+}
+
+document.getElementById("openBtn").addEventListener("click", openDoc);
+document.getElementById("closeBtn").addEventListener("click", async () => {
+  stopRenewal();
+  clearAll();
+  if (leaseToken) {
+    await fetch("/api/vault/lease/close", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + leaseToken }
+    });
+  }
+  leaseToken = null;
+  setStatus("lease closed");
+});
+</script>
+</body>
+</html>
