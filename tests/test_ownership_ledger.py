@@ -1,6 +1,7 @@
 """Tests for ownership_ledger.py — Ed25519 hash-chained ownership layer."""
 
 import base64
+import json
 import os
 import sqlite3
 
@@ -349,3 +350,134 @@ def test_anchor_backend_receives_commitment_hash(client, vault, monkeypatch, tmp
     assert seen["digest"] != tx["tx_hash"]
     assert tx["anchor_txid"] == "deadbeef" * 8
     assert tx["anchor_status"] == "ANCHORED"
+
+
+# ---------------------------------------------------------------------------
+# Merkle batch anchoring (D2/D3/D5)
+# ---------------------------------------------------------------------------
+
+def test_merkle_root_hex_padding():
+    import hashlib
+
+    leaves = ["aa" * 32, "bb" * 32, "cc" * 32]
+    root = ownership_ledger.merkle_root_hex(leaves)
+    assert len(root) == 64
+    bytes.fromhex(root)  # valid hex
+
+    # duplicate-last-leaf padding: odd count pairs cc with itself
+    leaf = lambda h: hashlib.sha256(
+        b"cc-node-v1\x00" + bytes.fromhex(h)).digest()
+    expected = hashlib.sha256(
+        hashlib.sha256(leaf(leaves[0]) + leaf(leaves[1])).digest()
+        + hashlib.sha256(leaf(leaves[2]) + leaf(leaves[2])).digest()
+    ).hexdigest()
+    assert root == expected
+
+    # deterministic and order-sensitive
+    assert ownership_ledger.merkle_root_hex(leaves) == root
+    assert ownership_ledger.merkle_root_hex(list(reversed(leaves))) != root
+
+    with pytest.raises(ValueError):
+        ownership_ledger.merkle_root_hex([])
+
+
+def test_merkle_proof_and_verify_batch_inclusion():
+    leaves = ["%02d" % i * 32 for i in range(4)]
+    root = ownership_ledger.merkle_root_hex(leaves)
+
+    for idx in range(4):
+        proof = ownership_ledger.merkle_proof(leaves, idx)
+        assert all(step["pos"] in ("L", "R") for step in proof)
+        assert all(len(step["hash"]) == 64 for step in proof)
+        assert ownership_ledger.verify_batch_inclusion(leaves[idx], proof, root)
+
+    # wrong leaf, wrong root, and malformed proofs are rejected
+    assert ownership_ledger.verify_batch_inclusion(
+        "ff" * 32, ownership_ledger.merkle_proof(leaves, 0), root) is False
+    assert ownership_ledger.verify_batch_inclusion(
+        leaves[0], ownership_ledger.merkle_proof(leaves, 0), "ee" * 32) is False
+    assert ownership_ledger.verify_batch_inclusion(
+        leaves[0], [{"pos": "X", "hash": "aa" * 32}], root) is False
+
+    with pytest.raises(IndexError):
+        ownership_ledger.merkle_proof(leaves, 4)
+
+
+def test_claim_and_finalize_batch(client, vault, monkeypatch):
+    monkeypatch.setenv("CC_ANCHOR_MODE", "batch")
+    monkeypatch.setenv("CC_ANCHOR_BATCH_SIZE", "2")
+    priv, pub = _keypair()
+    sha = _doc_sha256(vault)
+
+    assert _mint(client, priv, pub, sha).status_code == 200
+    assert _freeze(client, priv, pub, sha).status_code == 200
+
+    claimed = ownership_ledger.claim_anchor_batch()
+    assert len(claimed) == 2
+    assert [item["leaf_index"] for item in claimed] == [0, 1]
+    assert all(len(item["leaf_hash"]) == 64 for item in claimed)
+
+    # nothing left to claim until items are reclaimed
+    assert ownership_ledger.claim_anchor_batch() == []
+
+    tx_hashes = [item["tx_hash"] for item in claimed]
+    root = ownership_ledger.merkle_root_hex(tx_hashes)
+    for item in claimed:
+        proof = ownership_ledger.merkle_proof(tx_hashes, item["leaf_index"])
+        assert ownership_ledger.verify_batch_inclusion(
+            item["tx_hash"], proof, root)
+
+    con = sqlite3.connect(os.environ["CC_LEDGER_DB"])
+    try:
+        batch_id = con.execute(
+            "SELECT batch_id FROM anchor_batch_items LIMIT 1").fetchone()[0]
+        stored = con.execute(
+            "SELECT merkle_proof FROM anchor_batch_items "
+            "WHERE batch_id = ? AND tx_hash = ?",
+            (batch_id, tx_hashes[0])).fetchone()[0]
+        assert ownership_ledger.verify_batch_inclusion(
+            tx_hashes[0], json.loads(stored), root)
+    finally:
+        con.close()
+
+    # failed attempt increments retry_count and marks txs FAILED
+    ownership_ledger.finalize_batch(batch_id, None, "FAILED", "boom")
+    con = sqlite3.connect(os.environ["CC_LEDGER_DB"])
+    try:
+        row = con.execute(
+            "SELECT anchor_status, anchor_error, retry_count "
+            "FROM anchor_batch WHERE batch_id = ?", (batch_id,)).fetchone()
+        assert row == ("FAILED", "boom", 1)
+        assert con.execute(
+            "SELECT COUNT(*) FROM ownership_tx WHERE batch_id = ? "
+            "AND anchor_status = 'FAILED'", (batch_id,)).fetchone()[0] == 2
+    finally:
+        con.close()
+
+    # failed batch is reclaimed once its lease expires
+    con = sqlite3.connect(os.environ["CC_LEDGER_DB"])
+    try:
+        con.execute("UPDATE anchor_batch SET lease_expires_at = 0 "
+                    "WHERE batch_id = ?", (batch_id,))
+        con.commit()
+    finally:
+        con.close()
+    reclaimed = ownership_ledger.claim_anchor_batch()
+    assert [item["tx_hash"] for item in reclaimed] == tx_hashes
+
+    # successful finalize anchors every tx in the batch
+    con = sqlite3.connect(os.environ["CC_LEDGER_DB"])
+    try:
+        batch_id = con.execute(
+            "SELECT batch_id FROM anchor_batch_items LIMIT 1").fetchone()[0]
+    finally:
+        con.close()
+    ownership_ledger.finalize_batch(batch_id, "cafe" * 8, "ANCHORED")
+    con = sqlite3.connect(os.environ["CC_LEDGER_DB"])
+    try:
+        rows = con.execute(
+            "SELECT anchor_txid, anchor_status FROM ownership_tx "
+            "WHERE batch_id = ?", (batch_id,)).fetchall()
+        assert rows == [("cafe" * 8, "ANCHORED")] * 2
+    finally:
+        con.close()

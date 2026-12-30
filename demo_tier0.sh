@@ -421,6 +421,27 @@ EOF
 python3 "${REPO}/scripts/verify_receipt.py" "${TMP}/receipt.json.receipt_only.tampered" >/dev/null 2>&1
 check "verify_receipt.py rejects tampered salt" "1" "$?"
 
+echo; echo "== 6c. Batch anchoring: claim, merkle root, inclusion proof, finalize =="
+CC_ANCHOR_MODE=batch CC_ANCHOR_BACKEND="noop" python3 - <<'EOF'
+import os
+import ownership_ledger as ol
+
+claimed = ol.claim_anchor_batch()
+assert claimed, "expected at least one claimed tx in batch"
+tx_hashes = [item["tx_hash"] for item in claimed]
+root = ol.merkle_root_hex(tx_hashes)
+assert len(root) == 64, root
+
+proof = ol.get_batch_proof(tx_hashes[0])
+assert proof is not None, "expected merkle proof for first claimed tx"
+assert ol.verify_batch_inclusion(tx_hashes[0], proof["merkle_proof"], root), "inclusion verify failed"
+
+batch_id = proof["batch_id"]
+ol.finalize_batch(batch_id, None, "ANCHORED", None)
+print(f"batch {batch_id}: {len(tx_hashes)} tx, root {root[:16]}, inclusion verified")
+EOF
+check "batch claim + merkle inclusion + finalize" "0" "$?"
+
 echo; echo "== 7. Outbound egress audit (bsv_testnet check) =="
 if [ -s "${EGRESS_LOG}" ]; then
   echo "WARN  tile_gate attempted outbound network calls (blocked by demo guard):"

@@ -193,6 +193,20 @@ def verify_against_bundle(receipt: dict, bundle_path: str) -> list[str]:
     return ["receipt tx_hash not found in bundle"]
 
 
+def _extract_script_hexes(body: dict) -> list[str]:
+    hexes: list[str] = []
+    for out in body.get("vout") or []:
+        if not isinstance(out, dict):
+            continue
+        spk = out.get("scriptPubKey")
+        if isinstance(spk, dict) and spk.get("hex"):
+            hexes.append(str(spk["hex"]).lower())
+    for out in body.get("scriptPubKeys") or []:
+        if isinstance(out, dict) and out.get("scriptHex"):
+            hexes.append(str(out["scriptHex"]).lower())
+    return hexes
+
+
 def verify_against_woc(receipt: dict, base_url: str = WOC_BASE_URL) -> list[str]:
     """Confirm the anchor tx's OP_RETURN carries the commitment hash.
 
@@ -216,15 +230,12 @@ def verify_against_woc(receipt: dict, base_url: str = WOC_BASE_URL) -> list[str]
             needle = vault_v2_preimage(batch["merkle_root"]).hex()
         except ValueError as exc:
             return [f"invalid batch merkle_root: {exc}"]
-        for out in body.get("scriptPubKeys", []):
-            script_hex = (out.get("scriptHex") or "").lower()
-            if needle in script_hex:
-                return []
+        if any(needle in h for h in _extract_script_hexes(body)):
+            return []
         return ["anchor tx OP_RETURN does not contain the CC_VAULT v2 root payload"]
     commitment_hex = (receipt.get("commitment_hash") or "").lower()
-    for out in body.get("scriptPubKeys", []):
-        script_hex = (out.get("scriptHex") or "").lower()
-        if "cc_vault" in script_hex and commitment_hex and \
+    for script_hex in _extract_script_hexes(body):
+        if "43435f5641554c54" in script_hex and commitment_hex and \
                 commitment_hex in script_hex:
             return []
     return ["anchor tx OP_RETURN does not contain the commitment_hash"]

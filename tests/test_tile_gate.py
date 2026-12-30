@@ -534,3 +534,37 @@ def test_transfer_receipt_accessible_to_buyer_immediately(client, vault):
     assert receipt["action"] == "TRANSFER"
     assert receipt["to_pubkey"] == buyer_pub
     assert receipt["salt"]
+
+
+def test_receipt_null_batch_and_merkle_proof_on_unbatched_mint(client):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    body = _mint_receipted(client, key)
+    receipt = body["receipt"]
+    assert receipt["batch"] is None
+    assert receipt["merkle_proof"] is None
+
+
+def test_receipt_redaction_omits_seal_digest_and_proof_token(client):
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    body = _mint_receipted(client, key)
+    tx_hash = body["tx"]["tx_hash"]
+    pub_b64 = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+
+    mint_receipt = body["receipt"]
+    assert "seal_digest" not in mint_receipt
+    assert "token" not in (mint_receipt.get("proof") or {})
+    assert mint_receipt.get("proof_kind") is None
+
+    lease = client.post("/api/vault/lease",
+                        json={"user_id": pub_b64, "doc_id": "sample.pdf"})
+    assert lease.status_code == 200
+    r = client.get(f"/api/vault/ownership/sample.pdf/receipt/{tx_hash}",
+                   headers={"Authorization": f"Bearer {lease.json()['lease_token']}"})
+    assert r.status_code == 200
+    receipt = r.json()["receipt"]
+    assert "seal_digest" not in receipt
+    assert "token" not in (receipt.get("proof") or {})
+    assert receipt.get("proof_kind") is None
