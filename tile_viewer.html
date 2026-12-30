@@ -21,10 +21,38 @@
   #ownStatus { color:#8f8; white-space:pre-wrap; }
   #ownStatus.err { color:#f87171; }
   #ownStatus a { color:#38bdf8; }
+  #uploadPanel { margin:1rem 0; border:1px solid #444; background:#1a1a1a; padding:.5rem; }
+  #uploadPanel summary { cursor:pointer; color:#38bdf8; }
+  #uploadPanel .row { margin:.4rem 0; display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+  #uploadPanel input[type=text] { flex:1; min-width:16rem; }
+  #uploadStatus { color:#8f8; white-space:pre-wrap; }
+  #uploadStatus.err { color:#f87171; }
+  #myDocsList { display:flex; gap:.5rem; flex-wrap:wrap; }
+  #myDocsList button { font-size:.8rem; }
 </style>
 </head>
 <body>
 <h1>ContextCut — Forensic Tile Viewer</h1>
+<details id="uploadPanel" open>
+  <summary>Step 1: Vault Check-In (Upload)</summary>
+  <div class="row">
+    <label>PDF file <input id="upFile" type="file" accept="application/pdf,.pdf"></label>
+    <button id="upHashBtn" title="Compute SHA-256 of the selected file so you can sign it">Compute SHA-256</button>
+    <input id="upSha" type="text" readonly placeholder="sha256 hex digest of selected file">
+  </div>
+  <div class="row">
+    <label>owner_pubkey (hex Ed25519) <input id="upPubkey" type="text" placeholder="hex Ed25519 public key"></label>
+  </div>
+  <div class="row">
+    <label>signature (hex, over sha256 hex digest) <input id="upSig" type="text" placeholder="hex Ed25519 signature"></label>
+  </div>
+  <div class="row">
+    <button id="upSubmitBtn">Check In &amp; Open</button>
+    <button id="upRefreshBtn" title="List documents owned by the pubkey above">My Docs</button>
+    <span id="uploadStatus"></span>
+  </div>
+  <div class="row"><div id="myDocsList"></div></div>
+</details>
 <div id="controls">
   <label>doc_id <input id="docId" type="text" value="sample.pdf"></label>
   <label>user_id <input id="userId" type="text" value="demo-user"></label>
@@ -33,6 +61,9 @@
   <span id="ownerBadge" title=""></span>
   <button id="openBtn">Open Document</button>
   <button id="closeBtn">Close / Release Lease</button>
+  <button id="prevPageBtn" disabled>Prev</button>
+  <button id="nextPageBtn" disabled>Next</button>
+  <span id="pageIndicator">Page 0 of 0</span>
   <span id="status">idle</span>
 </div>
 <details id="ownPanel">
@@ -65,6 +96,7 @@ let leaseToken = null;
 let sessionId = null;
 let docId = null;
 let pageIdx = 0;
+let pageCount = 0;
 let renewTimer = null;
 let tiles = [];
 let sessionPrivKeyB64 = null; // Ed25519 private key (base64), memory only
@@ -74,6 +106,13 @@ const gridEl = document.getElementById("grid");
 const ownerBadgeEl = document.getElementById("ownerBadge");
 
 function setStatus(msg) { statusEl.textContent = msg; }
+
+function updatePageNav() {
+  document.getElementById("prevPageBtn").disabled = pageIdx <= 0;
+  document.getElementById("nextPageBtn").disabled = pageIdx >= pageCount - 1;
+  document.getElementById("pageIndicator").textContent =
+    pageCount > 0 ? "Page " + (pageIdx + 1) + " of " + pageCount : "Page 0 of 0";
+}
 
 function showOwnershipBadge(j) {
   const txid = j.anchor_txid || "";
@@ -365,6 +404,8 @@ async function openDoc() {
   gridEl.innerHTML = "";
   tiles = [];
   pageIdx = 0;
+  pageCount = 0;
+  updatePageNav();
 
   await checkOwnership(docId);
 
@@ -386,11 +427,23 @@ async function openDoc() {
   await loadPage(0, j.page_count);
 }
 
-async function loadPage(idx, pageCount) {
+async function gotoPage(idx) {
   if (idx < 0 || idx >= pageCount) return;
   pageIdx = idx;
+  updatePageNav();
+  clearAll();
   gridEl.innerHTML = "";
   tiles = [];
+  await loadPageTiles();
+}
+
+async function loadPage(idx, count) {
+  pageCount = count;
+  updatePageNav();
+  await loadPageTiles();
+}
+
+async function loadPageTiles() {
   const cols = Math.min(Math.ceil(window.innerWidth / TILE_PX), 3);
   gridEl.style.display = "grid";
   gridEl.style.gridTemplateColumns = `repeat(${cols}, ${TILE_PX}px)`;
@@ -435,7 +488,101 @@ async function drawTile(canvas, row, col) {
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// Step 1: Vault Check-In (upload) + My Docs
+// ---------------------------------------------------------------------------
+
+function setUploadStatus(msg, isErr) {
+  const el = document.getElementById("uploadStatus");
+  el.textContent = msg;
+  el.classList.toggle("err", !!isErr);
+}
+
+async function computeFileSha256(file) {
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+document.getElementById("upHashBtn").addEventListener("click", async () => {
+  const file = document.getElementById("upFile").files[0];
+  if (!file) { setUploadStatus("select a PDF file first", true); return; }
+  try {
+    setUploadStatus("computing SHA-256...");
+    const hex = await computeFileSha256(file);
+    document.getElementById("upSha").value = hex;
+    setUploadStatus("sha256 computed — sign this digest with your Ed25519 private key, then paste the hex signature");
+  } catch (e) { setUploadStatus(String(e.message || e), true); }
+});
+
+async function doUpload() {
+  const file = document.getElementById("upFile").files[0];
+  if (!file) throw new Error("select a PDF file first");
+  const pubkey = document.getElementById("upPubkey").value.trim();
+  const sig = document.getElementById("upSig").value.trim();
+  if (!pubkey) throw new Error("owner_pubkey required");
+  if (!sig) throw new Error("signature required");
+  const fd = new FormData();
+  fd.append("file", file, file.name);
+  fd.append("owner_pubkey", pubkey);
+  fd.append("signature", sig);
+  const r = await fetch("/api/vault/upload", { method: "POST", body: fd });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 401 || r.status === 403) {
+      throw new Error("signature rejected (401/403) — verify the hex Ed25519 signature over the file's SHA-256 hex digest");
+    }
+    throw new Error("upload failed: HTTP " + r.status + (j.error ? " — " + j.error : ""));
+  }
+  return j;
+}
+
+document.getElementById("upSubmitBtn").addEventListener("click", async () => {
+  setUploadStatus("checking in...");
+  try {
+    const j = await doUpload();
+    document.getElementById("docId").value = j.doc_id;
+    document.getElementById("ownDocId").value = j.doc_id;
+    if (!document.getElementById("ownerPubkey").value.trim()) {
+      document.getElementById("ownerPubkey").value = document.getElementById("upPubkey").value.trim();
+    }
+    setUploadStatus("uploaded: " + j.original_name + " · sha256 " + j.sha256.slice(0, 16) +
+                    "… · " + j.page_count + " pages");
+    await openDoc();
+  } catch (e) { setUploadStatus(String(e.message || e), true); }
+});
+
+document.getElementById("upRefreshBtn").addEventListener("click", async () => {
+  const pubkey = document.getElementById("upPubkey").value.trim();
+  const listEl = document.getElementById("myDocsList");
+  listEl.innerHTML = "";
+  if (!pubkey) { setUploadStatus("enter owner_pubkey first", true); return; }
+  try {
+    setUploadStatus("loading my docs...");
+    const r = await fetch("/api/vault/docs?owner_pubkey=" + encodeURIComponent(pubkey));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error("HTTP " + r.status + (j.error ? " — " + j.error : ""));
+    const docs = j.docs || [];
+    if (!docs.length) { setUploadStatus("no documents for this owner_pubkey"); return; }
+    for (const d of docs) {
+      const b = document.createElement("button");
+      b.textContent = d.original_name + " (" + (d.sha256 || "").slice(0, 8) + "…)";
+      b.title = d.doc_id;
+      b.addEventListener("click", () => {
+        document.getElementById("docId").value = d.doc_id;
+        document.getElementById("ownDocId").value = d.doc_id;
+        setUploadStatus("loaded " + d.original_name + " — opening");
+        openDoc();
+      });
+      listEl.appendChild(b);
+    }
+    setUploadStatus(docs.length + " document(s)");
+  } catch (e) { setUploadStatus(String(e.message || e), true); }
+});
+
 document.getElementById("openBtn").addEventListener("click", openDoc);
+document.getElementById("prevPageBtn").addEventListener("click", () => gotoPage(pageIdx - 1));
+document.getElementById("nextPageBtn").addEventListener("click", () => gotoPage(pageIdx + 1));
 document.getElementById("genKeyBtn").addEventListener("click", genKeypair);
 ownerBadgeEl.addEventListener("click", () => {
   const t = ownerBadgeEl.title;
@@ -451,6 +598,9 @@ document.getElementById("closeBtn").addEventListener("click", async () => {
     });
   }
   leaseToken = null;
+  pageIdx = 0;
+  pageCount = 0;
+  updatePageNav();
   setStatus("lease closed");
 });
 </script>
