@@ -288,7 +288,7 @@ class BsvTestnetAnchor:
         # Most recent unconfirmed change output, so back-to-back anchors chain
         # off the previous tx's change (txid:vout) without waiting for WOC to
         # index it.  Shape: {"txid": str, "vout": int, "value": int} or None.
-        self._pending_change_lock = threading.Lock()
+        self._pending_change_lock = threading.RLock()
         self._pending_change: dict | None = None
 
     # A change output below this many satoshis is treated as dust and not

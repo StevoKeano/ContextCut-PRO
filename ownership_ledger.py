@@ -53,7 +53,55 @@ def _connect() -> sqlite3.Connection:
         "signature TEXT NOT NULL, "
         "ts_utc TEXT NOT NULL)"
     )
+    _migrate_anchor_columns(con)
     return con
+
+
+def _migrate_anchor_columns(con: sqlite3.Connection) -> None:
+    """Safely add nullable anchor metadata columns if missing."""
+    cur = con.execute("PRAGMA table_info(ownership_tx)")
+    existing = {row[1] for row in cur.fetchall()}
+    for col, decl in (("anchor_txid", "TEXT"),
+                      ("anchor_network", "TEXT"),
+                      ("anchor_status", "TEXT"),
+                      ("anchor_error", "TEXT")):
+        if col not in existing:
+            con.execute(f"ALTER TABLE ownership_tx ADD COLUMN {col} {decl}")
+    con.commit()
+
+
+def _record_anchor(tx_hash: str, anchor_txid: str | None,
+                   anchor_status: str, anchor_error: str | None = None) -> None:
+    con = _connect()
+    try:
+        con.execute(
+            "UPDATE ownership_tx SET anchor_txid = ?, anchor_network = ?, "
+            "anchor_status = ?, anchor_error = ? WHERE tx_hash = ?",
+            (anchor_txid,
+             "bsv_testnet" if anchor_txid else None,
+             anchor_status, anchor_error, tx_hash),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def _anchor_and_record(tx_hash: str) -> None:
+    """Run the configured anchor backend; never let failures propagate."""
+    backend = _resolve_anchor_backend()
+    if isinstance(backend, NoopAnchor):
+        _record_anchor(tx_hash, None, "NONE")
+        return
+    try:
+        anchor_txid = backend.anchor(tx_hash)
+    except Exception as exc:  # backend raised despite internal handling
+        _record_anchor(tx_hash, None, "FAILED", str(exc))
+        return
+    if anchor_txid:
+        _record_anchor(tx_hash, anchor_txid, "ANCHORED")
+    else:
+        _record_anchor(tx_hash, None, "FAILED",
+                       "broadcast failed (see anchor_error / network)")
 
 
 # --------------------------------------------------------------------------
@@ -75,12 +123,23 @@ class NoopAnchor(AnchorBackend):
         return None
 
 
-_anchor_backend: AnchorBackend = NoopAnchor()
+_anchor_backend: AnchorBackend | None = None
 
 
 def set_anchor_backend(backend: AnchorBackend) -> None:
     global _anchor_backend
     _anchor_backend = backend
+
+
+def _resolve_anchor_backend() -> AnchorBackend:
+    """Return the explicitly-set backend, or build one from env config."""
+    if _anchor_backend is not None:
+        return _anchor_backend
+    backend_name = os.environ.get("CC_ANCHOR_BACKEND", "noop")
+    if backend_name == "bsv_testnet":
+        import bsv_anchor
+        return bsv_anchor.BsvTestnetAnchor()
+    return NoopAnchor()
 
 
 # --------------------------------------------------------------------------
@@ -167,7 +226,7 @@ def mint(doc_id: str, doc_sha256: str, owner_pubkey: str,
         if not verify_signature(owner_pubkey, payload, signature_b64):
             raise PermissionError("invalid signature")
         tx = _insert_tx(con, payload, "", signature_b64)
-        _anchor_backend.anchor(tx["tx_hash"])
+        _anchor_and_record(tx["tx_hash"])
         return tx
     finally:
         con.close()
@@ -188,7 +247,7 @@ def freeze(doc_id: str, owner_pubkey: str, signature_b64: str) -> dict:
         if not verify_signature(owner_pubkey, payload, signature_b64):
             raise PermissionError("invalid signature")
         tx = _insert_tx(con, payload, prev, signature_b64)
-        _anchor_backend.anchor(tx["tx_hash"])
+        _anchor_and_record(tx["tx_hash"])
         return tx
     finally:
         con.close()
@@ -210,7 +269,7 @@ def transfer(doc_id: str, from_pubkey: str, to_pubkey: str,
         if not verify_signature(from_pubkey, payload, signature_b64):
             raise PermissionError("invalid signature")
         tx = _insert_tx(con, payload, prev, signature_b64)
-        _anchor_backend.anchor(tx["tx_hash"])
+        _anchor_and_record(tx["tx_hash"])
         return tx
     finally:
         con.close()
@@ -225,19 +284,21 @@ def _tx_rows(doc_id: str) -> list[dict]:
     try:
         cur = con.execute(
             "SELECT tx_hash, prev_tx_hash, doc_id, doc_sha256, action, "
-            "from_pubkey, to_pubkey, signature, ts_utc "
+            "from_pubkey, to_pubkey, signature, ts_utc, "
+            "anchor_txid, anchor_network, anchor_status, anchor_error "
             "FROM ownership_tx WHERE doc_id = ? ORDER BY id ASC",
             (doc_id,),
         )
         cols = ("tx_hash", "prev_tx_hash", "doc_id", "doc_sha256", "action",
-                "from_pubkey", "to_pubkey", "signature", "ts_utc")
+                "from_pubkey", "to_pubkey", "signature", "ts_utc",
+                "anchor_txid", "anchor_network", "anchor_status", "anchor_error")
         return [dict(zip(cols, row)) for row in cur.fetchall()]
     finally:
         con.close()
 
 
 def get_asset_state(doc_id: str) -> dict | None:
-    """Return {owner_pubkey, status, doc_sha256, latest_tx_hash} or None."""
+    """Return {owner_pubkey, status, doc_sha256, latest_tx_hash, ...} or None."""
     rows = _tx_rows(doc_id)
     if not rows:
         return None
@@ -254,11 +315,15 @@ def get_asset_state(doc_id: str) -> dict | None:
         elif row["action"] == "TRANSFER":
             owner = row["to_pubkey"]
             status = "ACTIVE"
+    latest = rows[-1]
     return {
         "owner_pubkey": owner,
         "status": status,
         "doc_sha256": doc_sha256,
-        "latest_tx_hash": rows[-1]["tx_hash"],
+        "latest_tx_hash": latest["tx_hash"],
+        "anchor_txid": latest["anchor_txid"],
+        "anchor_network": latest["anchor_network"],
+        "anchor_status": latest["anchor_status"] or "NONE",
     }
 
 
@@ -281,3 +346,43 @@ def verify_chain(doc_id: str) -> bool:
             return False
         prev = row["tx_hash"]
     return True
+
+
+# --------------------------------------------------------------------------
+# CLI: --verify-anchor <doc_id>
+# --------------------------------------------------------------------------
+
+def _cli_verify_anchor(doc_id: str) -> int:
+    rows = _tx_rows(doc_id)
+    if not rows:
+        print(f"no ownership record for {doc_id}")
+        return 1
+    import bsv_anchor
+    backend = bsv_anchor.BsvTestnetAnchor()
+    ok_any = False
+    for row in rows:
+        txid = row["anchor_txid"]
+        if not txid:
+            print(f"{row['tx_hash'][:16]}…  anchor_status={row['anchor_status']}")
+            continue
+        confirmed = backend.verify_anchor(txid)
+        ok_any = ok_any or confirmed
+        status = "CONFIRMED" if confirmed else "UNCONFIRMED"
+        print(f"{row['tx_hash'][:16]}…  anchor_txid={txid}  {status}")
+    return 0 if ok_any else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    parser = argparse.ArgumentParser(description="ownership ledger CLI")
+    parser.add_argument("--verify-anchor", metavar="DOC_ID",
+                        help="check WhatsOnChain for the doc's anchor tx")
+    args = parser.parse_args(argv)
+    if args.verify_anchor:
+        return _cli_verify_anchor(args.verify_anchor)
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
