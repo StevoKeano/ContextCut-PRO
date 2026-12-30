@@ -3860,7 +3860,7 @@ _OPS_DRAWER_HTML = """
 <div id="ccOpsDrawer" class="cc-ops-drawer">
   <div class="cc-ops-head"><h2>Operations</h2><button class="cc-ops-close" onclick="ccOpsToggle()">Close ✕</button></div>
   <div class="cc-ops-section"><h3>⏳ Pending approvals</h3><div id="ccOpsApprovals" class="cc-ops-empty">Loading…</div></div>
-  <div class="cc-ops-section"><h3>🔔 Proactive alerts</h3><div id="ccOpsAlerts" class="cc-ops-empty">Loading…</div></div>
+  <div class="cc-ops-section"><h3>🔔 Proactive alerts</h3><div class="cc-ops-actions" style="margin-bottom:6px"><button onclick="ccOpsCheckAllAlerts(true)">Check all</button><button onclick="ccOpsDeleteCheckedAlerts()">Delete checked</button><button id="ccOpsDeleteAllBtn" onclick="ccOpsDeleteAllAlerts()">Delete all</button></div><div id="ccOpsAlerts" class="cc-ops-empty">Loading…</div></div>
   <div class="cc-ops-section"><h3>👁 Watches</h3><div id="ccOpsWatches" class="cc-ops-empty">Loading…</div>
     <div class="cc-ops-add">
       <input id="ccOpsWatchName" placeholder="name" aria-label="Watch name">
@@ -3899,11 +3899,44 @@ function ccOpsRenderApprovals(data){
   el.innerHTML=html||"<div class=\\"cc-ops-empty\\">No pending approvals</div>";
   return tools.length+exps.length;
 }
+var ccOpsCheckedAlerts={};
 function ccOpsRenderAlerts(data){
   var el=document.getElementById("ccOpsAlerts");if(!el)return 0;
   var alerts=data.alerts||[];
-  el.innerHTML=alerts.slice(0,25).map(function(a){return "<div class=\\"cc-ops-row\\"><b>"+ccOpsEsc(a.title)+"</b> <span style=\\"color:#f59e0b\\">"+ccOpsEsc(a.priority||"normal")+"</span><br>"+ccOpsEsc(a.body||"")+"</div>";}).join("")||"<div class=\\"cc-ops-empty\\">No alerts yet</div>";
+  el.innerHTML=alerts.slice(0,25).map(function(a){var id=Number(a.id);return "<div class=\\"cc-ops-row\\"><label><input type=\\"checkbox\\" class=\\"cc-ops-alert-chk\\" value=\\""+id+"\\""+(ccOpsCheckedAlerts[id]?" checked":"")+"> <b>"+ccOpsEsc(a.title)+"</b></label> <span style=\\"color:#f59e0b\\">"+ccOpsEsc(a.priority||"normal")+"</span><br>"+ccOpsEsc(a.body||"")+"</div>";}).join("")||"<div class=\\"cc-ops-empty\\">No alerts yet</div>";
+  el.querySelectorAll(".cc-ops-alert-chk").forEach(function(c){c.addEventListener("change",function(){if(c.checked)ccOpsCheckedAlerts[c.value]=1;else delete ccOpsCheckedAlerts[c.value];});});
   return Number(data.unread||0);
+}
+function ccOpsCheckAllAlerts(on){document.querySelectorAll(".cc-ops-alert-chk").forEach(function(c){c.checked=!!on;if(on)ccOpsCheckedAlerts[c.value]=1;else delete ccOpsCheckedAlerts[c.value];});}
+var ccOpsDeleteTimer=null;
+function ccOpsPauseRefresh(){if(ccOpsDeleteTimer){clearInterval(ccOpsDeleteTimer);ccOpsDeleteTimer=null;}if(window.__ccOpsPoll){clearInterval(window.__ccOpsPoll);window.__ccOpsPoll=null;}}
+function ccOpsResumeRefresh(){if(!window.__ccOpsPoll)window.__ccOpsPoll=setInterval(ccOpsLoad,5000);}
+function ccOpsDeleteCheckedAlerts(){
+  var idSet={};
+  Object.keys(ccOpsCheckedAlerts).forEach(function(k){var n=Number(k);if(Number.isFinite(n)&&n>0)idSet[n]=1;});
+  document.querySelectorAll(".cc-ops-alert-chk:checked").forEach(function(c){var n=Number(c.value);if(Number.isFinite(n)&&n>0)idSet[n]=1;});
+  var ids=Object.keys(idSet).map(Number);
+  if(!ids.length){alert("No alerts checked");return;}
+  ccOpsPauseRefresh();
+  ccOpsFetch("/api/alerts/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ids:ids})}).then(function(res){if(res&&res.ok){ids.forEach(function(id){delete ccOpsCheckedAlerts[id];});}return ccOpsLoad();}).finally(ccOpsResumeRefresh);
+}
+function ccOpsDeleteAllAlerts(){
+  if(!confirm("Delete ALL proactive alerts?"))return;
+  var btn=document.getElementById("ccOpsDeleteAllBtn");
+  var passes=0;
+  ccOpsPauseRefresh();
+  (function drain(){
+    if(passes>=50){return ccOpsLoad();}
+    passes++;
+    return ccOpsFetch("/api/alerts?limit=1000",{cache:"no-store"}).then(function(res){
+      var alerts=(res&&res.alerts)||[];
+      var ids=[];
+      alerts.forEach(function(a){var n=Number(a.id);if(Number.isFinite(n)&&n>0)ids.push(n);});
+      if(!ids.length){ccOpsCheckedAlerts={};return ccOpsLoad();}
+      if(btn)btn.textContent="Deleting… ("+ids.length+")";
+      return ccOpsFetch("/api/alerts/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ids:ids})}).then(function(){drain();});
+    });
+  })().finally(function(){if(btn)btn.textContent="Delete all";ccOpsCheckedAlerts={};ccOpsLoad();ccOpsResumeRefresh();});
 }
 function ccOpsRenderWatches(data){
   var el=document.getElementById("ccOpsWatches");if(!el)return;
@@ -3931,7 +3964,7 @@ function ccOpsLoad(){
   });
 }
 ccOpsLoad();
-setInterval(ccOpsLoad,5000);
+ccOpsResumeRefresh();
 </script>
 """
 

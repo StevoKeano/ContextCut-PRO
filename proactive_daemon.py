@@ -157,6 +157,18 @@ def mark_alerts_read(path: str | Path | None = None) -> int:
         conn.close()
 
 
+def delete_alerts(ids: list[int], path: str | Path | None = None) -> int:
+    init_watch_db(path)
+    conn = _connect(path)
+    try:
+        placeholders = ",".join("?" for _ in ids)
+        cur = conn.execute(f"DELETE FROM proactive_alerts WHERE id IN ({placeholders})", ids)
+        conn.commit()
+        return cur.rowcount or 0
+    finally:
+        conn.close()
+
+
 def _fetch_text(target: str, timeout: float = 10.0) -> str:
     req = urllib.request.Request(target, headers={"User-Agent": "ContextCut-ProactiveWatcher/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -235,26 +247,74 @@ def _summarize_delta(name: str, watch_type: str, old_hash: str, new_hash: str, c
         return fallback
 
 
+_WEBHOOK_LAST_SENT: dict[str, float] = {}
+_NTFY_PRIORITY_MAP = {
+    "min": "1",
+    "low": "2",
+    "normal": "3",
+    "default": "3",
+    "high": "4",
+    "urgent": "5",
+    "critical": "5",
+}
+
+
 def _post_webhook(alert: dict[str, Any]) -> None:
     url = os.environ.get("CONTEXTCUT_ALERT_WEBHOOK_URL", "").strip()
     if not url:
         return
-    body = json.dumps(
-        {
-            "message": alert.get("body", ""),
-            "title": alert.get("title", ""),
-            "body": alert.get("body", ""),
-            "priority": alert.get("priority", "normal"),
-            "source": alert.get("source", ""),
-            "timestamp": alert.get("timestamp"),
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+
+    # Per-watch cooldown so flapping targets don't burn ntfy.sh's 250/day quota
     try:
-        with urllib.request.urlopen(req, timeout=10):
-            pass
-    except Exception:
-        pass
+        cooldown = float(os.environ.get("CONTEXTCUT_ALERT_WEBHOOK_COOLDOWN_SEC", "900"))
+    except ValueError:
+        cooldown = 900.0
+    key = str(alert.get("watch_id") or alert.get("source") or alert.get("title") or "default")
+    now = time.time()
+    last = _WEBHOOK_LAST_SENT.get(key, 0.0)
+    if cooldown > 0 and (now - last) < cooldown:
+        return
+
+    title = str(alert.get("title") or "ContextCut alert")
+    message = str(alert.get("body") or "")
+    prio_raw = str(alert.get("priority") or "normal").lower()
+
+    if "ntfy.sh/" in url or os.environ.get("CONTEXTCUT_ALERT_WEBHOOK_FORMAT", "").lower() == "ntfy":
+        prio = _NTFY_PRIORITY_MAP.get(prio_raw, "3")
+        req = urllib.request.Request(
+            url,
+            data=message.encode("utf-8"),
+            headers={
+                "Title": title[:250],
+                "Priority": prio,
+                "Content-Type": "text/plain; charset=utf-8",
+            },
+            method="POST",
+        )
+    else:
+        body = json.dumps(
+            {
+                "message": message,
+                "title": title,
+                "body": message,
+                "priority": prio_raw,
+                "source": alert.get("source", ""),
+                "timestamp": alert.get("timestamp"),
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if 200 <= getattr(resp, "status", 200) < 300:
+                _WEBHOOK_LAST_SENT[key] = now
+    except Exception as exc:
+        print(f"[proactive_daemon] webhook POST failed for {key}: {exc}", flush=True)
 
 
 def _index_alert(alert: dict[str, Any]) -> None:

@@ -2918,6 +2918,16 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)[:300]}, 500)
             return
+        if _legacy.urllib.parse.urlparse(self.path).path == "/api/alerts/delete":
+            try:
+                body = _legacy.json.loads(raw_body) if raw_body else {}
+                ids = [int(i) for i in body.get("ids", [])]
+                from proactive_daemon import delete_alerts
+                n = delete_alerts(ids)
+                self._send_json({"ok": True, "deleted": int(n)})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:300]}, 500)
+            return
         if _legacy.urllib.parse.urlparse(self.path).path == "/api/preferences":
             try:
                 body = _legacy.json.loads(raw_body) if raw_body else {}
