@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ContextCut-PRO Vault: verify_anchor_v2 &amp; Hourly Flush</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { width:100%; max-width:none; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; width:100%; max-width:none; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { width:100%; max-width:none; margin:0; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; width:100%; max-width:none; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { width:100%; max-width:none; margin:0; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+  #sidebar.is-collapsed { display:none !important; }
+  body.sidebar-collapsed #app { grid-template-columns:1fr !important; }
+  #threeHost.is-collapsed { display:none !important; }
+  body.three-collapsed #proseTray { flex:1 1 auto !important; max-height:none !important; height:100% !important; border-top:none !important; }
+  #threeToggleBtn {
+    position:fixed;
+    top:10px;
+    right:12px;
+    z-index:9999;
+  }
+  #hudShowBtn {
+    display:none;
+    position:fixed;
+    top:10px;
+    left:10px;
+    z-index:9999;
+  }
+  body.sidebar-collapsed #hudShowBtn { display:inline-block; }
+  .side-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .side-head h1 { margin:0; flex:1 1 auto; min-width:0; }
+  #hudHideBtn { flex:0 0 auto; white-space:nowrap; }
+
+.quiz-answered-saved {
+  outline: 2px solid #4ade80;
+  outline-offset: 1px;
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- right after <div id="app"> (outside #sidebar) -->
+  <button id="hudShowBtn" type="button" class="pill-btn" title="Show side panel">Show &gt;&gt;&gt;</button>
+  <button id="threeToggleBtn" type="button" class="pill-btn" title="Toggle 3D view" aria-pressed="false">Show 3D</button>
+  <aside id="sidebar">
+    <div>
+      <div class="side-head">
+      <h1>ContextCut-PRO Vault: verify_anchor_v2 &amp; Hourly Flush</h1>
+      <button id="hudHideBtn" type="button" class="pill-btn" title="Hide side panel">Hide &lt;&lt;&lt;</button>
+    </div>
+      <div class="sub">vout hex verification, flush_anchor_batch.py &amp; unit test coverage</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" id="backTutorialsBtn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+      <!-- inside #sidebar button row -->
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "080b238", "overview": {"backgroundProse": "The verify_anchor_v2 method in BsvTestnetAnchor previously performed a shallow check: it fetched a transaction from the WhatsOnChain API and returned True if any output's scriptPubKey contained the protocol needle (PROTOCOL_PREFIX + null + PROTOCOL_VERSION_V2). It had no way to verify that the correct Merkle root was embedded in the commitment script. This commit extends the method with an optional expected_root_hex parameter so callers can confirm the full 32-byte root digest. The script-hex extraction logic is also rewritten to handle two different API response shapes: the flat scriptPubKeys array and the nested vout[].scriptPubKey.hex structure. A new batch flush script (flush_anchor_batch.py) is added to process pending anchor batches from the SQLite ownership ledger, and a comprehensive unit test suite exercises the match, mismatch, and error paths of the updated verification.", "intuitionProse": "The core insight is that a protocol needle match alone is insufficient for trust—you need to confirm the specific Merkle root commitment. The diff threads an optional expected_root_hex through the verification so the caller can assert the exact 32-byte digest is present at the tail of the commitment script. The trailing-byte check (len(hex_script) - (idx + len(expected)) in (0, 2)) is the subtle part: it allows for a single trailing PUSHDATA opcode byte (e.g., 0x6a for OP_1PUSHTRUE or similar) after the root, which Bitcoin Script may append, while rejecting scripts where additional data follows the root. The dual extraction path (scriptPubKeys vs vout) exists because different API endpoints or API versions return transaction output scripts in different JSON shapes, and the method must work with both.", "alternatives": [{"name": "Strict exact-length match (no trailing byte tolerance)", "whyNot": "Bitcoin Script output scripts can have trailing opcodes or push-data length bytes that are artifacts of serialization. A strict length check would reject valid on-chain scripts that have a single trailing byte (e.g., a push opcode), causing false negatives for real transactions."}, {"name": "Separate verify_merkle_root method", "whyNot": "The root verification is tightly coupled to the needle search—it only makes sense after locating the commitment script. Splitting it into a separate method would require either duplicating the script extraction logic or passing intermediate state, adding complexity without benefit."}, {"name": "Always require expected_root_hex (no None default)", "whyNot": "Backward compatibility. Existing callers of verify_anchor_v2 pass only the txid. Making the root mandatory would break them. The optional parameter with a None default preserves the original behavior when no root is specified."}], "edgeCases": {"empty_script_hexes_list": {"title": "Transaction has no scriptPubKeys or vout entries", "short": "API returns a transaction with empty or missing output arrays, causing the method to return False.", "invariant": "If neither scriptPubKeys nor vout contain valid hex scripts, verify_anchor_v2 must return False rather than raising an exception.", "prose": "The code guards against this with `if not script_hexes: return False` implicitly—when the list is empty the for-loop never executes and the function falls through to `return False`. The test covers this indirectly via the non_v2_payload test case which has a vout but no matching needle."}, "root_hex_with_extra_trailing_data": {"title": "Script hex contains additional bytes beyond the 32-byte root", "short": "The trailing-byte check allows 0 or 2 hex chars (one byte) after the root but rejects longer tails.", "invariant": "len(hex_script) - (idx + len(expected)) must be 0 or 2 for a match; any other remainder means the root is not at the expected position.", "prose": "The test exercises this with with_trailing_op=True which appends '6a' (one byte, two hex chars). If the script had two or more trailing bytes (4+ hex chars), the check would fail. This is a deliberate boundary: one trailing push opcode is tolerated, but arbitrary appended data is not."}, "case_insensitive_root_matching": {"title": "Caller passes root_hex in uppercase or with whitespace", "short": "The method normalizes both the script hex and the expected root to lowercase and strips whitespace.", "invariant": "expected_root_hex.lower().strip() must equal the corresponding substring in the lowercased script hex.", "prose": "The test passes ROOT_HEX.upper() and f'  {ROOT_HEX}  ' (with whitespace) to verify that the normalization handles both. Without this, a caller who obtained the root from a hex-encoded database column in uppercase would get a false negative."}, "http_error_returns_false_not_exception": {"title": "API returns 404 or raises an HTTP error", "short": "The method catches exceptions from the HTTP call and returns False rather than propagating.", "invariant": "Any network or HTTP error during verification must result in a False return, not an unhandled exception.", "prose": "The test_verify_anchor_v2_rejects_missing_prefix_or_http_error test patches requests.get to return a 404 response. The _mock_response helper raises RuntimeError for status >= 400. The verify_anchor_v2 method must catch this and return False, which the test asserts."}, "batch_flush_race_on_claimed_batch_id": {"title": "claim_anchor_batch returns items but batch_id lookup uses only the first tx_hash", "short": "The flush script derives batch_id from the first tx_hash, assuming all items in the claimed set belong to the same batch.", "invariant": "All tx_hashes returned by claim_anchor_batch must belong to the same batch_id, otherwise the wrong batch is finalized.", "prose": "In flush_anchor_batch.py, after ol.claim_anchor_batch() returns a list of items, the script queries batch_id using only tx_hashes[0]. If claim_anchor_batch were to return items from multiple batches (e.g., due to a concurrent claim), the script would finalize only one batch while leaving others in an inconsistent state."}}, "srQuizzes": [{"id": "ov-contextcut-verify-anchor-v2-flush-q1", "q": "In the updated verify_anchor_v2, what does the condition `len(hex_script) - (idx + len(expected)) in (0, 2)` check?", "options": ["That the expected root hex appears exactly once in the script hex", "That the expected root hex is at the end of the script hex, allowing at most one trailing byte (2 hex chars)", "That the script hex is exactly 64 hex characters long", "That the needle prefix and root together form a valid Bitcoin Script"], "answer": 1, "explain": "The expression computes the number of hex characters remaining after the expected root. Allowing 0 or 2 means the root must be at the very end of the script, optionally followed by a single byte (like a push opcode). This prevents matching when additional data follows the root.", "ref": "bsv_anchor.py: `if idx != -1 and len(hex_script) - (idx + len(expected)) in (0, 2):`"}, {"id": "ov-contextcut-verify-anchor-v2-flush-q2", "q": "Why does verify_anchor_v2 check both `body.get('scriptPubKeys')` and `body.get('vout')`?", "options": ["Because the method needs to verify both the commitment script and a separate P2PKH output", "Because different WhatsOnChain API response shapes use different JSON structures for output scripts", "Because the first path handles testnet and the second handles mainnet", "Because vout is always preferred and scriptPubKeys is a deprecated fallback"], "answer": 1, "explain": "The WhatsOnChain API returns transaction data in different shapes depending on the endpoint or API version. Some responses use a flat scriptPubKeys array of objects with scriptHex, while others use the nested vout[].scriptPubKey.hex structure. The method must handle both to be robust.", "ref": "bsv_anchor.py: the two extraction loops for script_hexes"}]}, "edgeSrQuizzes": [{"id": "edge-contextcut-verify-anchor-v2-flush-q1", "q": "The code uses `hex_script.rfind(expected)` rather than `hex_script.find(expected)`. What edge case does rfind handle that find would miss?", "options": ["rfind is faster for long strings", "If the expected root hex substring appears multiple times in the script (e.g., as part of a longer hex string), rfind ensures the match is at the latest position, which is more likely to be the actual commitment rather than a coincidental prefix match", "rfind handles case-insensitive matching automatically", "find would not work with hex strings"], "answer": 1, "explain": "Using rfind finds the rightmost occurrence. In a script hex where the root might coincidentally appear earlier (e.g., embedded in a different data push), rfind ensures the check is against the last occurrence, which is the one at the tail of the script—the position the trailing-byte check expects. With find, a coincidental earlier match could pass the substring test but fail the trailing-byte check, causing a false negative.", "ref": "bsv_anchor.py: `idx = hex_script.rfind(expected)`"}], "files": [{"file": "bsv_anchor.py", "hunks": [{"hunkHeader": "@@ -553,18 +553,42 @@ class BsvTestnetAnchor:", "diff": "@@ -553,18 +553,42 @@ class BsvTestnetAnchor:\n         except Exception:\n             return False\n \n-    def verify_anchor_v2(self, anchor_txid: str) -> bool:\n+    def verify_anchor_v2(\n+        self,\n+        anchor_txid: str,\n+        expected_root_hex: str | None = None,\n+    ) -> bool:\n         \"\"\"Phase 2 (D1): confirm the OP_RETURN output carries the v2-tagged\n-        Merkle-root preimage ``CC_VAULT\\\\x00v2\\\\x00<32-byte root>``.\"\"\"\n+        Merkle-root preimage ``CC_VAULT\\x00v2\\x00<32-byte root>`` and, if\n+        ``expected_root_hex`` is given, matches that 32-byte digest.\"\"\"\n         try:\n-            resp = requests.get(f\"{self._base_url}/tx/hash/{anchor_txid}\",\n-                               timeout=30)\n+            resp = requests.get(\n+                f\"{self._base_url}/tx/hash/{anchor_txid}\",\n+                timeout=30,\n+            )\n             resp.raise_for_status()\n             body = resp.json()\n-            needle = (PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION_V2)\n-            return any(\n-                needle.hex() in (out.get(\"scriptHex\") or \"\")\n-                for out in body.get(\"scriptPubKeys\", [])\n-            )\n+            needle_hex = (PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION_V2 + b\"\\x00\").hex()\n+\n+            script_hexes: list[str] = []\n+            for out in body.get(\"scriptPubKeys\") or []:\n+                if isinstance(out, dict) and out.get(\"scriptHex\"):\n+                    script_hexes.append(str(out[\"scriptHex\"]).lower())\n+            if not script_hexes:\n+                for out in body.get(\"vout\") or []:\n+                    spk = out.get(\"scriptPubKey\") if isinstance(out, dict) else None\n+                    if isinstance(spk, dict) and spk.get(\"hex\"):\n+                        script_hexes.append(str(spk[\"hex\"]).lower())\n+\n+            expected = expected_root_hex.lower().strip() if expected_root_hex else None\n+            for hex_script in script_hexes:\n+                if needle_hex not in hex_script:\n+                    continue\n+                if expected is None:\n+                    return True\n+                idx = hex_script.rfind(expected)\n+                if idx != -1 and len(hex_script) - (idx + len(expected)) in (0, 2):\n+                    return True\n+            return False\n         except Exception:\n             return False", "clean": "        except Exception:\n            return False\n\n    def verify_anchor_v2(\n        self,\n        anchor_txid: str,\n        expected_root_hex: str | None = None,\n    ) -> bool:\n        \"\"\"Phase 2 (D1): confirm the OP_RETURN output carries the v2-tagged\n        Merkle-root preimage ``CC_VAULT\\x00v2\\x00<32-byte root>`` and, if\n        ``expected_root_hex`` is given, matches that 32-byte digest.\"\"\"\n        try:\n            resp = requests.get(\n                f\"{self._base_url}/tx/hash/{anchor_txid}\",\n                timeout=30,\n            )\n            resp.raise_for_status()\n            body = resp.json()\n            needle_hex = (PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION_V2 + b\"\\x00\").hex()\n\n            script_hexes: list[str] = []\n            for out in body.get(\"scriptPubKeys\") or []:\n                if isinstance(out, dict) and out.get(\"scriptHex\"):\n                    script_hexes.append(str(out[\"scriptHex\"]).lower())\n            if not script_hexes:\n                for out in body.get(\"vout\") or []:\n                    spk = out.get(\"scriptPubKey\") if isinstance(out, dict) else None\n                    if isinstance(spk, dict) and spk.get(\"hex\"):\n                        script_hexes.append(str(spk[\"hex\"]).lower())\n\n            expected = expected_root_hex.lower().strip() if expected_root_hex else None\n            for hex_script in script_hexes:\n                if needle_hex not in hex_script:\n                    continue\n                if expected is None:\n                    return True\n                idx = hex_script.rfind(expected)\n                if idx != -1 and len(hex_script) - (idx + len(expected)) in (0, 2):\n                    return True\n            return False\n        except Exception:\n            return False", "file": "bsv_anchor.py", "id": "hunk-1", "note": {"whyNow": "The original `verify_anchor_v2` only checked for the protocol prefix, meaning any transaction with the correct OP_RETURN tag would pass regardless of whether the embedded Merkle root was correct. Adding root-level verification is essential for security-critical anchor confirmation.", "beforeProse": "The method accepted only `anchor_txid`, fetched the transaction from the API, and returned `True` if any output's `scriptHex` contained the hex-encoded protocol prefix (`CC_VAULT\\x00v2\\x00`). It used a single extraction path via `body.get(\"scriptPubKeys\", [])` and performed a simple substring match with no root comparison.", "afterProse": "The method now accepts an optional `expected_root_hex` parameter. It builds a `needle_hex` that includes the trailing null byte (`\\x00`) after the version tag. Script extraction uses two fallback paths: first `scriptPubKeys`, then `vout[].scriptPubKey.hex`. When `expected_root_hex` is provided, the method uses `rfind` to locate the expected root and verifies it sits at the end of the script (within 0–2 trailing hex characters), ensuring the root is the final payload element."}}], "briefing": "This hunk significantly enhances the `verify_anchor_v2` method in the `BsvTestnetAnchor` class, transforming it from a simple protocol-prefix check into a full Merkle-root verification routine. Previously, the method only confirmed that an OP_RETURN output contained the v2-tagged protocol prefix (`CC_VAULT\\x00v2\\x00`). Now it also accepts an optional `expected_root_hex` parameter, allowing callers to verify that the embedded 32-byte Merkle root digest matches a specific expected value. This closes a gap where anchor transactions could be confirmed as structurally valid but carry the wrong root.\n\nThe implementation also adds robustness to how script outputs are extracted from the API response. The original code relied solely on the `scriptPubKeys` key in the response JSON. The updated version introduces a fallback path that inspects the `vout` array (the standard Bitcoin transaction output structure), extracting script hex from nested `scriptPubKey.hex` fields. This dual-path extraction ensures the method works correctly regardless of which response format the underlying API returns.\n\nThe root-matching logic at the end of the method uses a precise suffix check: after finding the expected root hex within a script, it verifies that the root occupies the final 32 bytes (64 hex characters) of the script, with at most one trailing byte (the `00` null terminator). This prevents false positives where the expected root hex might appear coincidentally in the middle of a longer script.", "srQuizzes": [{"id": "contextcut-verify-anchor-v2-flush-02_f1_b1-q1", "afterStepId": "hunk-1", "spiralFrom": "", "q": "Why does the updated `verify_anchor_v2` use `rfind` and then check the remaining length after the match, rather than simply checking `expected in hex_script`?", "options": ["Because `rfind` is faster than `in` for large strings", "Because the root must occupy the final 32 bytes of the script payload, and a simple `in` check could match a coincidental substring earlier in the script", "Because `rfind` returns an index that can be used for slicing, which is needed to extract the root", "Because the method needs to handle multiple roots in a single script"], "answer": 1, "explain": "The suffix-length check (`len(hex_script) - (idx + len(expected)) in (0, 2)`) ensures the expected root is the last element in the script, not just a substring that happens to appear somewhere. A plain `in` check would pass even if the root hex appeared in the middle of a longer script.", "ref": "hunk-1"}]}, {"file": "scripts/flush_anchor_batch.py", "hunks": [{"hunkHeader": "@@ -0,0 +1,63 @@", "diff": "@@ -0,0 +1,63 @@\n+#!/usr/bin/env python3\n+import os\n+import sqlite3\n+import sys\n+\n+import bsv_anchor\n+import ownership_ledger as ol\n+\n+\n+def main() -> int:\n+    db = os.environ.get(\"CC_LEDGER_DB\", \"/var/lib/contextcut/ownership_ledger.db\")\n+    os.environ.setdefault(\"CC_LEDGER_DB\", db)\n+    os.environ.setdefault(\"CC_ANCHOR_MODE\", \"batch\")\n+\n+    con = sqlite3.connect(db)\n+    row = con.execute(\n+        \"SELECT batch_id FROM anchor_batch WHERE anchor_status = 'PENDING' ORDER BY batch_id ASC LIMIT 1\"\n+    ).fetchone()\n+    if row:\n+        batch_id = row[0]\n+        tx_hashes = [\n+            r[0]\n+            for r in con.execute(\n+                \"SELECT tx_hash FROM anchor_batch_items WHERE batch_id = ? ORDER BY leaf_index ASC\",\n+                (batch_id,),\n+            ).fetchall()\n+        ]\n+        con.close()\n+    else:\n+        con.close()\n+        claimed = ol.claim_anchor_batch()\n+        if not claimed:\n+            print(\"[anchor-flush] nothing due\")\n+            return 0\n+        tx_hashes = [item[\"tx_hash\"] for item in claimed]\n+        con = sqlite3.connect(db)\n+        batch_id = con.execute(\n+            \"SELECT batch_id FROM anchor_batch_items WHERE tx_hash = ? ORDER BY batch_id DESC LIMIT 1\",\n+            (tx_hashes[0],),\n+        ).fetchone()[0]\n+        con.close()\n+\n+    merkle_root = ol.merkle_root_hex(tx_hashes)\n+    print(f\"[anchor-flush] batch_id={batch_id} count={len(tx_hashes)} root={merkle_root}\")\n+\n+    try:\n+        anchor = bsv_anchor.BsvTestnetAnchor()\n+        res = anchor.anchor_merkle_root(merkle_root)\n+        txid = res.get(\"txid\") if isinstance(res, dict) else str(res)\n+        if not txid:\n+            raise RuntimeError(f\"anchor_merkle_root returned empty txid: {res!r}\")\n+        ol.finalize_batch(batch_id, txid, \"ANCHORED\", None)\n+        print(f\"[anchor-flush] ANCHORED batch_id={batch_id} txid={txid}\")\n+        return 0\n+    except Exception as exc:\n+        ol.finalize_batch(batch_id, None, \"FAILED\", str(exc))\n+        print(f\"[anchor-flush] FAILED batch_id={batch_id}: {exc}\", file=sys.stderr)\n+        return 1\n+\n+\n+if __name__ == \"__main__\":\n+    raise SystemExit(main())\n+", "clean": "#!/usr/bin/env python3\nimport os\nimport sqlite3\nimport sys\n\nimport bsv_anchor\nimport ownership_ledger as ol\n\n\ndef main() -> int:\n    db = os.environ.get(\"CC_LEDGER_DB\", \"/var/lib/contextcut/ownership_ledger.db\")\n    os.environ.setdefault(\"CC_LEDGER_DB\", db)\n    os.environ.setdefault(\"CC_ANCHOR_MODE\", \"batch\")\n\n    con = sqlite3.connect(db)\n    row = con.execute(\n        \"SELECT batch_id FROM anchor_batch WHERE anchor_status = 'PENDING' ORDER BY batch_id ASC LIMIT 1\"\n    ).fetchone()\n    if row:\n        batch_id = row[0]\n        tx_hashes = [\n            r[0]\n            for r in con.execute(\n                \"SELECT tx_hash FROM anchor_batch_items WHERE batch_id = ? ORDER BY leaf_index ASC\",\n                (batch_id,),\n            ).fetchall()\n        ]\n        con.close()\n    else:\n        con.close()\n        claimed = ol.claim_anchor_batch()\n        if not claimed:\n            print(\"[anchor-flush] nothing due\")\n            return 0\n        tx_hashes = [item[\"tx_hash\"] for item in claimed]\n        con = sqlite3.connect(db)\n        batch_id = con.execute(\n            \"SELECT batch_id FROM anchor_batch_items WHERE tx_hash = ? ORDER BY batch_id DESC LIMIT 1\",\n            (tx_hashes[0],),\n        ).fetchone()[0]\n        con.close()\n\n    merkle_root = ol.merkle_root_hex(tx_hashes)\n    print(f\"[anchor-flush] batch_id={batch_id} count={len(tx_hashes)} root={merkle_root}\")\n\n    try:\n        anchor = bsv_anchor.BsvTestnetAnchor()\n        res = anchor.anchor_merkle_root(merkle_root)\n        txid = res.get(\"txid\") if isinstance(res, dict) else str(res)\n        if not txid:\n            raise RuntimeError(f\"anchor_merkle_root returned empty txid: {res!r}\")\n        ol.finalize_batch(batch_id, txid, \"ANCHORED\", None)\n        print(f\"[anchor-flush] ANCHORED batch_id={batch_id} txid={txid}\")\n        return 0\n    except Exception as exc:\n        ol.finalize_batch(batch_id, None, \"FAILED\", str(exc))\n        print(f\"[anchor-flush] FAILED batch_id={batch_id}: {exc}\", file=sys.stderr)\n        return 1\n\n\nif __name__ == \"__main__\":\n    raise SystemExit(main())\n", "file": "scripts/flush_anchor_batch.py", "id": "hunk-2", "note": {"whyNow": "This is the initial creation of the flush_anchor_batch script. It didn't exist before; the entire 63-line file is new. The script is needed to provide a standalone, schedulable entry point for flushing pending anchor batches through the BSV testnet pipeline.", "beforeProse": "No file existed at this path. The ownership ledger and BSV anchor modules were available as libraries, but there was no dedicated script to drive the \"flush one pending batch\" workflow end-to-end.", "afterProse": "The script now exists as a complete, self-contained CLI tool. It reads the database path from the CC_LEDGER_DB environment variable (defaulting to /var/lib/contextcut/ownership_ledger.db), sets CC_ANCHOR_MODE to 'batch', then follows a two-path discovery strategy: first try a direct SQL query for a PENDING batch, and if none is found, fall back to the ownership_ledger's claim_anchor_batch() method. Once a batch is identified, it computes the Merkle root, anchors it on BSV testnet, and records the outcome (either the on-chain txid or the failure reason) back into the ledger via finalize_batch. The script exits with 0 on success or 1 on failure."}}], "briefing": "This hunk introduces the entire `scripts/flush_anchor_batch.py` file — a 63-line script whose purpose is to flush a single pending anchor batch through the BSV testnet anchoring pipeline. The script sits at the intersection of two subsystems: the ownership ledger (which tracks Merkle-tree leaves and batch state in SQLite) and the BSV anchoring client (which broadcasts a Merkle root on-chain). The design philosophy is \"one batch per invocation,\" making it suitable for cron-driven or queue-driven scheduling where each run advances the pipeline by exactly one batch.\n\nThe control flow has two distinct paths for discovering which batch to process. The first path queries the local SQLite database directly for a batch whose status is still 'PENDING', ordered by batch_id ascending to maintain FIFO ordering. The second path — reached only when no pending batch exists locally — delegates to `ownership_ledger.claim_anchor_batch()`, which presumably performs a more sophisticated claim (possibly involving distributed locking or cross-node coordination). If the claim returns nothing, the script exits cleanly with a \"nothing due\" message. When a claim succeeds, the script must reverse-look-up the batch_id from the returned tx_hashes, which is why a second SQLite connection is opened.\n\nOnce the batch is identified, the script computes the Merkle root via `ol.merkle_root_hex`, then attempts to anchor it on BSV testnet through `bsv_anchor.BsvTestnetAnchor`. The try/except block ensures that any anchoring failure — network error, empty txid, or unexpected response — is recorded in the ledger with a 'FAILED' status and the exception message, rather than being silently lost. The script returns 0 on success and 1 on failure, following standard CLI exit-code conventions.", "srQuizzes": [{"id": "contextcut-verify-anchor-v2-flush-02_f2_b1-q1", "afterStepId": "hunk-2", "spiralFrom": "", "q": "Why does the script open a second SQLite connection in the else-branch (after claim_anchor_batch succeeds)?", "options": ["Because the first connection was already closed, and it needs to look up the batch_id from the claimed tx_hashes", "Because SQLite doesn't support multiple threads", "Because the first connection was used for a read-only query and the second is needed for a write", "Because claim_anchor_batch requires a separate connection passed as an argument"], "answer": 0, "explain": "The first connection is explicitly closed (con.close()) before entering the else-branch. After claim_anchor_batch returns tx_hashes, the script needs to reverse-look-up the batch_id from the first tx_hash, so it opens a fresh connection to run that query.", "ref": "hunk-2"}, {"id": "contextcut-verify-anchor-v2-flush-02_f2_b1-q2", "afterStepId": "hunk-2", "spiralFrom": "", "q": "What is the significance of ORDER BY batch_id ASC in the initial PENDING query?", "options": ["It ensures the most recent batch is processed first", "It ensures FIFO ordering so the oldest pending batch is processed first", "It has no effect since there's only ever one pending batch", "It sorts by creation timestamp rather than batch_id"], "answer": 1, "explain": "ORDER BY batch_id ASC combined with LIMIT 1 selects the batch with the lowest (oldest) batch_id among PENDING rows, enforcing a first-in-first-out processing order across successive script invocations.", "ref": "hunk-2"}, {"id": "contextcut-verify-anchor-v2-flush-02_f2_b1-q3", "afterStepId": "hunk-2", "spiralFrom": "", "q": "In the try/except block, what happens if anchor_merkle_root returns a dict with an empty 'txid' value?", "options": ["The script silently succeeds", "A RuntimeError is raised, caught by the except block, and the batch is finalized as FAILED", "The script retries the anchoring automatically", "The script falls through to the claim_anchor_batch path"], "answer": 1, "explain": "The line `if not txid: raise RuntimeError(...)` triggers when txid is empty or None. This exception is caught by the except block, which calls finalize_batch with status 'FAILED' and the error message, then returns exit code 1.", "ref": "hunk-2"}]}, {"file": "tests/test_verify_anchor_v2.py", "hunks": [{"hunkHeader": "@@ -0,0 +1,83 @@", "diff": "@@ -0,0 +1,83 @@\n+from types import SimpleNamespace\n+from unittest.mock import patch\n+\n+import pytest\n+\n+import bsv_anchor\n+\n+\n+ROOT_HEX = \"e1c56320f0cc487e882169a46c2147aa7d9abaa384557b74c110976ab3348270\"\n+OTHER_ROOT_HEX = \"00\" * 32\n+\n+\n+def _v2_script_hex(root_hex: str = ROOT_HEX, with_trailing_op: bool = False) -> str:\n+    prefix_hex = (\n+        bsv_anchor.PROTOCOL_PREFIX\n+        + b\"\\x00\"\n+        + bsv_anchor.PROTOCOL_VERSION_V2\n+        + b\"\\x00\"\n+    ).hex()\n+    tail = \"6a\" if with_trailing_op else \"\"\n+    return f\"006a2c{prefix_hex}{root_hex.lower()}{tail}\"\n+\n+\n+def _mock_response(payload: dict, status_code: int = 200):\n+    def _raise():\n+        if status_code >= 400:\n+            raise RuntimeError(f\"HTTP {status_code}\")\n+\n+    return SimpleNamespace(\n+        status_code=status_code,\n+        raise_for_status=_raise,\n+        json=lambda: payload,\n+    )\n+\n+\n+@pytest.fixture\n+def anchor(monkeypatch: pytest.MonkeyPatch) -> bsv_anchor.BsvTestnetAnchor:\n+    monkeypatch.setattr(bsv_anchor.BsvTestnetAnchor, \"__init__\", lambda self: None)\n+    inst = bsv_anchor.BsvTestnetAnchor()\n+    inst._base_url = \"https://api.whatsonchain.com/v1/bsv/test\"\n+    return inst\n+\n+def test_verify_anchor_v2_script_pub_keys_match_and_mismatch(anchor: bsv_anchor.BsvTestnetAnchor):\n+    payload = {\n+        \"txid\": \"f6a534ae9e2959cb0f511726305722cf8cb2303bcb917677555b10923a479aef\",\n+        \"scriptPubKeys\": [\n+            {\"scriptHex\": _v2_script_hex(ROOT_HEX).upper()},\n+            {\"scriptHex\": \"76a91435f94b3bf42d1b5169ae389283d87ed4b6c474fb88ac\"},\n+        ],\n+    }\n+\n+    with patch(\"bsv_anchor.requests.get\", return_value=_mock_response(payload)):\n+        assert anchor.verify_anchor_v2(payload[\"txid\"]) is True\n+        assert anchor.verify_anchor_v2(payload[\"txid\"], ROOT_HEX.upper()) is True\n+        assert anchor.verify_anchor_v2(payload[\"txid\"], OTHER_ROOT_HEX) is False\n+\n+\n+def test_verify_anchor_v2_vout_hex_match_and_mismatch(anchor: bsv_anchor.BsvTestnetAnchor):\n+    payload = {\n+        \"txid\": \"f6a534ae9e2959cb0f511726305722cf8cb2303bcb917677555b10923a479aef\",\n+        \"vout\": [\n+            {\"scriptPubKey\": {\"hex\": _v2_script_hex(ROOT_HEX, with_trailing_op=True)}},\n+            {\"scriptPubKey\": {\"hex\": \"76a91435f94b3bf42d1b5169ae389283d87ed4b6c474fb88ac\"}},\n+        ],\n+    }\n+\n+    with patch(\"bsv_anchor.requests.get\", return_value=_mock_response(payload)):\n+        assert anchor.verify_anchor_v2(payload[\"txid\"]) is True\n+        assert anchor.verify_anchor_v2(payload[\"txid\"], f\"  {ROOT_HEX}  \") is True\n+        assert anchor.verify_anchor_v2(payload[\"txid\"], OTHER_ROOT_HEX) is False\n+\n+\n+def test_verify_anchor_v2_rejects_missing_prefix_or_http_error(anchor: bsv_anchor.BsvTestnetAnchor):\n+    non_v2_payload = {\n+        \"vout\": [{\"scriptPubKey\": {\"hex\": f\"006a20{ROOT_HEX}\"}}],\n+    }\n+\n+    with patch(\"bsv_anchor.requests.get\", return_value=_mock_response(non_v2_payload)):\n+        assert anchor.verify_anchor_v2(\"deadbeef\") is False\n+        assert anchor.verify_anchor_v2(\"deadbeef\", ROOT_HEX) is False\n+\n+    with patch(\"bsv_anchor.requests.get\", return_value=_mock_response({}, status_code=404)):\n+        assert anchor.verify_anchor_v2(\"deadbeef\", ROOT_HEX) is False", "clean": "from types import SimpleNamespace\nfrom unittest.mock import patch\n\nimport pytest\n\nimport bsv_anchor\n\n\nROOT_HEX = \"e1c56320f0cc487e882169a46c2147aa7d9abaa384557b74c110976ab3348270\"\nOTHER_ROOT_HEX = \"00\" * 32\n\n\ndef _v2_script_hex(root_hex: str = ROOT_HEX, with_trailing_op: bool = False) -> str:\n    prefix_hex = (\n        bsv_anchor.PROTOCOL_PREFIX\n        + b\"\\x00\"\n        + bsv_anchor.PROTOCOL_VERSION_V2\n        + b\"\\x00\"\n    ).hex()\n    tail = \"6a\" if with_trailing_op else \"\"\n    return f\"006a2c{prefix_hex}{root_hex.lower()}{tail}\"\n\n\ndef _mock_response(payload: dict, status_code: int = 200):\n    def _raise():\n        if status_code >= 400:\n            raise RuntimeError(f\"HTTP {status_code}\")\n\n    return SimpleNamespace(\n        status_code=status_code,\n        raise_for_status=_raise,\n        json=lambda: payload,\n    )\n\n\n@pytest.fixture\ndef anchor(monkeypatch: pytest.MonkeyPatch) -> bsv_anchor.BsvTestnetAnchor:\n    monkeypatch.setattr(bsv_anchor.BsvTestnetAnchor, \"__init__\", lambda self: None)\n    inst = bsv_anchor.BsvTestnetAnchor()\n    inst._base_url = \"https://api.whatsonchain.com/v1/bsv/test\"\n    return inst\n\ndef test_verify_anchor_v2_script_pub_keys_match_and_mismatch(anchor: bsv_anchor.BsvTestnetAnchor):\n    payload = {\n        \"txid\": \"f6a534ae9e2959cb0f511726305722cf8cb2303bcb917677555b10923a479aef\",\n        \"scriptPubKeys\": [\n            {\"scriptHex\": _v2_script_hex(ROOT_HEX).upper()},\n            {\"scriptHex\": \"76a91435f94b3bf42d1b5169ae389283d87ed4b6c474fb88ac\"},\n        ],\n    }\n\n    with patch(\"bsv_anchor.requests.get\", return_value=_mock_response(payload)):\n        assert anchor.verify_anchor_v2(payload[\"txid\"]) is True\n        assert anchor.verify_anchor_v2(payload[\"txid\"], ROOT_HEX.upper()) is True\n        assert anchor.verify_anchor_v2(payload[\"txid\"], OTHER_ROOT_HEX) is False\n\n\ndef test_verify_anchor_v2_vout_hex_match_and_mismatch(anchor: bsv_anchor.BsvTestnetAnchor):\n    payload = {\n        \"txid\": \"f6a534ae9e2959cb0f511726305722cf8cb2303bcb917677555b10923a479aef\",\n        \"vout\": [\n            {\"scriptPubKey\": {\"hex\": _v2_script_hex(ROOT_HEX, with_trailing_op=True)}},\n            {\"scriptPubKey\": {\"hex\": \"76a91435f94b3bf42d1b5169ae389283d87ed4b6c474fb88ac\"}},\n        ],\n    }\n\n    with patch(\"bsv_anchor.requests.get\", return_value=_mock_response(payload)):\n        assert anchor.verify_anchor_v2(payload[\"txid\"]) is True\n        assert anchor.verify_anchor_v2(payload[\"txid\"], f\"  {ROOT_HEX}  \") is True\n        assert anchor.verify_anchor_v2(payload[\"txid\"], OTHER_ROOT_HEX) is False\n\n\ndef test_verify_anchor_v2_rejects_missing_prefix_or_http_error(anchor: bsv_anchor.BsvTestnetAnchor):\n    non_v2_payload = {\n        \"vout\": [{\"scriptPubKey\": {\"hex\": f\"006a20{ROOT_HEX}\"}}],\n    }\n\n    with patch(\"bsv_anchor.requests.get\", return_value=_mock_response(non_v2_payload)):\n        assert anchor.verify_anchor_v2(\"deadbeef\") is False\n        assert anchor.verify_anchor_v2(\"deadbeef\", ROOT_HEX) is False\n\n    with patch(\"bsv_anchor.requests.get\", return_value=_mock_response({}, status_code=404)):\n        assert anchor.verify_anchor_v2(\"deadbeef\", ROOT_HEX) is False", "file": "tests/test_verify_anchor_v2.py", "id": "hunk-3", "note": {"whyNow": "This is the initial test file for the v2 anchor verification feature, added to cover the new `verify_anchor_v2` method.", "beforeProse": "No tests existed for the v2 anchor verification path. The `verify_anchor_v2` method on `BsvTestnetAnchor` was either untested or only covered indirectly.", "afterProse": "A comprehensive test module is introduced with two test functions: `test_verify_anchor_v2_script_pub_keys_match_and_mismatch` exercises the `scriptPubKeys` response shape, and `test_verify_anchor_v2_vout_hex_match_and_mismatch` exercises the `vout` response shape. Both confirm correct boolean outcomes for matching and non-matching root hashes."}}], "briefing": "This hunk introduces the complete test suite for the `verify_anchor_v2` method on `BsvTestnetAnchor`. The tests exercise two distinct API response shapes — one where the transaction output scripts are returned under a `scriptPubKeys` array (each entry having a `scriptHex` field), and another where they arrive under a `vout` array (each entry having a nested `scriptPubKey.hex` field). Both shapes must be handled correctly by the verification logic, and the tests confirm that a matching root hex yields `True` while a mismatched root hex yields `False`.\n\nThe test infrastructure relies on a helper function `_v2_script_hex` that assembles a valid v2 anchor script in hex form, and a `_mock_response` factory that simulates an HTTP response object without hitting the network. A `pytest.fixture` named `anchor` patches out the constructor so tests can focus purely on verification logic. The `unittest.mock.patch` context manager intercepts `requests.get` to return the mock payload, keeping the tests deterministic and fast.\n\nTogether, these tests provide confidence that the v2 anchor verification correctly parses both common Whatsonchain API response formats, performs the expected script-hex comparison against a known root hash, and returns the appropriate boolean result.", "srQuizzes": [{"id": "contextcut-verify-anchor-v2-flush-02_f3_b1-q1", "afterStepId": "hunk-3", "spiralFrom": "", "q": "Why does the test file define two separate test functions for verify_anchor_v2 rather than a single parametrized test?", "options": ["Because the two tests use different mock response structures (scriptPubKeys vs vout) that exercise distinct parsing branches in the implementation", "Because pytest does not support parametrize for async tests", "Because the first test was written later and the author forgot to merge them", "Because the two tests use different root hex values"], "answer": 0, "explain": "The two tests target different Whatsonchain API response shapes — one uses a top-level `scriptPubKeys` array with `scriptHex` fields, the other uses a `vout` array with nested `scriptPubKey.hex`. These represent distinct code paths in the verification logic, so they are tested separately for clarity.", "ref": "hunk-3"}, {"id": "contextcut-verify-anchor-v2-flush-02_f3_b1-q2", "afterStepId": "hunk-3", "spiralFrom": "", "q": "What is the purpose of the `_v2_script_hex` helper function in the test file?", "options": ["It generates a random transaction ID for testing", "It constructs a valid v2 anchor script in hex format, optionally appending a trailing OP_RETURN byte", "It converts a hex string to bytes for comparison", "It mocks the Whatsonchain API response"], "answer": 1, "explain": "The `_v2_script_hex` function assembles the protocol prefix, version bytes, and root hash into a complete script hex string, with an optional trailing `6a` (OP_RETURN) byte controlled by the `with_trailing_op` parameter.", "ref": "hunk-3"}, {"id": "contextcut-verify-anchor-v2-flush-02_f3_b1-q3", "afterStepId": "hunk-3", "spiralFrom": "", "q": "How does the `anchor` fixture avoid making real network calls during testing?", "options": ["It uses a local test server", "It patches `requests.get` inside each test via `unittest.mock.patch` and patches out `__init__` so no real initialization occurs", "It sets an environment variable to disable networking", "It uses pytest-asyncio to mock the event loop"], "answer": 1, "explain": "The fixture monkeypatches `__init__` to a no-op and each test wraps its assertions in a `patch(\"bsv_anchor.requests.get\", ...)` context manager, ensuring no real HTTP requests are made.", "ref": "hunk-3"}]}], "finalQuiz": [{"q": "In the updated verify_anchor_v2 method, what additional check is performed when expected_root_hex is provided, beyond finding the protocol prefix needle in the script hex?", "options": ["It verifies the expected root hex appears at the end of the script hex, allowing at most one trailing byte (a single hex character) after it.", "It verifies the expected root hex appears anywhere in the script hex, regardless of position.", "It verifies the expected root hex is the very first element in the script hex.", "It verifies the expected root hex appears exactly twice in the script hex."], "answer": 0, "explain": "The code uses `hex_script.rfind(expected)` to locate the expected root, then checks that `len(hex_script) - (idx + len(expected))` is 0 or 2. This means the expected root must be at the tail of the script hex, with at most one trailing hex character (e.g., a trailing OP code like '6a'). A simple substring match anywhere would not suffice.", "ref": "bsv_anchor.py hunk-1: idx = hex_script.rfind(expected); if idx != -1 and len(hex_script) - (idx + len(expected)) in (0, 2): return True"}, {"q": "In the flush_anchor_batch.py script, what happens when no row with anchor_status = 'PENDING' is found in the anchor_batch table?", "options": ["The script exits with return code 1 and prints an error to stderr.", "The script falls through to call ol.claim_anchor_batch() to attempt claiming a new batch from the ownership ledger.", "The script creates a new empty batch and inserts it into the database.", "The script prints 'nothing due' and returns 0 immediately."], "answer": 1, "explain": "When the initial SQL query for a PENDING batch returns no row, the script enters the `else` branch which calls `ol.claim_anchor_batch()`. Only if that also returns nothing does it print 'nothing due' and return 0. The claim step is the primary fallback path.", "ref": "scripts/flush_anchor_batch.py hunk-2: else: con.close(); claimed = ol.claim_anchor_batch(); if not claimed: print('[anchor-flush] nothing due'); return 0"}, {"q": "In the test_verify_anchor_v2_vout_hex_match_and_mismatch test, why is the expected_root_hex passed with surrounding whitespace (e.g., f'  {ROOT_HEX}  ')?", "options": ["To verify that the method raises an error when whitespace is present in the input.", "To verify that the method strips whitespace from expected_root_hex before performing the comparison.", "To verify that the method performs a case-insensitive comparison only.", "To verify that the method handles None gracefully when whitespace is present."], "answer": 1, "explain": "The test passes `f'  {ROOT_HEX}  '` (with leading and trailing spaces) and asserts the result is True. This exercises the `.strip()` call in the implementation: `expected = expected_root_hex.lower().strip() if expected_root_hex else None`. The test confirms whitespace tolerance in the expected root input.", "ref": "tests/test_verify_anchor_v2.py hunk-3: assert anchor.verify_anchor_v2(payload['txid'], f'  {ROOT_HEX}  ') is True"}, {"q": "In the updated verify_anchor_v2, how does the method handle the two different API response shapes for script public keys?", "options": ["It only supports the 'scriptPubKeys' key and raises an error if 'vout' is present.", "It first tries to extract script hexes from 'scriptPubKeys' (as dicts with 'scriptHex'), and if that list is empty, falls back to extracting from 'vout' (as dicts with nested 'scriptPubKey' containing 'hex').", "It merges both 'scriptPubKeys' and 'vout' into a single list before checking.", "It checks 'vout' first and falls back to 'scriptPubKeys' only if 'vout' is empty."], "answer": 1, "explain": "The implementation first iterates over `body.get('scriptPubKeys')` looking for dicts with a 'scriptHex' key. If `script_hexes` is still empty after that loop, it then iterates over `body.get('vout')` looking for nested `scriptPubKey` dicts with a 'hex' key. The two shapes are handled sequentially with a fallback, not merged.", "ref": "bsv_anchor.py hunk-1: if not script_hexes: for out in body.get('vout') or []: spk = out.get('scriptPubKey') ..."}, {"q": "In the flush_anchor_batch.py script, what is the purpose of the `ol.finalize_batch` call inside the except block?", "options": ["It marks the batch as 'PENDING' again so it can be retried later.", "It records the failure by setting the batch status to 'FAILED' and storing the exception message, ensuring the batch is not left in an indeterminate state.", "It deletes the batch from the database entirely.", "It logs the error to a file but does not change the database status."], "answer": 1, "explain": "The except block calls `ol.finalize_batch(batch_id, None, 'FAILED', str(exc))`, which transitions the batch to a terminal 'FAILED' state with the error message recorded. This ensures the batch is never left in a limbo state — it either succeeds (ANCHORED) or fails definitively (FAILED).", "ref": "scripts/flush_anchor_batch.py hunk-2: except Exception as exc: ol.finalize_batch(batch_id, None, 'FAILED', str(exc))"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::contextcut-verify-anchor-v2-flush';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+const sidebarEl = document.getElementById('sidebar');
+const hudHideBtn = document.getElementById('hudHideBtn');
+const hudShowBtn = document.getElementById('hudShowBtn');
+
+function setSidebarHidden(hidden) {
+  sidebarEl.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('sidebar-collapsed', hidden);
+
+  // Re-measure the 3D viewport when the stage width changes
+  if (threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+
+hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
+hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
+
+// --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
+const backTutorialsBtn = document.getElementById('backTutorialsBtn');
+if (backTutorialsBtn) {
+  try {
+    const backParam = new URLSearchParams(window.location.search).get('back');
+    if (backParam) {
+      const u = new URL(backParam);
+      if (u.protocol === 'https:' && u.hostname === 'stevokeano.github.io') {
+        backTutorialsBtn.href = u.href;
+      }
+    }
+  } catch (_) {}
+  backTutorialsBtn.addEventListener('click', (e) => {
+    if (backTutorialsBtn.getAttribute('href') !== 'tutorials.html') return;
+    try {
+      if (document.referrer && new URL(document.referrer).href !== window.location.href && window.history.length > 1) {
+        e.preventDefault();
+        window.history.back();
+      }
+    } catch (_) {}
+  });
+}
+
+// --- 3D viewport hide/show toggle ---
+const threeToggleBtn = document.getElementById('threeToggleBtn');
+let threeHidden = true;
+function setThreeHidden(hidden) {
+  threeHidden = hidden;
+  if (threeHost) threeHost.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('three-collapsed', hidden);
+  if (threeToggleBtn) {
+    threeToggleBtn.textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    threeToggleBtn.setAttribute('aria-pressed', String(!hidden));
+  }
+  if (!hidden && threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+if (threeToggleBtn) threeToggleBtn.addEventListener('click', () => setThreeHidden(!threeHidden));
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { ...prev, box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function _fmtSrTs(ms) {
+  try { return new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch (_) { return String(ms); }
+}
+function saveSrAnswer(card, idx) {
+  const prev = srState[card.id] || { box: 0, reps: 0 };
+  srState[card.id] = { ...prev, lastAnswer: idx, answeredAt: Date.now() };
+  saveSr();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const _savedSr = srState[card.id] || {};
+  if (_savedSr.answeredAt) { el.title = `Answered: ${_fmtSrTs(_savedSr.answeredAt)}`; }
+  el.addEventListener('click', (ev) => {
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const idx = btns.indexOf(ev.target.closest('button'));
+    if (idx < 0 || idx >= (card.options || []).length) return;
+    saveSrAnswer(card, idx);
+    const tsLabel = `Answered: ${_fmtSrTs(srState[card.id].answeredAt)}`;
+    el.title = tsLabel;
+    btns.forEach((b, bi) => {
+      b.classList.toggle('quiz-answered-saved', bi === idx);
+      if (bi === idx) b.title = tsLabel; else b.removeAttribute('title');
+    });
+  }, true);
+  setTimeout(() => {
+    const s = srState[card.id];
+    if (!s || s.lastAnswer == null) return;
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const b = btns[s.lastAnswer];
+    if (b) {
+      b.classList.add('quiz-answered-saved');
+      if (s.answeredAt) b.title = `Answered: ${_fmtSrTs(s.answeredAt)}`;
+    }
+  }, 0);
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || '080b238';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      // HUD removed: Architecture Overview (H = sum h_i)
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); if (trayToggleBtn) trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+if (trayToggleBtn) trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+setThreeHidden(true);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>

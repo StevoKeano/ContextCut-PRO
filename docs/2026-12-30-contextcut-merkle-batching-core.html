@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ContextCut-PRO Vault: Merkle-Root Batching &amp; Verifier</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { width:100%; max-width:none; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; width:100%; max-width:none; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { width:100%; max-width:none; margin:0; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; width:100%; max-width:none; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { width:100%; max-width:none; margin:0; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+  #sidebar.is-collapsed { display:none !important; }
+  body.sidebar-collapsed #app { grid-template-columns:1fr !important; }
+  #threeHost.is-collapsed { display:none !important; }
+  body.three-collapsed #proseTray { flex:1 1 auto !important; max-height:none !important; height:100% !important; border-top:none !important; }
+  #threeToggleBtn {
+    position:fixed;
+    top:10px;
+    right:12px;
+    z-index:9999;
+  }
+  #hudShowBtn {
+    display:none;
+    position:fixed;
+    top:10px;
+    left:10px;
+    z-index:9999;
+  }
+  body.sidebar-collapsed #hudShowBtn { display:inline-block; }
+  .side-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .side-head h1 { margin:0; flex:1 1 auto; min-width:0; }
+  #hudHideBtn { flex:0 0 auto; white-space:nowrap; }
+
+.quiz-answered-saved {
+  outline: 2px solid #4ade80;
+  outline-offset: 1px;
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- right after <div id="app"> (outside #sidebar) -->
+  <button id="hudShowBtn" type="button" class="pill-btn" title="Show side panel">Show &gt;&gt;&gt;</button>
+  <button id="threeToggleBtn" type="button" class="pill-btn" title="Toggle 3D view" aria-pressed="false">Show 3D</button>
+  <aside id="sidebar">
+    <div>
+      <div class="side-head">
+      <h1>ContextCut-PRO Vault: Merkle-Root Batching &amp; Verifier</h1>
+      <button id="hudHideBtn" type="button" class="pill-btn" title="Hide side panel">Hide &lt;&lt;&lt;</button>
+    </div>
+      <div class="sub">ownership_ledger batching, BSV v2 anchor hooks &amp; --merkle receipt checks</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" id="backTutorialsBtn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+      <!-- inside #sidebar button row -->
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "3c42a4b", "overview": {"backgroundProse": "Phase 1 of the CC-VAULT system anchored individual receipt commitments directly to BSV testnet via OP_RETURN transactions. Phase 2 introduces a Merkle-root batching layer so that multiple receipt commitments can be collapsed into a single on-chain anchor, reducing transaction fees and throughput pressure. The diff spans four files: bsv_anchor.py gains a v2-tagged preimage builder and a new anchor_merkle_root method; ownership_ledger.py gains the full Merkle tree construction (leaf hashing, root computation, inclusion proofs) plus a SQLite-backed batch lifecycle (claim, finalize, retry, reclaim); scripts/verify_receipt.py gains a standalone Merkle proof verifier and v2 preimage check; tile_gate.py threads the batch and merkle_proof fields into the receipt dict.", "intuitionProse": "The core idea is a standard binary Merkle tree with duplicate-last-leaf padding. Each leaf is domain-tagged with 'cc-node-v1\\x00' before hashing, preventing cross-protocol collision. The tree is built bottom-up: pairs are hashed together until one root remains. Inclusion proofs are the sibling path from leaf to root, encoded as an ordered list of {pos, hash} steps. On-chain, the root is embedded in a v2-tagged OP_RETURN preimage (CC_VAULT\\x00v2\\x00<32-byte root>), distinguishable from the v1 single-commitment preimage. The batch lifecycle in SQLite uses a lease-based claim mechanism: a worker atomically claims unanchored transactions into a batch, computes the tree, and broadcasts. If the broadcast fails, the batch is marked FAILED with an incremented retry_count; on the next claim cycle, expired-lease failed batches are reclaimed and their items re-queued, up to a configurable maximum retry count. The verifier script can independently recompute the root from a leaf and proof, confirming inclusion without access to the full leaf set.", "alternatives": [{"name": "Standard RFC 6962 (Certificate Transparency) padding with zero-hash for odd nodes", "whyNot": "Duplicate-last-leaf padding is simpler and avoids introducing a domain-specific zero-hash constant. It also guarantees the tree is always a perfect binary tree after padding, which simplifies proof length reasoning."}, {"name": "Sparse Merkle tree (SMT) with incremental updates", "whyNot": "SMTs allow O(log n) insertion but add significant complexity (positions, empty siblings, commitment schemes). The batch sizes here are small (default 16), so the full-tree rebuild cost is negligible and the simpler duplicate-last-leaf scheme is easier to audit."}, {"name": "Merkle mountain range (incremental, no proof path)", "whyNot": "MMRs are great for append-only logs but don't produce compact inclusion proofs for arbitrary leaves. The system needs per-receipt proofs for the verifier, which the binary tree provides directly."}], "edgeCases": {"empty_leaf_list_raises": {"title": "merkle_root() raises on empty input", "short": "merkle_root([]) raises ValueError", "invariant": "A Merkle tree must have at least one leaf to produce a root.", "prose": "The merkle_root function explicitly raises ValueError when given an empty list. This is correct because there is no canonical root for an empty tree. However, callers must ensure they never pass an empty list. In claim_anchor_batch, if the candidate query returns rows but the INSERT OR IGNORE into anchor_batch_items silently drops duplicates (due to the UNIQUE constraint on tx_hash), the claimed list could theoretically be shorter than expected. The code does not guard against a zero-length claimed list after the insert loop, though in practice the candidate query and insert are consistent."}, "single_leaf_tree_proof_is_empty": {"title": "Single-leaf tree produces an empty proof", "short": "merkle_proof([hash], 0) returns []", "invariant": "When there is only one leaf, the root equals the leaf hash, so no siblings are needed.", "prose": "For a single-element leaf list, merkle_proof returns an empty list because the while loop condition (len(level) > 1) is immediately false. The verifier's verify_merkle_proof in scripts/verify_receipt.py rejects empty proof lists with 'merkle_proof must be a non-empty sibling list'. This means a single-leaf batch receipt will fail verification in the script even though the proof is mathematically correct. This is a real inconsistency between the ledger-side proof generation and the script-side validation."}, "group_concat_comma_injection": {"title": "GROUP_CONCAT delimiter collision in get_batch_proof", "short": "tx_hashes containing commas would break CSV splitting", "invariant": "The GROUP_CONCAT(',', ...) result must be split back into the original ordered list without ambiguity.", "prose": "get_batch_proof uses GROUP_CONCAT(t.tx_hash, ',') to reconstruct the ordered leaf list for root recomputation. If any tx_hash contained a comma (unlikely for hex strings, but possible if the column is ever populated from a non-standard source), the split(',') would produce incorrect fragments. Since tx_hash values are always 64-character hex strings in practice, this is safe under current usage, but the invariant is implicit rather than enforced."}, "retry_count_never_reset_on_success": {"title": "retry_count is never decremented on successful anchor", "short": "A tx that fails twice then succeeds still has retry_count=2", "invariant": "retry_count should reflect the number of failed attempts, not reset after success.", "prose": "In finalize_batch, when anchor_status is 'ANCHORED', the retry_count on the batch row is not reset. The ownership_tx retry_count is also not cleared. This is arguably correct (it preserves history), but if the reclaim query uses MAX(b.retry_count) to decide reclaimability, a previously-failed-then-succeeded batch's retry count persists. Since the batch is now ANCHORED, it won't be reclaimed, so this is benign. However, if the same tx_hash were somehow re-queued (e.g., after a DB restore), the stale retry_count could cause it to be immediately considered exhausted."}, "lease_expires_during_proof_computation": {"title": "Lease can expire while proofs are being computed", "short": "A slow proof computation could outlive the lease", "invariant": "The lease must still be valid when finalize_batch is called, or another worker may reclaim the items.", "prose": "claim_anchor_batch sets lease_expires_at = now + lease_seconds at claim time, then computes all Merkle proofs in a loop before returning. If the caller is slow to broadcast (or crashes after claim but before finalize), the lease may expire. A subsequent claim_anchor_batch call would then reclaim the items. This is by design — the lease is a soft lock — but it means the first worker's work is wasted. The system handles this correctly by allowing re-claim, but the caller should be aware that the lease window must accommodate the full broadcast latency."}}, "srQuizzes": [{"id": "ov-contextcut-merkle-batching-core-q1", "q": "In the merkle_root function, when a level has an odd number of nodes, how is the tree padded to ensure pairwise hashing?", "options": ["A domain-specific zero hash (e.g., sha256(b'\\x00')) is appended.", "The last leaf in the current level is duplicated (level.append(level[-1])).", "The first leaf is prepended to fill the gap.", "The level is truncated by dropping the last element."], "answer": 1, "explain": "The code uses duplicate-last-leaf padding: 'if len(level) % 2 == 1: level.append(level[-1])'. This is decision D2 from the locked design. It ensures the level has an even length for pairwise hashing without introducing a separate zero-hash constant.", "ref": "ownership_ledger.py, merkle_root function"}, {"id": "ov-contextcut-merkle-batching-core-q2", "q": "What domain tag is prepended to the raw transaction hash before SHA-256 hashing to produce a Merkle leaf?", "options": ["CC_VAULT\\x00v1\\x00", "bsv-testnet\\x00", "cc-node-v1\\x00", "CC_VAULT\\x00v2\\x00"], "answer": 2, "explain": "The _leaf_hash function in ownership_ledger.py computes sha256(NODE_VERSION.encode() + b'\\x00' + bytes.fromhex(tx_hash)), where NODE_VERSION = 'cc-node-v1'. The v2 prefix (CC_VAULT\\x00v2\\x00) is used for the on-chain OP_RETURN preimage, not the leaf hash.", "ref": "ownership_ledger.py, _leaf_hash function; scripts/verify_receipt.py, NODE_DOMAIN constant"}]}, "edgeSrQuizzes": [{"id": "edge-contextcut-merkle-batching-core-q1", "q": "A batch contains exactly one transaction. The ledger-side merkle_proof() returns an empty list []. The verifier script's verify_merkle_proof() rejects this with 'merkle_proof must be a non-empty sibling list'. What is the practical consequence?", "options": ["The verifier crashes with an unhandled exception.", "The single-leaf receipt fails script-side verification despite the proof being mathematically valid.", "The verifier automatically synthesizes a dummy sibling to work around the empty proof.", "The ledger-side code rejects single-leaf batches before they reach the verifier."], "answer": 1, "explain": "The ledger correctly produces an empty proof for a single-leaf tree (root = leaf hash, no siblings needed). But the verifier script's verify_merkle_proof requires a non-empty list, so it reports an error. This is an inconsistency: the proof is valid but the verifier rejects it. The fix would be to allow empty proofs in the verifier when the leaf hash equals the expected root.", "ref": "ownership_ledger.py merkle_proof(); scripts/verify_receipt.py verify_merkle_proof()"}], "files": [{"file": "bsv_anchor.py", "hunks": [{"hunkHeader": "@@ -35,6 +35,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import (", "diff": "@@ -35,6 +35,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import (\n \n PROTOCOL_PREFIX = b\"CC_VAULT\"\n PROTOCOL_VERSION = b\"v1\"\n+PROTOCOL_VERSION_V2 = b\"v2\"\n DEFAULT_WOC_BASE_URL = \"https://api.whatsonchain.com/v1/bsv/test\"\n SIGHASH_ALL_FORKID = 0x41\n ", "clean": "\nPROTOCOL_PREFIX = b\"CC_VAULT\"\nPROTOCOL_VERSION = b\"v1\"\nPROTOCOL_VERSION_V2 = b\"v2\"\nDEFAULT_WOC_BASE_URL = \"https://api.whatsonchain.com/v1/bsv/test\"\nSIGHASH_ALL_FORKID = 0x41\n", "file": "bsv_anchor.py", "id": "hunk-1", "note": {"whyNow": "The new Merkle root anchoring feature requires a distinct protocol version tag to differentiate its on-chain data from the original single-hash anchoring. Declaring the constant early keeps it co-located with the existing v1 constant.", "beforeProse": "The module defines `PROTOCOL_VERSION = b\"v1\"` as the sole version tag used in OP_RETURN payloads.", "afterProse": "A second constant `PROTOCOL_VERSION_V2 = b\"v2\"` is added immediately after the v1 definition, establishing the version discriminator for the Phase 2 Merkle root payload format."}}, {"hunkHeader": "@@ -207,14 +208,11 @@ def _bip143_sighash(nversion: bytes, prev_txid: bytes, utxo_vout: int,", "diff": "@@ -207,14 +208,11 @@ def _bip143_sighash(nversion: bytes, prev_txid: bytes, utxo_vout: int,\n     return hashlib.sha256(hashlib.sha256(preimage).digest()).digest()\n \n \n-def build_anchor_tx(priv_int: int, tx_hash_hex: str,\n-                    fee_sat: int = 500,\n-                    utxo: dict | None = None) -> str:\n-    \"\"\"Build a raw testnet transaction: 1 P2PKH input with two outputs —\n-    an OP_FALSE OP_RETURN data output and a change output back to the funding\n-    address.  ``utxo`` is a WhatsOnChain unspent dict with ``tx_hash``/``tx_pos``\n-    /``value``; when omitted a deterministic placeholder UTXO is used.\n-    Returns the serialized hex.\"\"\"\n+def _build_anchor_tx_raw(priv_int: int, data_payload: bytes,\n+                          fee_sat: int = 500,\n+                          utxo: dict | None = None) -> str:\n+    \"\"\"Shared 1-input / 2-output builder: OP_FALSE OP_RETURN data output plus\n+    a change output back to the funding address.  Returns the serialized hex.\"\"\"\n     from_pub = _pubkey_compressed(priv_int)\n     from_addr = priv_int_to_address(priv_int)\n     pkh = _b58check_decode(from_addr)[1:]", "clean": "    return hashlib.sha256(hashlib.sha256(preimage).digest()).digest()\n\n\ndef _build_anchor_tx_raw(priv_int: int, data_payload: bytes,\n                          fee_sat: int = 500,\n                          utxo: dict | None = None) -> str:\n    \"\"\"Shared 1-input / 2-output builder: OP_FALSE OP_RETURN data output plus\n    a change output back to the funding address.  Returns the serialized hex.\"\"\"\n    from_pub = _pubkey_compressed(priv_int)\n    from_addr = priv_int_to_address(priv_int)\n    pkh = _b58check_decode(from_addr)[1:]", "file": "bsv_anchor.py", "id": "hunk-2", "note": {"whyNow": "To support multiple payload types without duplicating the transaction construction logic, the original monolithic `build_anchor_tx` is split: the transaction-building mechanics are extracted into a private helper that accepts a pre-assembled `data_payload` parameter.", "beforeProse": "`build_anchor_tx` is a single public function that both assembles the protocol-specific data bytes and constructs the full raw transaction (P2PKH input, OP_RETURN output, change output).", "afterProse": "The function is renamed to `_build_anchor_tx_raw` and its signature changes: the `tx_hash_hex` string parameter is replaced by a `data_payload: bytes` parameter. The docstring is updated to reflect that this is now a shared builder. The body's transaction construction logic remains unchanged."}}, {"hunkHeader": "@@ -233,9 +231,7 @@ def build_anchor_tx(priv_int: int, tx_hash_hex: str,", "diff": "@@ -233,9 +231,7 @@ def build_anchor_tx(priv_int: int, tx_hash_hex: str,\n     if change_value <= 0:\n         raise ValueError(\"insufficient funds: fee exceeds UTXO value\")\n \n-    data = PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION + b\"\\x00\" + \\\n-        bytes.fromhex(tx_hash_hex)\n-    op_return = b\"\\x00\\x6a\" + _varint(len(data)) + data\n+    op_return = b\"\\x00\\x6a\" + _varint(len(data_payload)) + data_payload\n     change_script = _p2pkh_script(pkh)\n \n     nversion = b\"\\x01\\x00\\x00\\x00\"", "clean": "    if change_value <= 0:\n        raise ValueError(\"insufficient funds: fee exceeds UTXO value\")\n\n    op_return = b\"\\x00\\x6a\" + _varint(len(data_payload)) + data_payload\n    change_script = _p2pkh_script(pkh)\n\n    nversion = b\"\\x01\\x00\\x00\\x00\"", "file": "bsv_anchor.py", "id": "hunk-3", "note": {"whyNow": "With the data payload now passed in as a parameter, the inline assembly of the OP_RETURN script no longer needs to hard-code the v1 protocol prefix and version bytes.", "beforeProse": "The OP_RETURN output is built by concatenating `PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION + b\"\\x00\" + bytes.fromhex(tx_hash_hex)` into a local `data` variable, then wrapping it in the OP_RETURN script.", "afterProse": "The OP_RETURN output is built directly from the `data_payload` parameter: `b\"\\x00\\x6a\" + _varint(len(data_payload)) + data_payload`. The intermediate `data` variable and the hard-coded protocol prefix/version are removed."}}, {"hunkHeader": "@@ -266,6 +262,32 @@ def build_anchor_tx(priv_int: int, tx_hash_hex: str,", "diff": "@@ -266,6 +262,32 @@ def build_anchor_tx(priv_int: int, tx_hash_hex: str,\n     return tx.hex()\n \n \n+def build_anchor_tx(priv_int: int, tx_hash_hex: str,\n+                    fee_sat: int = 500,\n+                    utxo: dict | None = None) -> str:\n+    \"\"\"Build a raw testnet transaction: 1 P2PKH input with two outputs —\n+    an OP_FALSE OP_RETURN data output and a change output back to the funding\n+    address.  ``utxo`` is a WhatsOnChain unspent dict with ``tx_hash``/``tx_pos``\n+    /``value``; when omitted a deterministic placeholder UTXO is used.\n+    Returns the serialized hex.\"\"\"\n+    data = PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION + b\"\\x00\" + \\\n+        bytes.fromhex(tx_hash_hex)\n+    return _build_anchor_tx_raw(priv_int, data, fee_sat=fee_sat, utxo=utxo)\n+\n+\n+def build_merkle_root_tx(priv_int: int, root_hex: str,\n+                          fee_sat: int = 500,\n+                          utxo: dict | None = None) -> str:\n+    \"\"\"Phase 2 (D1): anchor a Merkle root with the v2 preimage\n+    ``CC_VAULT\\\\x00v2\\\\x00<32-byte root>``.  Same 1-input / 2-output shape\n+    as build_anchor_tx; returns the serialized hex.\"\"\"\n+    root = bytes.fromhex(root_hex)\n+    if len(root) != 32:\n+        raise ValueError(\"merkle root must be 32 bytes (64 hex chars)\")\n+    data = PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION_V2 + b\"\\x00\" + root\n+    return _build_anchor_tx_raw(priv_int, data, fee_sat=fee_sat, utxo=utxo)\n+\n+\n # --------------------------------------------------------------------------\n # Backend\n # --------------------------------------------------------------------------", "clean": "    return tx.hex()\n\n\ndef build_anchor_tx(priv_int: int, tx_hash_hex: str,\n                    fee_sat: int = 500,\n                    utxo: dict | None = None) -> str:\n    \"\"\"Build a raw testnet transaction: 1 P2PKH input with two outputs —\n    an OP_FALSE OP_RETURN data output and a change output back to the funding\n    address.  ``utxo`` is a WhatsOnChain unspent dict with ``tx_hash``/``tx_pos``\n    /``value``; when omitted a deterministic placeholder UTXO is used.\n    Returns the serialized hex.\"\"\"\n    data = PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION + b\"\\x00\" + \\\n        bytes.fromhex(tx_hash_hex)\n    return _build_anchor_tx_raw(priv_int, data, fee_sat=fee_sat, utxo=utxo)\n\n\ndef build_merkle_root_tx(priv_int: int, root_hex: str,\n                          fee_sat: int = 500,\n                          utxo: dict | None = None) -> str:\n    \"\"\"Phase 2 (D1): anchor a Merkle root with the v2 preimage\n    ``CC_VAULT\\\\x00v2\\\\x00<32-byte root>``.  Same 1-input / 2-output shape\n    as build_anchor_tx; returns the serialized hex.\"\"\"\n    root = bytes.fromhex(root_hex)\n    if len(root) != 32:\n        raise ValueError(\"merkle root must be 32 bytes (64 hex chars)\")\n    data = PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION_V2 + b\"\\x00\" + root\n    return _build_anchor_tx_raw(priv_int, data, fee_sat=fee_sat, utxo=utxo)\n\n\n# --------------------------------------------------------------------------\n# Backend\n# --------------------------------------------------------------------------", "file": "bsv_anchor.py", "id": "hunk-4", "note": {"whyNow": "With the shared transaction builder in place, the original public API is restored as a thin wrapper, and the new Merkle root anchoring function is added alongside it.", "beforeProse": "The file transitions directly from the end of `build_anchor_tx` to the Backend section separator comment.", "afterProse": "Two public functions are added. `build_anchor_tx` is restored with its original signature and docstring; its body assembles the v1 data payload and delegates to `_build_anchor_tx_raw`. `build_merkle_root_tx` is a new function that validates the root is 32 bytes, assembles a v2 payload (`CC_VAULT\\x00v2\\x00<root>`), and delegates to the same shared builder. Both functions are separated from the Backend section by a blank line."}}, {"hunkHeader": "@@ -468,6 +490,55 @@ class BsvTestnetAnchor:", "diff": "@@ -468,6 +490,55 @@ class BsvTestnetAnchor:\n             self._set_pending_change(None)\n             return None\n \n+    def anchor_merkle_root(self, root_hex: str) -> str | None:\n+        \"\"\"Phase 2: anchor a Merkle root (v2 preimage) with the same\n+        pending-change chaining and retry semantics as anchor().\"\"\"\n+        try:\n+            priv_int = wif_to_priv_int(self._wif)\n+            with self._pending_change_lock:\n+                # Chain off the previous unconfirmed change output when it is\n+                # above dust + fee; otherwise re-sync from WhatsOnChain.\n+                pending = self._usable_pending_change()\n+                if pending:\n+                    utxo = {\"tx_hash\": pending[\"txid\"],\n+                            \"tx_pos\": pending[\"vout\"],\n+                            \"value\": pending[\"value\"]}\n+                    used_pending = True\n+                else:\n+                    utxo = self._fetch_funding_utxo()\n+                    used_pending = False\n+                if not utxo:\n+                    return None  # no spendable UTXO — fail cleanly\n+                txhex = build_merkle_root_tx(priv_int, root_hex, fee_sat=500,\n+                                             utxo=utxo)\n+                try:\n+                    txid = self._broadcast_with_retry(txhex)\n+                except Exception as exc:\n+                    print(f\"[bsv_anchor] broadcast error: {exc}\", flush=True)\n+                    # The cached change may be stale/unspendable — drop it and\n+                    # retry once with a fresh WOC unspent fetch.\n+                    self._set_pending_change(None)\n+                    if not used_pending:\n+                        return None\n+                    utxo = self._fetch_funding_utxo()\n+                    if not utxo:\n+                        return None\n+                    txhex = build_merkle_root_tx(priv_int, root_hex,\n+                                                 fee_sat=500, utxo=utxo)\n+                    txid = self._broadcast_with_retry(txhex)\n+                # The anchor tx pays change to vout=1 (vout=0 is OP_RETURN).\n+                change_value = int(utxo[\"value\"]) - 500\n+                if change_value > self._DUST_SATS:\n+                    self._set_pending_change({\"txid\": txid, \"vout\": 1,\n+                                              \"value\": change_value})\n+                else:\n+                    self._set_pending_change(None)\n+                return txid\n+        except Exception as exc:\n+            print(f\"[bsv_anchor] broadcast error: {exc}\", flush=True)\n+            self._set_pending_change(None)\n+            return None\n+\n     def verify_anchor(self, anchor_txid: str) -> bool:\n         \"\"\"Confirm the OP_RETURN output contains the ledger tx_hash.\"\"\"\n         try:", "clean": "            self._set_pending_change(None)\n            return None\n\n    def anchor_merkle_root(self, root_hex: str) -> str | None:\n        \"\"\"Phase 2: anchor a Merkle root (v2 preimage) with the same\n        pending-change chaining and retry semantics as anchor().\"\"\"\n        try:\n            priv_int = wif_to_priv_int(self._wif)\n            with self._pending_change_lock:\n                # Chain off the previous unconfirmed change output when it is\n                # above dust + fee; otherwise re-sync from WhatsOnChain.\n                pending = self._usable_pending_change()\n                if pending:\n                    utxo = {\"tx_hash\": pending[\"txid\"],\n                            \"tx_pos\": pending[\"vout\"],\n                            \"value\": pending[\"value\"]}\n                    used_pending = True\n                else:\n                    utxo = self._fetch_funding_utxo()\n                    used_pending = False\n                if not utxo:\n                    return None  # no spendable UTXO — fail cleanly\n                txhex = build_merkle_root_tx(priv_int, root_hex, fee_sat=500,\n                                             utxo=utxo)\n                try:\n                    txid = self._broadcast_with_retry(txhex)\n                except Exception as exc:\n                    print(f\"[bsv_anchor] broadcast error: {exc}\", flush=True)\n                    # The cached change may be stale/unspendable — drop it and\n                    # retry once with a fresh WOC unspent fetch.\n                    self._set_pending_change(None)\n                    if not used_pending:\n                        return None\n                    utxo = self._fetch_funding_utxo()\n                    if not utxo:\n                        return None\n                    txhex = build_merkle_root_tx(priv_int, root_hex,\n                                                 fee_sat=500, utxo=utxo)\n                    txid = self._broadcast_with_retry(txhex)\n                # The anchor tx pays change to vout=1 (vout=0 is OP_RETURN).\n                change_value = int(utxo[\"value\"]) - 500\n                if change_value > self._DUST_SATS:\n                    self._set_pending_change({\"txid\": txid, \"vout\": 1,\n                                              \"value\": change_value})\n                else:\n                    self._set_pending_change(None)\n                return txid\n        except Exception as exc:\n            print(f\"[bsv_anchor] broadcast error: {exc}\", flush=True)\n            self._set_pending_change(None)\n            return None\n\n    def verify_anchor(self, anchor_txid: str) -> bool:\n        \"\"\"Confirm the OP_RETURN output contains the ledger tx_hash.\"\"\"\n        try:", "file": "bsv_anchor.py", "id": "hunk-5", "note": {"whyNow": "With the base anchoring infrastructure in place, Phase 2 requires the ability to anchor Merkle roots specifically. This method mirrors the existing `anchor()` flow but delegates transaction construction to `build_merkle_root_tx`, keeping the pending-change chaining and broadcast-retry semantics identical.", "beforeProse": "The class previously had only the generic `anchor()` method for anchoring arbitrary data. There was no dedicated path for Merkle-root anchoring with the v2 preimage format.", "afterProse": "The new `anchor_merkle_root` method converts the WIF private key to an integer, acquires the pending-change lock, and either reuses a cached unconfirmed change UTXO or fetches a fresh one from WhatsOnChain. It then builds a Merkle-root transaction via `build_merkle_root_tx` with a fixed 500-sat fee, broadcasts with retry, and on failure drops the stale pending change and retries once with a fresh UTXO. Change is recorded at vout=1 if it exceeds the dust threshold."}}, {"hunkHeader": "@@ -481,3 +552,19 @@ class BsvTestnetAnchor:", "diff": "@@ -481,3 +552,19 @@ class BsvTestnetAnchor:\n             )\n         except Exception:\n             return False\n+\n+    def verify_anchor_v2(self, anchor_txid: str) -> bool:\n+        \"\"\"Phase 2 (D1): confirm the OP_RETURN output carries the v2-tagged\n+        Merkle-root preimage ``CC_VAULT\\\\x00v2\\\\x00<32-byte root>``.\"\"\"\n+        try:\n+            resp = requests.get(f\"{self._base_url}/tx/hash/{anchor_txid}\",\n+                               timeout=30)\n+            resp.raise_for_status()\n+            body = resp.json()\n+            needle = (PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION_V2)\n+            return any(\n+                needle.hex() in (out.get(\"scriptHex\") or \"\")\n+                for out in body.get(\"scriptPubKeys\", [])\n+            )\n+        except Exception:\n+            return False", "clean": "            )\n        except Exception:\n            return False\n\n    def verify_anchor_v2(self, anchor_txid: str) -> bool:\n        \"\"\"Phase 2 (D1): confirm the OP_RETURN output carries the v2-tagged\n        Merkle-root preimage ``CC_VAULT\\\\x00v2\\\\x00<32-byte root>``.\"\"\"\n        try:\n            resp = requests.get(f\"{self._base_url}/tx/hash/{anchor_txid}\",\n                               timeout=30)\n            resp.raise_for_status()\n            body = resp.json()\n            needle = (PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION_V2)\n            return any(\n                needle.hex() in (out.get(\"scriptHex\") or \"\")\n                for out in body.get(\"scriptPubKeys\", [])\n            )\n        except Exception:\n            return False", "file": "bsv_anchor.py", "id": "hunk-6", "note": {"whyNow": "Anchoring a Merkle root is only half the story; the caller also needs to verify that the transaction actually landed on-chain with the correct v2-tagged OP_RETURN output. This verification method closes the loop for Phase 2.", "beforeProse": "No verification method existed for the v2 preimage format. The class could anchor data but had no way to confirm the OP_RETURN output carried the specific v2-tagged Merkle-root preimage.", "afterProse": "The `verify_anchor_v2` method fetches the transaction by hash from WhatsOnChain, constructs a needle from the protocol prefix and v2 version bytes, and scans the transaction's scriptPubKeys for a match. It returns True if any output contains the expected hex-encoded needle, False otherwise (including on any network or parse error)."}}], "briefing": "This diff refactors the anchor transaction builder in bsv_anchor.py to support a new Merkle root anchoring capability (Phase 2 / D1). The core insight is that the existing `build_anchor_tx` function conflated two concerns: assembling the protocol-specific data payload and constructing the raw Bitcoin transaction. By extracting the transaction construction into a shared `_build_anchor_tx_raw` helper, the code gains a clean extension point for new payload types without duplicating the complex P2PKH input and dual-output logic.\n\nThe refactoring follows the Extract Function pattern. The original `build_anchor_tx` is preserved as a public API with an identical signature, but its body is reduced to a two-line delegation: assemble the v1 data payload, then call the shared builder. A new sibling function `build_merkle_root_tx` does the same thing but assembles a v2 payload containing a 32-byte Merkle root. Both functions share the same transaction shape — one P2PKH input, an OP_RETURN data output, and a change output — so the shared helper encapsulates all of that boilerplate once.\n\nA new constant `PROTOCOL_VERSION_V2 = b\"v2\"` is introduced alongside the existing `PROTOCOL_VERSION = b\"v1\"`, establishing the version discriminator for the second payload format. The OP_RETURN script construction in the shared helper now receives the fully assembled `data_payload` as a parameter rather than building it inline, which is what makes the helper payload-agnostic.", "srQuizzes": [{"id": "contextcut-merkle-batching-core-02_f1_b1-q1", "afterStepId": "hunk-2", "spiralFrom": "", "q": "Why was `build_anchor_tx` renamed to `_build_anchor_tx_raw` and given a `data_payload: bytes` parameter?", "options": ["To improve performance by avoiding string-to-bytes conversion", "To make the function private and accept a pre-assembled payload, decoupling transaction construction from payload assembly", "To add support for multiple inputs and multiple outputs", "To change the transaction version number"], "answer": 1, "explain": "The rename to `_build_anchor_tx_raw` (with a leading underscore) signals it is now a private helper. The parameter change from `tx_hash_hex: str` to `data_payload: bytes` means the caller is responsible for assembling the protocol-specific data, making the helper payload-agnostic and reusable for different payload types.", "ref": "hunk-2"}, {"id": "contextcut-merkle-batching-core-02_f1_b1-q2", "afterStepId": "hunk-4", "spiralFrom": "hunk-2", "q": "In `build_merkle_root_tx`, what validation is performed on the Merkle root before assembling the payload?", "options": ["It checks that the root is exactly 64 bytes (128 hex characters)", "It checks that the root is a valid SHA-256 hash", "It checks that the root is exactly 32 bytes (64 hex characters)", "It checks that the root is non-empty"], "answer": 2, "explain": "The function calls `bytes.fromhex(root_hex)` and then checks `len(root) != 32`, raising a ValueError with the message 'merkle root must be 32 bytes (64 hex chars)' if the check fails. This ensures the on-chain payload has the expected fixed-length root.", "ref": "hunk-4"}, {"id": "contextcut-merkle-batching-core-02_f1_b1-q3", "afterStepId": "hunk-4", "spiralFrom": "hunk-2", "q": "What is the structural relationship between `build_anchor_tx` and `build_merkle_root_tx` after the refactoring?", "options": ["`build_merkle_root_tx` calls `build_anchor_tx` internally", "They are completely independent with no shared code", "They are sibling functions that both delegate to the shared `_build_anchor_tx_raw` helper, differing only in how they assemble the data payload", "`build_anchor_tx` is now a wrapper around `build_merkle_root_tx`"], "answer": 2, "explain": "Both functions are thin public wrappers that assemble their respective protocol-specific data payloads (v1 with a transaction hash, v2 with a Merkle root) and then delegate to the same `_build_anchor_tx_raw` helper for the actual transaction construction. They are siblings, not in a caller/callee relationship with each other.", "ref": "hunk-4"}, {"id": "contextcut-merkle-batching-core-02_f1_b2-q1", "afterStepId": "hunk-5", "spiralFrom": "", "q": "In `anchor_merkle_root`, what happens if the first broadcast attempt fails and `used_pending` is True?", "options": ["The method immediately returns None without retrying", "It drops the pending change, fetches a fresh UTXO from WhatsOnChain, rebuilds the transaction, and retries the broadcast", "It retries the same broadcast with the same UTXO in a loop", "It raises the exception to the caller"], "answer": 1, "explain": "When `used_pending` is True and the broadcast fails, the method clears the stale pending change via `_set_pending_change(None)`, fetches a fresh funding UTXO, rebuilds the transaction with `build_merkle_root_tx`, and attempts the broadcast again. If the fresh UTXO fetch also fails, it returns None.", "ref": "hunk-5"}, {"id": "contextcut-merkle-batching-core-02_f1_b2-q2", "afterStepId": "hunk-6", "spiralFrom": "", "q": "What hex-encoded byte sequence does `verify_anchor_v2` search for inside the scriptPubKeys?", "options": ["The OP_RETURN opcode followed by the transaction hash", "The protocol prefix bytes followed by a null byte and the v2 version identifier", "The Merkle root itself in hex", "A SHA-256 hash of the entire transaction"], "answer": 1, "explain": "The method constructs `needle` as `PROTOCOL_PREFIX + b\"\\x00\" + PROTOCOL_VERSION_V2`, then checks whether that combined byte sequence (hex-encoded) appears in any output's scriptHex. This confirms the OP_RETURN output carries the v2-tagged preimage.", "ref": "hunk-6"}]}, {"file": "ownership_ledger.py", "hunks": [{"hunkHeader": "@@ -29,6 +29,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (", "diff": "@@ -29,6 +29,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (\n \n _ACTIONS = (\"MINT\", \"FREEZE\", \"TRANSFER\")\n COMMIT_VERSION = \"cc-commit-v1\"\n+NODE_VERSION = \"cc-node-v1\"\n+ANCHOR_MODE_IMMEDIATE = \"immediate\"\n+ANCHOR_MODE_BATCH = \"batch\"\n+ANCHOR_BATCH_LEASE_SECONDS = 300\n+ANCHOR_BATCH_INTERVAL_SECONDS = 3600\n+ANCHOR_BATCH_MAX_RETRIES = 3\n \n \n def _db_path() -> Path:", "clean": "\n_ACTIONS = (\"MINT\", \"FREEZE\", \"TRANSFER\")\nCOMMIT_VERSION = \"cc-commit-v1\"\nNODE_VERSION = \"cc-node-v1\"\nANCHOR_MODE_IMMEDIATE = \"immediate\"\nANCHOR_MODE_BATCH = \"batch\"\nANCHOR_BATCH_LEASE_SECONDS = 300\nANCHOR_BATCH_INTERVAL_SECONDS = 3600\nANCHOR_BATCH_MAX_RETRIES = 3\n\n\ndef _db_path() -> Path:", "file": "ownership_ledger.py", "id": "hunk-7", "note": {"whyNow": "Before any batching logic can exist, the module needs a shared vocabulary of constants that both the accessor functions and downstream batch-anchoring code will reference. Placing them right after the existing COMMIT_VERSION constant keeps all protocol-level version strings in one place.", "beforeProse": "The module defines only _ACTIONS and COMMIT_VERSION as module-level constants. There is no concept of batch anchoring—every anchor is immediate.", "afterProse": "Six new constants are introduced: NODE_VERSION (a version stamp for the node), ANCHOR_MODE_IMMEDIATE and ANCHOR_MODE_BATCH (the two mode identifiers), and three tuning knobs—ANCHOR_BATCH_LEASE_SECONDS (300), ANCHOR_BATCH_INTERVAL_SECONDS (3600), and ANCHOR_BATCH_MAX_RETRIES (3). These serve as the canonical defaults that the accessor functions in hunk-8 will read from the environment."}}, {"hunkHeader": "@@ -40,6 +46,46 @@ def _db_path() -> Path:", "diff": "@@ -40,6 +46,46 @@ def _db_path() -> Path:\n     return p\n \n \n+def _anchor_mode() -> str:\n+    mode = os.environ.get(\"CC_ANCHOR_MODE\", ANCHOR_MODE_IMMEDIATE).strip().lower()\n+    return ANCHOR_MODE_BATCH if mode == ANCHOR_MODE_BATCH else ANCHOR_MODE_IMMEDIATE\n+\n+\n+def _anchor_batch_size() -> int:\n+    try:\n+        size = int(os.environ.get(\"CC_ANCHOR_BATCH_SIZE\", \"16\"))\n+    except ValueError:\n+        size = 16\n+    return max(1, size)\n+\n+\n+def _anchor_batch_interval() -> int:\n+    try:\n+        interval = int(os.environ.get(\"CC_ANCHOR_BATCH_INTERVAL_SECONDS\",\n+                                      str(ANCHOR_BATCH_INTERVAL_SECONDS)))\n+    except ValueError:\n+        interval = ANCHOR_BATCH_INTERVAL_SECONDS\n+    return max(1, interval)\n+\n+\n+def _anchor_batch_lease() -> int:\n+    try:\n+        lease = int(os.environ.get(\"CC_ANCHOR_BATCH_LEASE_SECONDS\",\n+                                   str(ANCHOR_BATCH_LEASE_SECONDS)))\n+    except ValueError:\n+        lease = ANCHOR_BATCH_LEASE_SECONDS\n+    return max(1, lease)\n+\n+\n+def _anchor_batch_max_retries() -> int:\n+    try:\n+        retries = int(os.environ.get(\"CC_ANCHOR_BATCH_MAX_RETRIES\",\n+                                     str(ANCHOR_BATCH_MAX_RETRIES)))\n+    except ValueError:\n+        retries = ANCHOR_BATCH_MAX_RETRIES\n+    return max(0, retries)\n+\n+\n def _connect() -> sqlite3.Connection:\n     con = sqlite3.connect(_db_path())\n     con.execute(", "clean": "    return p\n\n\ndef _anchor_mode() -> str:\n    mode = os.environ.get(\"CC_ANCHOR_MODE\", ANCHOR_MODE_IMMEDIATE).strip().lower()\n    return ANCHOR_MODE_BATCH if mode == ANCHOR_MODE_BATCH else ANCHOR_MODE_IMMEDIATE\n\n\ndef _anchor_batch_size() -> int:\n    try:\n        size = int(os.environ.get(\"CC_ANCHOR_BATCH_SIZE\", \"16\"))\n    except ValueError:\n        size = 16\n    return max(1, size)\n\n\ndef _anchor_batch_interval() -> int:\n    try:\n        interval = int(os.environ.get(\"CC_ANCHOR_BATCH_INTERVAL_SECONDS\",\n                                      str(ANCHOR_BATCH_INTERVAL_SECONDS)))\n    except ValueError:\n        interval = ANCHOR_BATCH_INTERVAL_SECONDS\n    return max(1, interval)\n\n\ndef _anchor_batch_lease() -> int:\n    try:\n        lease = int(os.environ.get(\"CC_ANCHOR_BATCH_LEASE_SECONDS\",\n                                   str(ANCHOR_BATCH_LEASE_SECONDS)))\n    except ValueError:\n        lease = ANCHOR_BATCH_LEASE_SECONDS\n    return max(1, lease)\n\n\ndef _anchor_batch_max_retries() -> int:\n    try:\n        retries = int(os.environ.get(\"CC_ANCHOR_BATCH_MAX_RETRIES\",\n                                     str(ANCHOR_BATCH_MAX_RETRIES)))\n    except ValueError:\n        retries = ANCHOR_BATCH_MAX_RETRIES\n    return max(0, retries)\n\n\ndef _connect() -> sqlite3.Connection:\n    con = sqlite3.connect(_db_path())\n    con.execute(", "file": "ownership_ledger.py", "id": "hunk-8", "note": {"whyNow": "With the constants in place, the module needs runtime accessors that read environment variables and fall back to those constants. These are placed just before _connect() so they are available to any code path that needs to inspect batching configuration.", "beforeProse": "No accessor functions exist for batch configuration. The module has no awareness of whether batching is enabled or what its parameters should be.", "afterProse": "Five accessor functions are added: _anchor_mode() returns the active mode string, while _anchor_batch_size(), _anchor_batch_interval(), _anchor_batch_lease(), and _anchor_batch_max_retries() each read their respective environment variable, parse it as an integer, and clamp it to a safe minimum. Each uses a try/except ValueError guard so that a malformed environment variable silently falls back to the module-level constant."}}, {"hunkHeader": "@@ -57,9 +103,50 @@ def _connect() -> sqlite3.Connection:", "diff": "@@ -57,9 +103,50 @@ def _connect() -> sqlite3.Connection:\n     )\n     _migrate_anchor_columns(con)\n     _migrate_commitment_columns(con)\n+    _migrate_batch_columns(con)\n+    _migrate_batch_tables(con)\n     return con\n \n \n+def _migrate_batch_tables(con: sqlite3.Connection) -> None:\n+    \"\"\"Additive Phase 2 batching tables: anchor_batch + anchor_batch_items.\"\"\"\n+    con.execute(\n+        \"CREATE TABLE IF NOT EXISTS anchor_batch(\"\n+        \"batch_id INTEGER PRIMARY KEY AUTOINCREMENT, \"\n+        \"merkle_root TEXT, \"\n+        \"anchor_txid TEXT, \"\n+        \"anchor_status TEXT NOT NULL DEFAULT 'PENDING', \"\n+        \"anchor_error TEXT, \"\n+        \"retry_count INTEGER NOT NULL DEFAULT 0, \"\n+        \"lease_expires_at REAL, \"\n+        \"created_at_utc TEXT NOT NULL, \"\n+        \"anchored_at_utc TEXT)\"\n+    )\n+    con.execute(\n+        \"CREATE TABLE IF NOT EXISTS anchor_batch_items(\"\n+        \"id INTEGER PRIMARY KEY AUTOINCREMENT, \"\n+        \"batch_id INTEGER NOT NULL, \"\n+        \"tx_hash TEXT NOT NULL, \"\n+        \"leaf_index INTEGER NOT NULL, \"\n+        \"leaf_hash TEXT NOT NULL, \"\n+        \"merkle_proof TEXT, \"\n+        \"UNIQUE(tx_hash))\"\n+    )\n+    con.commit()\n+\n+\n+def _migrate_batch_columns(con: sqlite3.Connection) -> None:\n+    \"\"\"Safely add nullable batch linkage columns if missing.\"\"\"\n+    cur = con.execute(\"PRAGMA table_info(ownership_tx)\")\n+    existing = {row[1] for row in cur.fetchall()}\n+    for col, decl in ((\"batch_id\", \"INTEGER\"),\n+                      (\"merkle_proof\", \"TEXT\"),\n+                      (\"retry_count\", \"INTEGER\")):\n+        if col not in existing:\n+            con.execute(f\"ALTER TABLE ownership_tx ADD COLUMN {col} {decl}\")\n+    con.commit()\n+\n+\n def _migrate_commitment_columns(con: sqlite3.Connection) -> None:\n     \"\"\"Safely add nullable commitment columns if missing.\"\"\"\n     cur = con.execute(\"PRAGMA table_info(ownership_tx)\")", "clean": "    )\n    _migrate_anchor_columns(con)\n    _migrate_commitment_columns(con)\n    _migrate_batch_columns(con)\n    _migrate_batch_tables(con)\n    return con\n\n\ndef _migrate_batch_tables(con: sqlite3.Connection) -> None:\n    \"\"\"Additive Phase 2 batching tables: anchor_batch + anchor_batch_items.\"\"\"\n    con.execute(\n        \"CREATE TABLE IF NOT EXISTS anchor_batch(\"\n        \"batch_id INTEGER PRIMARY KEY AUTOINCREMENT, \"\n        \"merkle_root TEXT, \"\n        \"anchor_txid TEXT, \"\n        \"anchor_status TEXT NOT NULL DEFAULT 'PENDING', \"\n        \"anchor_error TEXT, \"\n        \"retry_count INTEGER NOT NULL DEFAULT 0, \"\n        \"lease_expires_at REAL, \"\n        \"created_at_utc TEXT NOT NULL, \"\n        \"anchored_at_utc TEXT)\"\n    )\n    con.execute(\n        \"CREATE TABLE IF NOT EXISTS anchor_batch_items(\"\n        \"id INTEGER PRIMARY KEY AUTOINCREMENT, \"\n        \"batch_id INTEGER NOT NULL, \"\n        \"tx_hash TEXT NOT NULL, \"\n        \"leaf_index INTEGER NOT NULL, \"\n        \"leaf_hash TEXT NOT NULL, \"\n        \"merkle_proof TEXT, \"\n        \"UNIQUE(tx_hash))\"\n    )\n    con.commit()\n\n\ndef _migrate_batch_columns(con: sqlite3.Connection) -> None:\n    \"\"\"Safely add nullable batch linkage columns if missing.\"\"\"\n    cur = con.execute(\"PRAGMA table_info(ownership_tx)\")\n    existing = {row[1] for row in cur.fetchall()}\n    for col, decl in ((\"batch_id\", \"INTEGER\"),\n                      (\"merkle_proof\", \"TEXT\"),\n                      (\"retry_count\", \"INTEGER\")):\n        if col not in existing:\n            con.execute(f\"ALTER TABLE ownership_tx ADD COLUMN {col} {decl}\")\n    con.commit()\n\n\ndef _migrate_commitment_columns(con: sqlite3.Connection) -> None:\n    \"\"\"Safely add nullable commitment columns if missing.\"\"\"\n    cur = con.execute(\"PRAGMA table_info(ownership_tx)\")", "file": "ownership_ledger.py", "id": "hunk-9", "note": {"whyNow": "The accessor functions can now report batching parameters, but there is no persistence layer to store batch state. Hunk 9 adds the SQLite schema that will hold batch records and their constituent items, and extends ownership_tx with linkage columns.", "beforeProse": "The _connect() function calls only _migrate_anchor_columns and _migrate_commitment_columns. The ownership_tx table has no batch-related columns, and no batch tables exist.", "afterProse": "Two new migration functions are added. _migrate_batch_tables creates anchor_batch (with columns for merkle_root, anchor_txid, status, error, retry_count, lease_expires_at, and timestamps) and anchor_batch_items (with batch_id, tx_hash, leaf_index, leaf_hash, merkle_proof, and a UNIQUE constraint on tx_hash). _migrate_batch_columns adds batch_id, merkle_proof, and retry_count as nullable columns on ownership_tx. Both are called from _connect(), ensuring they run on every connection open."}}, {"hunkHeader": "@@ -110,6 +197,11 @@ def _anchor_and_record(tx_hash: str, commitment_hash: str | None = None,", "diff": "@@ -110,6 +197,11 @@ def _anchor_and_record(tx_hash: str, commitment_hash: str | None = None,\n     never let failures propagate. Returns (anchor_txid, anchor_status).\"\"\"\n     backend = _resolve_anchor_backend()\n     anchor_digest = commitment_hash or tx_hash\n+    if _anchor_mode() == ANCHOR_MODE_BATCH:\n+        # Batch mode: queue for Merkle-root batching (D3); the batch\n+        # anchorer claims and broadcasts later.\n+        _record_anchor(tx_hash, None, \"NONE\")\n+        return None, \"NONE\"\n     if isinstance(backend, NoopAnchor):\n         _record_anchor(tx_hash, None, \"NONE\")\n         return None, \"NONE\"", "clean": "    never let failures propagate. Returns (anchor_txid, anchor_status).\"\"\"\n    backend = _resolve_anchor_backend()\n    anchor_digest = commitment_hash or tx_hash\n    if _anchor_mode() == ANCHOR_MODE_BATCH:\n        # Batch mode: queue for Merkle-root batching (D3); the batch\n        # anchorer claims and broadcasts later.\n        _record_anchor(tx_hash, None, \"NONE\")\n        return None, \"NONE\"\n    if isinstance(backend, NoopAnchor):\n        _record_anchor(tx_hash, None, \"NONE\")\n        return None, \"NONE\"", "file": "ownership_ledger.py", "id": "hunk-10", "note": {"whyNow": "With constants, accessors, and schema all in place, the final piece is to wire the batch mode into the existing _anchor_and_record function so that when batch mode is active, the function queues the transaction rather than anchoring it immediately.", "beforeProse": "_anchor_and_record unconditionally resolves the anchor backend and either anchors immediately (via a real backend) or records a NONE status (via NoopAnchor). There is no branching based on mode.", "afterProse": "A new conditional branch is inserted at the top of the function body. If _anchor_mode() returns ANCHOR_MODE_BATCH, the function records a placeholder anchor with status 'NONE' and returns immediately, deferring the real anchoring to a future batch-anchoring process. The existing immediate path remains untouched below, ensuring backward compatibility."}}, {"hunkHeader": "@@ -448,6 +540,268 @@ def verify_chain(doc_id: str) -> bool: (part 1/4)", "diff": "@@ -448,6 +540,268 @@ def verify_chain(doc_id: str) -> bool:\n # CLI: --verify-anchor <doc_id>\n # --------------------------------------------------------------------------\n \n+# --------------------------------------------------------------------------\n+# Phase 2: Merkle-root batching (D1–D5 locked decisions)\n+# --------------------------------------------------------------------------\n+\n+def _leaf_hash(tx_hash: str) -> bytes:\n+    \"\"\"cc-node-v1 leaf: sha256(cc-node-v1 \\\\x00 <raw 32-byte tx hash>).\"\"\"\n+    return hashlib.sha256(NODE_VERSION.encode() + b\"\\x00\" +\n+                          bytes.fromhex(tx_hash)).digest()\n+\n+\n+def _node_hash(left: bytes, right: bytes) -> bytes:\n+    return hashlib.sha256(left + right).digest()\n+\n+\n+def merkle_root(leaf_hashes: list[bytes]) -> bytes:\n+    \"\"\"Deterministic Merkle root with duplicate-last-leaf padding (D2).\"\"\"\n+    if not leaf_hashes:\n+        raise ValueError(\"merkle_root requires at least one leaf\")\n+    level = list(leaf_hashes)\n+    while len(level) > 1:\n+        if len(level) % 2 == 1:\n+            level.append(level[-1])  # duplicate-last-leaf\n+        level = [_node_hash(level[i], level[i + 1])\n+                 for i in range(0, len(level), 2)]\n+    return level[0]\n+\n+\n+def merkle_root_hex(tx_hashes: list[str]) -> str:\n+    return merkle_root([_leaf_hash(h) for h in tx_hashes]).hex()\n+\n+\n+def merkle_proof(tx_hashes: list[str], index: int) -> list[dict]:\n+    \"\"\"Inclusion proof for ``tx_hashes[index]``: ordered\n+    {\"pos\": \"L\"|\"R\", \"hash\": hex} siblings (D2).\"\"\"\n+    if not 0 <= index < len(tx_hashes):\n+        raise IndexError(\"leaf index out of range\")\n+    level = [_leaf_hash(h) for h in tx_hashes]\n+    proof: list[dict] = []\n+    idx = index\n+    while len(level) > 1:\n+        if len(level) % 2 == 1:\n+            level.append(level[-1])\n+        if idx % 2 == 0:\n+            sibling = level[idx + 1]\n+            pos = \"R\"\n+        else:\n+            sibling = level[idx - 1]\n+            pos = \"L\"\n+        proof.append({\"pos\": pos, \"hash\": sibling.hex()})\n+        idx //= 2\n+        level = [_node_hash(level[i], level[i + 1])\n+                 for i in range(0, len(level), 2)]\n+    return proof\n+\n+", "clean": "# CLI: --verify-anchor <doc_id>\n# --------------------------------------------------------------------------\n\n# --------------------------------------------------------------------------\n# Phase 2: Merkle-root batching (D1–D5 locked decisions)\n# --------------------------------------------------------------------------\n\ndef _leaf_hash(tx_hash: str) -> bytes:\n    \"\"\"cc-node-v1 leaf: sha256(cc-node-v1 \\\\x00 <raw 32-byte tx hash>).\"\"\"\n    return hashlib.sha256(NODE_VERSION.encode() + b\"\\x00\" +\n                          bytes.fromhex(tx_hash)).digest()\n\n\ndef _node_hash(left: bytes, right: bytes) -> bytes:\n    return hashlib.sha256(left + right).digest()\n\n\ndef merkle_root(leaf_hashes: list[bytes]) -> bytes:\n    \"\"\"Deterministic Merkle root with duplicate-last-leaf padding (D2).\"\"\"\n    if not leaf_hashes:\n        raise ValueError(\"merkle_root requires at least one leaf\")\n    level = list(leaf_hashes)\n    while len(level) > 1:\n        if len(level) % 2 == 1:\n            level.append(level[-1])  # duplicate-last-leaf\n        level = [_node_hash(level[i], level[i + 1])\n                 for i in range(0, len(level), 2)]\n    return level[0]\n\n\ndef merkle_root_hex(tx_hashes: list[str]) -> str:\n    return merkle_root([_leaf_hash(h) for h in tx_hashes]).hex()\n\n\ndef merkle_proof(tx_hashes: list[str], index: int) -> list[dict]:\n    \"\"\"Inclusion proof for ``tx_hashes[index]``: ordered\n    {\"pos\": \"L\"|\"R\", \"hash\": hex} siblings (D2).\"\"\"\n    if not 0 <= index < len(tx_hashes):\n        raise IndexError(\"leaf index out of range\")\n    level = [_leaf_hash(h) for h in tx_hashes]\n    proof: list[dict] = []\n    idx = index\n    while len(level) > 1:\n        if len(level) % 2 == 1:\n            level.append(level[-1])\n        if idx % 2 == 0:\n            sibling = level[idx + 1]\n            pos = \"R\"\n        else:\n            sibling = level[idx - 1]\n            pos = \"L\"\n        proof.append({\"pos\": pos, \"hash\": sibling.hex()})\n        idx //= 2\n        level = [_node_hash(level[i], level[i + 1])\n                 for i in range(0, len(level), 2)]\n    return proof\n\n", "file": "ownership_ledger.py", "id": "hunk-11", "note": {"whyNow": "Before any batching logic can run, the ledger needs deterministic Merkle-tree primitives. This hunk establishes the leaf-hash domain separator (cc-node-v1), the binary node hash, the duplicate-last-leaf padding rule (D2), and the inclusion-proof generator — all locked design decisions that downstream batch functions depend on.", "beforeProse": "The file previously ended its anchoring section at the CLI verify-anchor helper. No Merkle-tree utilities existed; individual transactions were anchored one-by-one with no batch commitment structure.", "afterProse": "Three new functions appear: `_leaf_hash` applies a versioned domain-separator prefix before SHA-256, `_node_hash` performs the standard left-right concatenation hash, and `merkle_root` iteratively reduces a list of leaf hashes to a single root using duplicate-last-leaf padding for odd-length levels. `merkle_root_hex` is a convenience wrapper, and `merkle_proof` walks the tree level-by-level to emit an ordered list of sibling positions and hashes for a given leaf index."}}, {"hunkHeader": "@@ -448,6 +540,268 @@ def verify_chain(doc_id: str) -> bool: (part 2/4)", "diff": "+def verify_batch_inclusion(tx_hash: str, merkle_proof: list[dict],\n+                           merkle_root_hex: str) -> bool:\n+    \"\"\"Recompute the Merkle root from a leaf + inclusion proof (D2).\"\"\"\n+    try:\n+        node = _leaf_hash(tx_hash)\n+        root = bytes.fromhex(merkle_root_hex)\n+        for step in merkle_proof:\n+            sibling = bytes.fromhex(step[\"hash\"])\n+            if step[\"pos\"] == \"L\":\n+                node = _node_hash(sibling, node)\n+            elif step[\"pos\"] == \"R\":\n+                node = _node_hash(node, sibling)\n+            else:\n+                return False\n+        return node == root\n+    except (ValueError, TypeError, KeyError):\n+        return False\n+\n+\n+def _now() -> float:\n+    import time\n+    return time.time()\n+\n+\n+def claim_anchor_batch() -> list[dict]:\n+    \"\"\"Atomically claim up to CC_ANCHOR_BATCH_SIZE unanchored txs into a new\n+    batch (D3). Reclaims txs whose previous batch lease expired or exhausted\n+    retries. Returns the claimed rows (oldest first) or [] when nothing is\n+    due (batch mode also honors the CC_ANCHOR_BATCH_INTERVAL_SECONDS gate).\"\"\"\n+    if _anchor_mode() != ANCHOR_MODE_BATCH:\n+        return []\n+    size = _anchor_batch_size()\n+    lease = _anchor_batch_lease()\n+    now = _now()\n+    con = _connect()\n+    try:\n+        # Reclaim first: drop items from prior failed batches whose lease\n+        # expired and that still have retries left; exhausted items stay\n+        # FAILED and are never reclaimed.\n+        max_retries = _anchor_batch_max_retries()\n+        cur = con.execute(\n+            \"SELECT b.batch_id, b.retry_count FROM anchor_batch b \"\n+            \"JOIN anchor_batch_items i ON i.batch_id = b.batch_id \"\n+            \"WHERE b.anchor_status = 'FAILED' \"\n+            \"AND (b.lease_expires_at IS NULL OR b.lease_expires_at <= ?) \"\n+            \"GROUP BY b.batch_id HAVING MAX(b.retry_count) < ?\",\n+            (_now(), max_retries),\n+        )\n+        reclaimable = {batch_id for batch_id, retries in cur.fetchall()\n+                       if retries < max_retries}\n+        if reclaimable:\n+            placeholders = \",\".join(\"?\" * len(reclaimable))\n+            con.execute(\n+                f\"DELETE FROM anchor_batch_items WHERE batch_id IN \"\n+                f\"({placeholders})\",\n+                tuple(reclaimable),\n+            )\n+            con.execute(\n+                f\"UPDATE ownership_tx SET batch_id = NULL, \"\n+                f\"anchor_status = NULL WHERE batch_id IN ({placeholders})\",\n+                tuple(reclaimable),\n+            )\n+            con.execute(\n+                f\"DELETE FROM anchor_batch WHERE batch_id IN ({placeholders})\",\n+                tuple(reclaimable),\n+            )\n+        # Select candidates: never batched, or reclaimed from a failed batch.\n+        # Txs already in a PENDING/ANCHORED batch are excluded.\n+        cur = con.execute(\n+            \"SELECT t.tx_hash FROM ownership_tx t \"\n+            \"LEFT JOIN anchor_batch b ON b.batch_id = t.batch_id \"\n+            \"WHERE (t.anchor_status IS NULL OR t.anchor_status = 'NONE') \"\n+            \"AND (t.batch_id IS NULL OR b.batch_id IS NULL) \"\n+            \"ORDER BY t.id ASC LIMIT ?\",\n+            (size,),\n+        )\n+        candidates = [row[0] for row in cur.fetchall()]\n+        if not candidates:\n+            return []\n+        if not _batch_interval_due(con):\n+            return []\n+        cur = con.execute(\n+            \"INSERT INTO anchor_batch(anchor_status, created_at_utc, \"\n+            \"lease_expires_at) VALUES ('PENDING', ?, ?)\",\n+            (datetime.now(timezone.utc).isoformat(), now + lease),\n+        )\n+        batch_id = cur.lastrowid\n+        claimed: list[dict] = []\n+        for i, tx_hash in enumerate(candidates):\n+            leaf = _leaf_hash(tx_hash)\n+            con.execute(\n+                \"INSERT OR IGNORE INTO anchor_batch_items(batch_id, tx_hash, \"\n+                \"leaf_index, leaf_hash) VALUES (?, ?, ?, ?)\",\n+                (batch_id, tx_hash, i, leaf.hex()),\n+            )\n+            con.execute(\n+                \"UPDATE ownership_tx SET batch_id = ?, \"\n+                \"retry_count = COALESCE(retry_count, 0) + 0 \"\n+                \"WHERE tx_hash = ?\",\n+                (batch_id, tx_hash),\n+            )\n+            claimed.append({\"tx_hash\": tx_hash, \"leaf_index\": i,\n+                           \"leaf_hash\": leaf.hex()})\n+        con.commit()\n+        # Attach proofs now that the full leaf set is fixed.\n+        tx_hashes = [item[\"tx_hash\"] for item in claimed]\n+        for item in claimed:\n+            proof = merkle_proof(tx_hashes, item[\"leaf_index\"])\n+            con.execute(\n+                \"UPDATE anchor_batch_items SET merkle_proof = ? \"", "clean": "def verify_batch_inclusion(tx_hash: str, merkle_proof: list[dict],\n                           merkle_root_hex: str) -> bool:\n    \"\"\"Recompute the Merkle root from a leaf + inclusion proof (D2).\"\"\"\n    try:\n        node = _leaf_hash(tx_hash)\n        root = bytes.fromhex(merkle_root_hex)\n        for step in merkle_proof:\n            sibling = bytes.fromhex(step[\"hash\"])\n            if step[\"pos\"] == \"L\":\n                node = _node_hash(sibling, node)\n            elif step[\"pos\"] == \"R\":\n                node = _node_hash(node, sibling)\n            else:\n                return False\n        return node == root\n    except (ValueError, TypeError, KeyError):\n        return False\n\n\ndef _now() -> float:\n    import time\n    return time.time()\n\n\ndef claim_anchor_batch() -> list[dict]:\n    \"\"\"Atomically claim up to CC_ANCHOR_BATCH_SIZE unanchored txs into a new\n    batch (D3). Reclaims txs whose previous batch lease expired or exhausted\n    retries. Returns the claimed rows (oldest first) or [] when nothing is\n    due (batch mode also honors the CC_ANCHOR_BATCH_INTERVAL_SECONDS gate).\"\"\"\n    if _anchor_mode() != ANCHOR_MODE_BATCH:\n        return []\n    size = _anchor_batch_size()\n    lease = _anchor_batch_lease()\n    now = _now()\n    con = _connect()\n    try:\n        # Reclaim first: drop items from prior failed batches whose lease\n        # expired and that still have retries left; exhausted items stay\n        # FAILED and are never reclaimed.\n        max_retries = _anchor_batch_max_retries()\n        cur = con.execute(\n            \"SELECT b.batch_id, b.retry_count FROM anchor_batch b \"\n            \"JOIN anchor_batch_items i ON i.batch_id = b.batch_id \"\n            \"WHERE b.anchor_status = 'FAILED' \"\n            \"AND (b.lease_expires_at IS NULL OR b.lease_expires_at <= ?) \"\n            \"GROUP BY b.batch_id HAVING MAX(b.retry_count) < ?\",\n            (_now(), max_retries),\n        )\n        reclaimable = {batch_id for batch_id, retries in cur.fetchall()\n                       if retries < max_retries}\n        if reclaimable:\n            placeholders = \",\".join(\"?\" * len(reclaimable))\n            con.execute(\n                f\"DELETE FROM anchor_batch_items WHERE batch_id IN \"\n                f\"({placeholders})\",\n                tuple(reclaimable),\n            )\n            con.execute(\n                f\"UPDATE ownership_tx SET batch_id = NULL, \"\n                f\"anchor_status = NULL WHERE batch_id IN ({placeholders})\",\n                tuple(reclaimable),\n            )\n            con.execute(\n                f\"DELETE FROM anchor_batch WHERE batch_id IN ({placeholders})\",\n                tuple(reclaimable),\n            )\n        # Select candidates: never batched, or reclaimed from a failed batch.\n        # Txs already in a PENDING/ANCHORED batch are excluded.\n        cur = con.execute(\n            \"SELECT t.tx_hash FROM ownership_tx t \"\n            \"LEFT JOIN anchor_batch b ON b.batch_id = t.batch_id \"\n            \"WHERE (t.anchor_status IS NULL OR t.anchor_status = 'NONE') \"\n            \"AND (t.batch_id IS NULL OR b.batch_id IS NULL) \"\n            \"ORDER BY t.id ASC LIMIT ?\",\n            (size,),\n        )\n        candidates = [row[0] for row in cur.fetchall()]\n        if not candidates:\n            return []\n        if not _batch_interval_due(con):\n            return []\n        cur = con.execute(\n            \"INSERT INTO anchor_batch(anchor_status, created_at_utc, \"\n            \"lease_expires_at) VALUES ('PENDING', ?, ?)\",\n            (datetime.now(timezone.utc).isoformat(), now + lease),\n        )\n        batch_id = cur.lastrowid\n        claimed: list[dict] = []\n        for i, tx_hash in enumerate(candidates):\n            leaf = _leaf_hash(tx_hash)\n            con.execute(\n                \"INSERT OR IGNORE INTO anchor_batch_items(batch_id, tx_hash, \"\n                \"leaf_index, leaf_hash) VALUES (?, ?, ?, ?)\",\n                (batch_id, tx_hash, i, leaf.hex()),\n            )\n            con.execute(\n                \"UPDATE ownership_tx SET batch_id = ?, \"\n                \"retry_count = COALESCE(retry_count, 0) + 0 \"\n                \"WHERE tx_hash = ?\",\n                (batch_id, tx_hash),\n            )\n            claimed.append({\"tx_hash\": tx_hash, \"leaf_index\": i,\n                           \"leaf_hash\": leaf.hex()})\n        con.commit()\n        # Attach proofs now that the full leaf set is fixed.\n        tx_hashes = [item[\"tx_hash\"] for item in claimed]\n        for item in claimed:\n            proof = merkle_proof(tx_hashes, item[\"leaf_index\"])\n            con.execute(\n                \"UPDATE anchor_batch_items SET merkle_proof = ? \"", "file": "ownership_ledger.py", "id": "hunk-12", "note": {"whyNow": "With the Merkle primitives in place, the system needs a way to verify that a specific transaction is included in a batch (inclusion proof check) and to atomically lease a set of unanchored transactions into a new batch for processing.", "beforeProse": "No batch inclusion verification or batch claiming logic existed. Transactions could only be anchored individually.", "afterProse": "`verify_batch_inclusion` recomputes the Merkle root from a single leaf hash and its inclusion proof steps, returning True only if the result matches the expected root. `claim_anchor_batch` is the core scheduling function: it first reclaims items from prior FAILED batches whose lease expired and whose retry count is below the configured maximum, then selects up to `CC_ANCHOR_BATCH_SIZE` unanchored transactions (oldest first), inserts them into a new batch row with a lease deadline, and returns the claimed rows. The reclaim query uses a GROUP BY with HAVING to enforce the retry ceiling at the SQL level."}}, {"hunkHeader": "@@ -448,6 +540,268 @@ def verify_chain(doc_id: str) -> bool: (part 3/4)", "diff": "+                \"WHERE batch_id = ? AND tx_hash = ?\",\n+                (canonical_json(proof), batch_id, item[\"tx_hash\"]),\n+            )\n+        con.commit()\n+        return claimed\n+    finally:\n+        con.close()\n+\n+\n+def _batch_interval_due(con: sqlite3.Connection) -> bool:\n+    \"\"\"True when the last anchored batch is older than the configured\n+    interval (D5: 3600s default) or no batch exists yet.\"\"\"\n+    cur = con.execute(\n+        \"SELECT anchored_at_utc FROM anchor_batch \"\n+        \"WHERE anchor_status = 'ANCHORED' ORDER BY batch_id DESC LIMIT 1\")\n+    row = cur.fetchone()\n+    if row is None or not row[0]:\n+        return True\n+    try:\n+        last = datetime.fromisoformat(row[0]).timestamp()\n+    except ValueError:\n+        return True\n+    return (_now() - last) >= _anchor_batch_interval()\n+\n+\n+def finalize_batch(batch_id: int, anchor_txid: str | None,\n+                   anchor_status: str, anchor_error: str | None = None) -> None:\n+    \"\"\"Record the outcome of a batch anchor attempt (D5: retry_count up to\n+    max_retries; on exhaustion the items stay FAILED and are not reclaimed).\"\"\"\n+    con = _connect()\n+    try:\n+        if anchor_status == \"ANCHORED\":\n+            con.execute(\n+                \"UPDATE anchor_batch SET anchor_txid = ?, anchor_status = ?, \"\n+                \"anchor_error = NULL, anchored_at_utc = ?, lease_expires_at = NULL \"\n+                \"WHERE batch_id = ?\",\n+                (anchor_txid, anchor_status,\n+                 datetime.now(timezone.utc).isoformat(), batch_id),\n+            )\n+            con.execute(\n+                \"UPDATE ownership_tx SET anchor_txid = ?, anchor_network = ?, \"\n+                \"anchor_status = 'ANCHORED', anchor_error = NULL \"\n+                \"WHERE batch_id = ?\",\n+                (anchor_txid, \"bsv_testnet\", batch_id),\n+            )\n+        else:\n+            con.execute(\n+                \"UPDATE anchor_batch SET anchor_status = 'FAILED', \"\n+                \"anchor_error = ?, retry_count = retry_count + 1, \"\n+                \"lease_expires_at = NULL WHERE batch_id = ?\",\n+                (anchor_error, batch_id),\n+            )\n+            con.execute(\n+                \"UPDATE ownership_tx SET anchor_status = 'FAILED', \"\n+                \"anchor_error = ? WHERE batch_id = ?\",\n+                (anchor_error, batch_id),\n+            )\n+        con.commit()\n+    finally:\n+        con.close()\n+\n+", "clean": "                \"WHERE batch_id = ? AND tx_hash = ?\",\n                (canonical_json(proof), batch_id, item[\"tx_hash\"]),\n            )\n        con.commit()\n        return claimed\n    finally:\n        con.close()\n\n\ndef _batch_interval_due(con: sqlite3.Connection) -> bool:\n    \"\"\"True when the last anchored batch is older than the configured\n    interval (D5: 3600s default) or no batch exists yet.\"\"\"\n    cur = con.execute(\n        \"SELECT anchored_at_utc FROM anchor_batch \"\n        \"WHERE anchor_status = 'ANCHORED' ORDER BY batch_id DESC LIMIT 1\")\n    row = cur.fetchone()\n    if row is None or not row[0]:\n        return True\n    try:\n        last = datetime.fromisoformat(row[0]).timestamp()\n    except ValueError:\n        return True\n    return (_now() - last) >= _anchor_batch_interval()\n\n\ndef finalize_batch(batch_id: int, anchor_txid: str | None,\n                   anchor_status: str, anchor_error: str | None = None) -> None:\n    \"\"\"Record the outcome of a batch anchor attempt (D5: retry_count up to\n    max_retries; on exhaustion the items stay FAILED and are not reclaimed).\"\"\"\n    con = _connect()\n    try:\n        if anchor_status == \"ANCHORED\":\n            con.execute(\n                \"UPDATE anchor_batch SET anchor_txid = ?, anchor_status = ?, \"\n                \"anchor_error = NULL, anchored_at_utc = ?, lease_expires_at = NULL \"\n                \"WHERE batch_id = ?\",\n                (anchor_txid, anchor_status,\n                 datetime.now(timezone.utc).isoformat(), batch_id),\n            )\n            con.execute(\n                \"UPDATE ownership_tx SET anchor_txid = ?, anchor_network = ?, \"\n                \"anchor_status = 'ANCHORED', anchor_error = NULL \"\n                \"WHERE batch_id = ?\",\n                (anchor_txid, \"bsv_testnet\", batch_id),\n            )\n        else:\n            con.execute(\n                \"UPDATE anchor_batch SET anchor_status = 'FAILED', \"\n                \"anchor_error = ?, retry_count = retry_count + 1, \"\n                \"lease_expires_at = NULL WHERE batch_id = ?\",\n                (anchor_error, batch_id),\n            )\n            con.execute(\n                \"UPDATE ownership_tx SET anchor_status = 'FAILED', \"\n                \"anchor_error = ? WHERE batch_id = ?\",\n                (anchor_error, batch_id),\n            )\n        con.commit()\n    finally:\n        con.close()\n\n", "file": "ownership_ledger.py", "id": "hunk-13", "note": {"whyNow": "Once a batch is claimed and processed externally, the ledger must record the outcome and enforce the rate-limiting interval between successive anchored batches (D5). The finalize function also handles retry-count increment on failure.", "beforeProse": "There was no mechanism to persist batch outcomes or gate batch creation by elapsed time.", "afterProse": "`_batch_interval_due` queries the most recent ANCHORED batch and returns True if it is older than the configured interval (default 3600 s) or if no anchored batch exists. `finalize_batch` branches on the outcome: on success it stamps the batch and its constituent transactions with the anchor transaction ID and clears the lease; on failure it increments `retry_count`, records the error, and clears the lease so the reclaim logic in `claim_anchor_batch` can pick it up on the next cycle."}}, {"hunkHeader": "@@ -448,6 +540,268 @@ def verify_chain(doc_id: str) -> bool: (part 4/4)", "diff": "+def get_batch_proof(tx_hash: str) -> dict | None:\n+    \"\"\"Return {\"batch_id\", \"merkle_root\", \"merkle_proof\", \"anchor_txid\",\n+    \"anchor_status\"} for a batched tx, or None.\"\"\"\n+    con = _connect()\n+    try:\n+        cur = con.execute(\n+            \"SELECT b.batch_id, b.anchor_txid, b.anchor_status, \"\n+            \"i.merkle_proof, \"\n+            \"(SELECT GROUP_CONCAT(t.tx_hash, ',') FROM (\"\n+            \"  SELECT tx_hash FROM anchor_batch_items \"\n+            \"  WHERE batch_id = b.batch_id ORDER BY leaf_index\"\n+            \") t2 JOIN ownership_tx t ON t.tx_hash = t2.tx_hash) AS tx_hashes \"\n+            \"FROM anchor_batch_items i JOIN anchor_batch b \"\n+            \"ON b.batch_id = i.batch_id WHERE i.tx_hash = ?\",\n+            (tx_hash,),\n+        )\n+        row = cur.fetchone()\n+        if row is None:\n+            return None\n+        batch_id, anchor_txid, anchor_status, proof_json, tx_hashes_csv = row\n+        if not tx_hashes_csv:\n+            return None\n+        tx_hashes = tx_hashes_csv.split(\",\")\n+        root = merkle_root_hex(tx_hashes)\n+        return {\n+            \"batch_id\": batch_id,\n+            \"merkle_root\": root,\n+            \"merkle_proof\": json.loads(proof_json) if proof_json else [],\n+            \"anchor_txid\": anchor_txid,\n+            \"anchor_status\": anchor_status,\n+        }\n+    finally:\n+        con.close()\n+\n+\n def _cli_verify_anchor(doc_id: str) -> int:\n     rows = _tx_rows(doc_id)\n     if not rows:", "clean": "def get_batch_proof(tx_hash: str) -> dict | None:\n    \"\"\"Return {\"batch_id\", \"merkle_root\", \"merkle_proof\", \"anchor_txid\",\n    \"anchor_status\"} for a batched tx, or None.\"\"\"\n    con = _connect()\n    try:\n        cur = con.execute(\n            \"SELECT b.batch_id, b.anchor_txid, b.anchor_status, \"\n            \"i.merkle_proof, \"\n            \"(SELECT GROUP_CONCAT(t.tx_hash, ',') FROM (\"\n            \"  SELECT tx_hash FROM anchor_batch_items \"\n            \"  WHERE batch_id = b.batch_id ORDER BY leaf_index\"\n            \") t2 JOIN ownership_tx t ON t.tx_hash = t2.tx_hash) AS tx_hashes \"\n            \"FROM anchor_batch_items i JOIN anchor_batch b \"\n            \"ON b.batch_id = i.batch_id WHERE i.tx_hash = ?\",\n            (tx_hash,),\n        )\n        row = cur.fetchone()\n        if row is None:\n            return None\n        batch_id, anchor_txid, anchor_status, proof_json, tx_hashes_csv = row\n        if not tx_hashes_csv:\n            return None\n        tx_hashes = tx_hashes_csv.split(\",\")\n        root = merkle_root_hex(tx_hashes)\n        return {\n            \"batch_id\": batch_id,\n            \"merkle_root\": root,\n            \"merkle_proof\": json.loads(proof_json) if proof_json else [],\n            \"anchor_txid\": anchor_txid,\n            \"anchor_status\": anchor_status,\n        }\n    finally:\n        con.close()\n\n\ndef _cli_verify_anchor(doc_id: str) -> int:\n    rows = _tx_rows(doc_id)\n    if not rows:", "file": "ownership_ledger.py", "id": "hunk-14", "note": {"whyNow": "External consumers (e.g., verifiers or API clients) need a single query to retrieve the full Merkle proof for a specific transaction within its batch, including the recomputed root and the on-chain anchor status.", "beforeProse": "No read-side helper existed to assemble a complete batch proof from the database for a given transaction hash.", "afterProse": "`get_batch_proof` joins `anchor_batch_items` with `anchor_batch`, reconstructs the ordered leaf list via a correlated subquery with GROUP_CONCAT, recomputes the Merkle root in Python, and returns a dictionary containing the batch_id, merkle_root, merkle_proof (deserialized from JSON), anchor_txid, and anchor_status. This is the public-facing proof retrieval point for the batch anchoring feature."}}], "briefing": "Hunks 7–10 of ownership_ledger.py introduce a complete batching subsystem for the anchoring pipeline. Previously, every ownership transaction was anchored immediately and individually. These changes add a parallel 'batch' mode where transactions are queued into a Merkle tree, and a single batch anchor is broadcast on behalf of many items. The design is additive and non-breaking: the existing immediate path remains the default, and the batch path is activated only when the environment variable CC_ANCHOR_MODE is set to 'batch'.\n\nHunk 7 lays down the constant vocabulary for the batching feature—mode identifiers, lease durations, interval windows, and retry ceilings. Hunk 8 provides the accessor functions that read these values from environment variables with safe fallbacks, following the same defensive parsing pattern used throughout the module. Hunk 9 wires the new SQLite schema: two new tables (anchor_batch and anchor_batch_items) plus three new nullable columns on the existing ownership_tx table, all created idempotently so that existing databases migrate cleanly.\n\nHunk 10 is the integration point: it inserts a short-circuit branch at the top of _anchor_and_record so that when batch mode is active, the function records a placeholder anchor status of 'NONE' and returns immediately, deferring the real anchoring work to a separate batch-anchoring process that will consume the queued items later. This keeps the hot path fast and decouples the Merkle-batching concern from the per-transaction write path.", "srQuizzes": [{"id": "contextcut-merkle-batching-core-02_f2_b1-q1", "afterStepId": "hunk-7", "spiralFrom": "", "q": "What is the purpose of ANCHOR_BATCH_LEASE_SECONDS = 300?", "options": ["It sets the default lease duration (in seconds) during which a batch anchorer exclusively owns a batch before it can be reclaimed.", "It sets the maximum time a transaction can remain unanchored before being garbage-collected.", "It defines the interval between successive batch anchor broadcasts.", "It caps the number of retries for a failed batch anchor."], "answer": 0, "explain": "ANCHOR_BATCH_LEASE_SECONDS represents the lease window: once a batch anchorer claims a batch, it holds exclusive ownership for up to 300 seconds (the default). If it doesn't complete within that window, another worker can pick it up.", "ref": "hunk-7"}, {"id": "contextcut-merkle-batching-core-02_f2_b1-q2", "afterStepId": "hunk-8", "spiralFrom": "", "q": "Why does _anchor_batch_max_retries use max(0, retries) while the other accessors use max(1, ...)?", "options": ["Because zero retries is a valid configuration (meaning 'don't retry'), whereas zero batch size or interval would be nonsensical.", "Because it was an oversight and should also use max(1, ...).", "Because retries are counted differently from time durations.", "Because max(0, ...) prevents negative values but also allows the caller to disable retries entirely."], "answer": 0, "explain": "A retry count of zero is meaningful—it means the batch anchorer will attempt once and give up. In contrast, a batch size or interval of zero would cause division-by-zero or infinite loops, so those are clamped to a minimum of 1.", "ref": "hunk-8"}, {"id": "contextcut-merkle-batching-core-02_f2_b1-q3", "afterStepId": "hunk-9", "spiralFrom": "", "q": "Why does _migrate_batch_columns use PRAGMA table_info before issuing ALTER TABLE?", "options": ["Because SQLite does not support IF NOT EXISTS for ALTER TABLE ADD COLUMN, so the code must check whether the column already exists to avoid an error on repeated migrations.", "Because PRAGMA table_info is faster than a SELECT COUNT query.", "Because ALTER TABLE requires a transaction and PRAGMA provides one.", "Because the function needs to determine the column's data type dynamically."], "answer": 0, "explain": "SQLite's ALTER TABLE ADD COLUMN does not support an IF NOT EXISTS clause. The migration must first inspect the existing schema via PRAGMA table_info to determine whether the column is already present, then conditionally issue the ALTER TABLE only if it is missing.", "ref": "hunk-9"}, {"id": "contextcut-merkle-batching-core-02_f2_b1-q4", "afterStepId": "hunk-10", "spiralFrom": "", "q": "In hunk-10, why does the batch-mode branch record the anchor status as 'NONE' rather than 'PENDING'?", "options": ["Because 'NONE' signals that no anchor has been broadcast yet for this individual transaction—the batch anchor will produce a single anchor_txid for the entire Merkle root, not per-item.", "Because 'PENDING' is reserved for the anchor_batch table's anchor_status column, not for individual transaction records.", "Because the function returns early and never reaches the code that would set 'PENDING'.", "Both A and B are correct."], "answer": 3, "explain": "The per-transaction record uses 'NONE' because the actual anchor_txid will be assigned at the batch level (in anchor_batch), not at the individual item level. The 'PENDING' status lives on the anchor_batch table to track whether the batch-level anchor has been broadcast. The two statuses serve different semantic roles in the schema.", "ref": "hunk-10"}, {"id": "contextcut-merkle-batching-core-02_f2_b2-q1", "afterStepId": "hunk-11", "spiralFrom": "", "q": "What padding strategy does the merkle_root function use when a level has an odd number of nodes?", "options": ["It pads with a zero byte string", "It duplicates the last leaf in the level", "It drops the last node", "It inserts a hash of an empty string"], "answer": 1, "explain": "The code appends `level[-1]` (the last element) when `len(level) % 2 == 1`, which is the duplicate-last-leaf padding rule locked in design decision D2.", "ref": "hunk-11"}, {"id": "contextcut-merkle-batching-core-02_f2_b2-q2", "afterStepId": "hunk-12", "spiralFrom": "", "q": "In claim_anchor_batch, what condition prevents a FAILED batch from being reclaimed?", "options": ["The batch has no items", "The batch's lease has not expired", "The batch's retry_count has reached the configured maximum", "The batch is older than the interval threshold"], "answer": 2, "explain": "The SQL query uses `HAVING MAX(b.retry_count) < ?` with the configured max_retries value, so batches that have exhausted their retries are excluded from the reclaimable set.", "ref": "hunk-12"}, {"id": "contextcut-merkle-batching-core-02_f2_b2-q3", "afterStepId": "hunk-13", "spiralFrom": "", "q": "What happens to retry_count when finalize_batch is called with a non-ANCHORED status?", "options": ["It is reset to zero", "It is decremented by one", "It is incremented by one", "It is left unchanged"], "answer": 2, "explain": "The UPDATE statement in the failure branch explicitly sets `retry_count = retry_count + 1`, incrementing the counter so the reclaim logic can track how many attempts have been made.", "ref": "hunk-13"}, {"id": "contextcut-merkle-batching-core-02_f2_b2-q4", "afterStepId": "hunk-14", "spiralFrom": "", "q": "How does get_batch_proof reconstruct the ordered list of transaction hashes for the Merkle root?", "options": ["It reads a pre-stored root from the database", "It uses a correlated subquery with GROUP_CONCAT ordered by leaf_index", "It sorts the hashes lexicographically in Python", "It queries ownership_tx without any ordering"], "answer": 1, "explain": "The SQL uses a correlated subquery that selects tx_hash from anchor_batch_items ordered by leaf_index, then joins back through ownership_tx and concatenates with GROUP_CONCAT, preserving the deterministic leaf order needed for the Merkle root.", "ref": "hunk-14"}]}, {"file": "scripts/verify_receipt.py", "hunks": [{"hunkHeader": "@@ -28,6 +28,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey", "diff": "@@ -28,6 +28,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey\n \n COMMIT_VERSION = \"cc-commit-v1\"\n WOC_BASE_URL = \"https://api.whatsonchain.com/v1/bsv/test\"\n+NODE_DOMAIN = b\"cc-node-v1\"\n+VAULT_V2_PREFIX = b\"CC_VAULT\\x00v2\\x00\"\n \n \n def canonical_json(payload: dict) -> str:", "clean": "\nCOMMIT_VERSION = \"cc-commit-v1\"\nWOC_BASE_URL = \"https://api.whatsonchain.com/v1/bsv/test\"\nNODE_DOMAIN = b\"cc-node-v1\"\nVAULT_V2_PREFIX = b\"CC_VAULT\\x00v2\\x00\"\n\n\ndef canonical_json(payload: dict) -> str:", "file": "scripts/verify_receipt.py", "id": "hunk-15", "note": {"whyNow": "Before adding the merkle and vault-v2 functions, the script needs the binary constants they reference. Placing them alongside the existing COMMIT_VERSION and WOC_BASE_URL keeps all protocol-level constants in one place.", "beforeProse": "The module defines COMMIT_VERSION and WOC_BASE_URL as module-level constants, then moves on to the canonical_json helper.", "afterProse": "Two new constants appear: NODE_DOMAIN (b\"cc-node-v1\") for domain separation in node-level commitments, and VAULT_V2_PREFIX (b\"CC_VAULT\\x00v2\\x00\") which is the binary prefix prepended to a 32-byte merkle root to form the v2 vault OP_RETURN payload."}}, {"hunkHeader": "@@ -61,6 +63,55 @@ def commitment_hash_of(payload: dict, prev_tx_hash: str, ts_utc: str,", "diff": "@@ -61,6 +63,55 @@ def commitment_hash_of(payload: dict, prev_tx_hash: str, ts_utc: str,\n     return hashlib.sha256(preimage).hexdigest()\n \n \n+def verify_merkle_proof(leaf_hex: str, proof: object) -> list[str]:\n+    \"\"\"Recompute the merkle root from a leaf hash and its sibling path.\n+\n+    ``proof`` is a list of {\"pos\": \"L\"|\"R\", \"hash\": \"<hex>\"} siblings.\n+    \"\"\"\n+    if not isinstance(proof, list) or not proof:\n+        return [\"merkle_proof must be a non-empty sibling list\"]\n+    try:\n+        cur = bytes.fromhex(leaf_hex)\n+    except (ValueError, TypeError):\n+        return [\"merkle leaf hash is not valid hex\"]\n+    for i, sib in enumerate(proof):\n+        if not isinstance(sib, dict):\n+            return f\"merkle sibling #{i} is not an object\"\n+        pos = sib.get(\"pos\")\n+        sib_hex = sib.get(\"hash\") or \"\"\n+        try:\n+            sib_bytes = bytes.fromhex(sib_hex)\n+        except ValueError:\n+            return f\"merkle sibling #{i} hash is not valid hex\"\n+        if pos == \"L\":\n+            cur = hashlib.sha256(sib_bytes + cur).digest()\n+        elif pos == \"R\":\n+            cur = hashlib.sha256(cur + sib_bytes).digest()\n+        else:\n+            return f\"merkle sibling #{i} pos must be 'L' or 'R'\"\n+    return []\n+\n+\n+def merkle_root_hex(leaf_hex: str, proof: object) -> str | None:\n+    \"\"\"Return the recomputed merkle root hex, or None on malformed input.\"\"\"\n+    if verify_merkle_proof(leaf_hex, proof) != []:\n+        return None\n+    cur = bytes.fromhex(leaf_hex)\n+    for sib in proof:\n+        sib_bytes = bytes.fromhex(sib[\"hash\"])\n+        cur = (hashlib.sha256(sib_bytes + cur).digest()\n+               if sib[\"pos\"] == \"L\" else hashlib.sha256(cur + sib_bytes).digest())\n+    return cur.hex()\n+\n+\n+def vault_v2_preimage(root_hex: str) -> bytes:\n+    \"\"\"CC_VAULT\\\\x00v2\\\\x00<32-byte root> — the v2 vault OP_RETURN payload.\"\"\"\n+    root_bytes = bytes.fromhex(root_hex.strip())\n+    if len(root_bytes) != 32:\n+        raise ValueError(f\"merkle_root must be 32 bytes, got {len(root_bytes)}\")\n+    return VAULT_V2_PREFIX + root_bytes\n+\n+\n def verify_receipt(receipt: dict, pdf_path: str | None = None) -> list[str]:\n     \"\"\"Return a list of failure reasons (empty = verified).\"\"\"\n     errors: list[str] = []", "clean": "    return hashlib.sha256(preimage).hexdigest()\n\n\ndef verify_merkle_proof(leaf_hex: str, proof: object) -> list[str]:\n    \"\"\"Recompute the merkle root from a leaf hash and its sibling path.\n\n    ``proof`` is a list of {\"pos\": \"L\"|\"R\", \"hash\": \"<hex>\"} siblings.\n    \"\"\"\n    if not isinstance(proof, list) or not proof:\n        return [\"merkle_proof must be a non-empty sibling list\"]\n    try:\n        cur = bytes.fromhex(leaf_hex)\n    except (ValueError, TypeError):\n        return [\"merkle leaf hash is not valid hex\"]\n    for i, sib in enumerate(proof):\n        if not isinstance(sib, dict):\n            return f\"merkle sibling #{i} is not an object\"\n        pos = sib.get(\"pos\")\n        sib_hex = sib.get(\"hash\") or \"\"\n        try:\n            sib_bytes = bytes.fromhex(sib_hex)\n        except ValueError:\n            return f\"merkle sibling #{i} hash is not valid hex\"\n        if pos == \"L\":\n            cur = hashlib.sha256(sib_bytes + cur).digest()\n        elif pos == \"R\":\n            cur = hashlib.sha256(cur + sib_bytes).digest()\n        else:\n            return f\"merkle sibling #{i} pos must be 'L' or 'R'\"\n    return []\n\n\ndef merkle_root_hex(leaf_hex: str, proof: object) -> str | None:\n    \"\"\"Return the recomputed merkle root hex, or None on malformed input.\"\"\"\n    if verify_merkle_proof(leaf_hex, proof) != []:\n        return None\n    cur = bytes.fromhex(leaf_hex)\n    for sib in proof:\n        sib_bytes = bytes.fromhex(sib[\"hash\"])\n        cur = (hashlib.sha256(sib_bytes + cur).digest()\n               if sib[\"pos\"] == \"L\" else hashlib.sha256(cur + sib_bytes).digest())\n    return cur.hex()\n\n\ndef vault_v2_preimage(root_hex: str) -> bytes:\n    \"\"\"CC_VAULT\\\\x00v2\\\\x00<32-byte root> — the v2 vault OP_RETURN payload.\"\"\"\n    root_bytes = bytes.fromhex(root_hex.strip())\n    if len(root_bytes) != 32:\n        raise ValueError(f\"merkle_root must be 32 bytes, got {len(root_bytes)}\")\n    return VAULT_V2_PREFIX + root_bytes\n\n\ndef verify_receipt(receipt: dict, pdf_path: str | None = None) -> list[str]:\n    \"\"\"Return a list of failure reasons (empty = verified).\"\"\"\n    errors: list[str] = []", "file": "scripts/verify_receipt.py", "id": "hunk-16", "note": {"whyNow": "With the constants in place, the script needs the actual verification logic for merkle proofs and the vault v2 preimage construction. These are pure computational helpers that the main verify_receipt function will call.", "beforeProse": "After commitment_hash_of, the next function defined is verify_receipt, which performs the top-level receipt validation.", "afterProse": "Three new functions are inserted: verify_merkle_proof walks a sibling path to validate and returns a list of error strings; merkle_root_hex performs the same walk but returns the final root as hex (or None on failure); vault_v2_preimage constructs the binary payload by concatenating VAULT_V2_PREFIX with the 32-byte root. All three are self-contained and testable in isolation."}}, {"hunkHeader": "@@ -113,6 +164,22 @@ def verify_receipt(receipt: dict, pdf_path: str | None = None) -> list[str]:", "diff": "@@ -113,6 +164,22 @@ def verify_receipt(receipt: dict, pdf_path: str | None = None) -> list[str]:\n             receipt.get(\"ts_utc\") or \"\", salt_hex):\n         errors.append(\"commitment_hash does not match the salted preimage\")\n \n+    batch = receipt.get(\"batch\")\n+    if batch is not None:\n+        if not isinstance(batch, dict):\n+            errors.append(\"batch must be an object when present\")\n+        else:\n+            root_hex = (batch.get(\"merkle_root\") or \"\").lower()\n+            leaf_hex = (receipt.get(\"tx_hash\") or \"\").lower()\n+            if not root_hex:\n+                errors.append(\"batch is missing merkle_root\")\n+            else:\n+                recomputed = merkle_root_hex(leaf_hex, receipt.get(\"merkle_proof\"))\n+                if recomputed is None:\n+                    errors.append(\"merkle_proof is malformed\")\n+                elif recomputed != root_hex:\n+                    errors.append(\"merkle_proof does not recompute to batch.merkle_root\")\n+\n     return errors\n \n ", "clean": "            receipt.get(\"ts_utc\") or \"\", salt_hex):\n        errors.append(\"commitment_hash does not match the salted preimage\")\n\n    batch = receipt.get(\"batch\")\n    if batch is not None:\n        if not isinstance(batch, dict):\n            errors.append(\"batch must be an object when present\")\n        else:\n            root_hex = (batch.get(\"merkle_root\") or \"\").lower()\n            leaf_hex = (receipt.get(\"tx_hash\") or \"\").lower()\n            if not root_hex:\n                errors.append(\"batch is missing merkle_root\")\n            else:\n                recomputed = merkle_root_hex(leaf_hex, receipt.get(\"merkle_proof\"))\n                if recomputed is None:\n                    errors.append(\"merkle_proof is malformed\")\n                elif recomputed != root_hex:\n                    errors.append(\"merkle_proof does not recompute to batch.merkle_root\")\n\n    return errors\n\n", "file": "scripts/verify_receipt.py", "id": "hunk-17", "note": {"whyNow": "The helper functions exist but are unused until the main verification flow incorporates them. This hunk adds the batch-checking branch inside verify_receipt.", "beforeProse": "After verifying the commitment hash, verify_receipt simply returns the accumulated errors list.", "afterProse": "A new conditional block checks whether the receipt contains a \"batch\" object. If present, it extracts the merkle_root, uses the receipt's tx_hash as the leaf, calls merkle_root_hex with the receipt's merkle_proof, and appends an error if the recomputed root doesn't match. This makes batch verification an opt-in path—receipts without a batch field skip it entirely."}}, {"hunkHeader": "@@ -127,7 +194,13 @@ def verify_against_bundle(receipt: dict, bundle_path: str) -> list[str]:", "diff": "@@ -127,7 +194,13 @@ def verify_against_bundle(receipt: dict, bundle_path: str) -> list[str]:\n \n \n def verify_against_woc(receipt: dict, base_url: str = WOC_BASE_URL) -> list[str]:\n-    \"\"\"Confirm the anchor tx's OP_RETURN carries the commitment hash.\"\"\"\n+    \"\"\"Confirm the anchor tx's OP_RETURN carries the commitment hash.\n+\n+    When the receipt carries a batch, the v2 preimage\n+    CC_VAULT\\\\x00v2\\\\x00<merkle_root> is checked against the cc-node-v1\n+    domain-tagged OP_RETURN payload; the v1 commitment-hash path is intact\n+    for unbatched receipts.\n+    \"\"\"\n     anchor_txid = receipt.get(\"anchor_txid\")\n     if not anchor_txid:\n         return [\"no anchor_txid in receipt\"]", "clean": "\n\ndef verify_against_woc(receipt: dict, base_url: str = WOC_BASE_URL) -> list[str]:\n    \"\"\"Confirm the anchor tx's OP_RETURN carries the commitment hash.\n\n    When the receipt carries a batch, the v2 preimage\n    CC_VAULT\\\\x00v2\\\\x00<merkle_root> is checked against the cc-node-v1\n    domain-tagged OP_RETURN payload; the v1 commitment-hash path is intact\n    for unbatched receipts.\n    \"\"\"\n    anchor_txid = receipt.get(\"anchor_txid\")\n    if not anchor_txid:\n        return [\"no anchor_txid in receipt\"]", "file": "scripts/verify_receipt.py", "id": "hunk-18", "note": {"whyNow": "The docstring of verify_against_woc should reflect the new verification pathway so that callers and future readers understand the dual-path design.", "beforeProse": "The docstring is a single line: \"Confirm the anchor tx's OP_RETURN carries the commitment hash.\"", "afterProse": "The docstring is expanded to explain that when a receipt carries a batch, the v2 preimage (CC_VAULT\\x00v2\\x00<merkle_root>) is checked against the domain-tagged OP_RETURN payload, while the original v1 commitment-hash path remains for unbatched receipts."}}, {"hunkHeader": "@@ -137,6 +210,17 @@ def verify_against_woc(receipt: dict, base_url: str = WOC_BASE_URL) -> list[str]", "diff": "@@ -137,6 +210,17 @@ def verify_against_woc(receipt: dict, base_url: str = WOC_BASE_URL) -> list[str]\n             body = json.loads(resp.read())\n     except Exception as exc:\n         return [f\"WOC fetch failed: {exc}\"]\n+    batch = receipt.get(\"batch\")\n+    if isinstance(batch, dict) and batch.get(\"merkle_root\"):\n+        try:\n+            needle = vault_v2_preimage(batch[\"merkle_root\"]).hex()\n+        except ValueError as exc:\n+            return [f\"invalid batch merkle_root: {exc}\"]\n+        for out in body.get(\"scriptPubKeys\", []):\n+            script_hex = (out.get(\"scriptHex\") or \"\").lower()\n+            if needle in script_hex:\n+                return []\n+        return [\"anchor tx OP_RETURN does not contain the CC_VAULT v2 root payload\"]\n     commitment_hex = (receipt.get(\"commitment_hash\") or \"\").lower()\n     for out in body.get(\"scriptPubKeys\", []):\n         script_hex = (out.get(\"scriptHex\") or \"\").lower()", "clean": "            body = json.loads(resp.read())\n    except Exception as exc:\n        return [f\"WOC fetch failed: {exc}\"]\n    batch = receipt.get(\"batch\")\n    if isinstance(batch, dict) and batch.get(\"merkle_root\"):\n        try:\n            needle = vault_v2_preimage(batch[\"merkle_root\"]).hex()\n        except ValueError as exc:\n            return [f\"invalid batch merkle_root: {exc}\"]\n        for out in body.get(\"scriptPubKeys\", []):\n            script_hex = (out.get(\"scriptHex\") or \"\").lower()\n            if needle in script_hex:\n                return []\n        return [\"anchor tx OP_RETURN does not contain the CC_VAULT v2 root payload\"]\n    commitment_hex = (receipt.get(\"commitment_hash\") or \"\").lower()\n    for out in body.get(\"scriptPubKeys\", []):\n        script_hex = (out.get(\"scriptHex\") or \"\").lower()", "file": "scripts/verify_receipt.py", "id": "hunk-19", "note": {"whyNow": "The verification function previously only knew how to check a single commitment hash against on-chain scriptPubKeys. With the introduction of batch receipts that carry a Merkle root, a new branch is needed to validate that the root's preimage actually appears in the anchor transaction.", "beforeProse": "After the WOC fetch succeeds and the response body is parsed, the function immediately proceeds to extract `commitment_hash` from the receipt and search for it among the transaction's scriptPubKeys. There is no awareness of batch-level Merkle roots.", "afterProse": "A new conditional block is inserted between the fetch and the single-commitment check. It first tests whether the receipt contains a `batch` dict with a truthy `merkle_root`. If so, it calls `vault_v2_preimage` on that root to derive the expected hex needle, then scans the anchor transaction's scriptPubKeys for that needle. A match yields an empty error list (success); no match produces a descriptive error. If the preimage derivation itself raises a `ValueError`, that is caught and surfaced as an error. Only when the batch path is absent does execution fall through to the original single-commitment logic below."}}], "briefing": "These four hunks extend the receipt verification script to support a new \"batch\" verification pathway. Previously, the script could only verify individual receipt commitments via a salted hash. Now it understands a merkle-tree structure where multiple receipts are grouped into a batch, each receipt's transaction hash serving as a leaf in that tree. The verification chain goes: leaf → merkle proof → root → vault v2 preimage → on-chain OP_RETURN.\n\nThe first hunk introduces two new module-level constants: NODE_DOMAIN (a domain-separation tag for the node) and VAULT_V2_PREFIX (the binary prefix for the v2 vault OP_RETURN payload). These constants are consumed by the helper functions added in the second hunk.\n\nThe second hunk adds three new functions: verify_merkle_proof (validates a merkle sibling path and returns errors), merkle_root_hex (returns the recomputed root hex or None), and vault_v2_preimage (constructs the binary preimage for the on-chain commitment). These form the computational backbone for batch verification.\n\nThe third hunk wires the merkle verification into the main verify_receipt function. If the receipt contains a \"batch\" object with a merkle_root, the script recomputes the root from the receipt's tx_hash (as a leaf) and the provided merkle_proof, then checks it matches. The fourth hunk updates the docstring of verify_against_woc to document the new v2 preimage pathway, though the actual on-chain verification logic change is not shown in these hunks.", "srQuizzes": [{"id": "contextcut-merkle-batching-core-02_f3_b1-q1", "afterStepId": "hunk-16", "spiralFrom": "", "q": "In verify_merkle_proof, what does the function return when the proof is valid?", "options": ["The recomputed merkle root as a hex string", "An empty list []", "The leaf hash in bytes", "None"], "answer": 1, "explain": "verify_merkle_proof returns a list of error strings. When the proof is valid (no errors found), it returns an empty list []. The companion function merkle_root_hex is the one that returns the hex string.", "ref": "hunk-16"}, {"id": "contextcut-merkle-batching-core-02_f3_b1-q2", "afterStepId": "hunk-17", "spiralFrom": "hunk-16", "q": "In the batch verification branch of verify_receipt, what value is used as the merkle leaf?", "options": ["The salt_hex from the receipt", "The receipt's tx_hash", "The commitment_hash", "The anchor_txid"], "answer": 1, "explain": "The code sets leaf_hex = (receipt.get(\"tx_hash\") or \"\").lower(), meaning the receipt's transaction hash serves as the merkle tree leaf for recomputation.", "ref": "hunk-17"}, {"id": "contextcut-merkle-batching-core-02_f3_b1-q3", "afterStepId": "hunk-16", "spiralFrom": "", "q": "What is the purpose of vault_v2_preimage?", "options": ["To hash the receipt payload for on-chain commitment", "To construct the binary OP_RETURN payload by prepending VAULT_V2_PREFIX to a 32-byte merkle root", "To parse a merkle proof from a JSON receipt", "To verify the anchor transaction on-chain"], "answer": 1, "explain": "vault_v2_preimage takes a hex-encoded merkle root, validates it is 32 bytes, and returns VAULT_V2_PREFIX + root_bytes—the exact binary payload that should appear in the on-chain OP_RETURN output.", "ref": "hunk-16"}, {"id": "contextcut-merkle-batching-core-02_f3_b2-q1", "afterStepId": "hunk-19", "spiralFrom": "", "q": "What happens if `vault_v2_preimage(batch[\"merkle_root\"])` raises a ValueError?", "options": ["The function silently skips the batch check and falls through to the single-commitment logic.", "The function returns an error list containing the message 'invalid batch merkle_root: ...'.", "The exception propagates uncaught to the caller.", "The function returns an empty list indicating success."], "answer": 1, "explain": "The ValueError is caught in a dedicated except block that returns `[f\"invalid batch merkle_root: {exc}\"]`, surfacing the problem as a verification error rather than letting it propagate or silently falling through.", "ref": "hunk-19"}, {"id": "contextcut-merkle-batching-core-02_f3_b2-q2", "afterStepId": "hunk-19", "spiralFrom": "", "q": "Why does the batch verification path return an empty list `[]` when the needle is found in a scriptPubKey?", "options": ["Because an empty list is the conventional signal for 'no errors' in this function's contract.", "Because the function needs to return the matching scriptPubKey to the caller.", "Because the Merkle root verification is deferred to a later step.", "Because the function encountered a non-fatal issue that should be logged."], "answer": 0, "explain": "Throughout `verify_against_woc`, an empty list of errors signals successful verification. The batch path follows the same convention: finding the needle confirms the on-chain anchor contains the expected payload, so the function returns `[]` to indicate no problems were found.", "ref": "hunk-19"}]}, {"file": "tile_gate.py", "hunks": [{"hunkHeader": "@@ -413,6 +413,8 @@ def _build_receipt(tx: dict, proof: object = None) -> dict:", "diff": "@@ -413,6 +413,8 @@ def _build_receipt(tx: dict, proof: object = None) -> dict:\n         \"anchor_txid\": tx.get(\"anchor_txid\"),\n         \"anchor_status\": tx.get(\"anchor_status\"),\n         \"proof_kind\": proof_kind,\n+        \"batch\": tx.get(\"batch\"),\n+        \"merkle_proof\": tx.get(\"merkle_proof\"),\n     }\n \n ", "clean": "        \"anchor_txid\": tx.get(\"anchor_txid\"),\n        \"anchor_status\": tx.get(\"anchor_status\"),\n        \"proof_kind\": proof_kind,\n        \"batch\": tx.get(\"batch\"),\n        \"merkle_proof\": tx.get(\"merkle_proof\"),\n    }\n\n", "file": "tile_gate.py", "id": "hunk-20", "note": {"whyNow": "The receipt was missing batch and Merkle proof data that downstream consumers need for verification and audit. Adding them here completes the receipt's provenance information.", "beforeProse": "The receipt dictionary included anchor transaction fields and a proof_kind indicator, but had no way to convey which batch a transaction belonged to or what its Merkle proof looked like.", "afterProse": "Two new keys—`batch` and `merkle_proof`—are added to the receipt dictionary, both sourced from the transaction via `.get()` so they safely default to `None` when not present. This allows the receipt to carry full batch and cryptographic proof context."}}], "briefing": "This hunk extends the receipt dictionary produced by `_build_receipt` with two additional fields: `batch` and `merkle_proof`. Both are pulled directly from the transaction dictionary via `.get()`, meaning they will gracefully default to `None` if absent.\n\nThe addition of these fields suggests the receipt format is being enriched to carry batch-level and Merkle-tree provenance information. Previously, the receipt captured anchor-related data and a proof kind, but lacked the specific batch identifier and the actual Merkle proof structure. By surfacing these at the receipt level, downstream consumers—such as verification pipelines or audit tools—can access batch membership and cryptographic proof data without needing to reach back into the raw transaction object.\n\nThis is a straightforward additive change: no existing keys are removed or renamed, and the insertion point keeps the new fields grouped logically after `proof_kind`, maintaining the receipt's structure as a flat dictionary of transaction metadata.", "srQuizzes": [{"id": "contextcut-merkle-batching-core-02_f4_b1-q1", "afterStepId": "hunk-20", "spiralFrom": "", "q": "Why does the hunk use `tx.get(\"batch\")` rather than `tx[\"batch\"]`?", "options": ["Because `.get()` returns `None` when the key is missing, avoiding a KeyError", "Because `.get()` is faster than direct dictionary access", "Because `tx` is not a real dictionary but a list", "Because the batch value must be type-checked before insertion"], "answer": 0, "explain": "Using `.get()` provides a safe default of `None` when the key does not exist, preventing a KeyError. This is consistent with the other fields in the receipt that also use `.get()` for optional transaction data.", "ref": "hunk-20"}]}], "finalQuiz": [{"q": "In bsv_anchor.py, the original build_anchor_tx was refactored into a private helper _build_anchor_tx_raw. What is the key difference in how the OP_RETURN data payload is handled between the two functions?", "options": ["_build_anchor_tx_raw hard-codes the v1 protocol prefix internally, while build_anchor_tx accepts a pre-assembled payload", "_build_anchor_tx_raw accepts a pre-assembled data_payload parameter, while build_anchor_tx constructs the v1-tagged payload and delegates to it", "_build_anchor_tx_raw uses a different transaction structure (2 inputs) to reduce fees for batched operations", "_build_anchor_tx_raw skips the OP_RETURN output entirely and embeds data in the scriptSig"], "answer": 1, "explain": "Hunk 2 and 3 show that _build_anchor_tx_raw was extracted as a private helper that takes a pre-assembled data_payload parameter. The original build_anchor_tx is restored as a thin wrapper that constructs the v1-tagged payload (PROTOCOL_PREFIX + \\x00 + PROTOCOL_VERSION + \\x00 + tx_hash) and passes it to _build_anchor_tx_raw. This eliminates duplication of the transaction-building mechanics.", "ref": "bsv_anchor.py hunk-2, hunk-3, hunk-4"}, {"q": "In ownership_ledger.py, the merkle_root function uses a specific padding rule when the number of leaves at any level is odd. Which design decision does this implement, and how does the padding work?", "options": ["D1: The odd leaf is hashed with a zero byte before pairing", "D2: The last leaf is duplicated to make the count even, then all pairs are hashed bottom-up", "D3: The odd leaf is skipped and the remaining pairs are hashed", "D5: The odd leaf is promoted to the next level without pairing"], "answer": 1, "explain": "Hunk 11 documents the duplicate-last-leaf padding rule (D2). The merkle_root function in ownership_ledger.py implements this: when len(level) is odd, it appends a copy of the last element (level[-1]) to make the count even, then hashes all adjacent pairs. This is a standard Bitcoin-style Merkle tree padding approach.", "ref": "ownership_ledger.py hunk-11"}, {"q": "In ownership_ledger.py, the claim_anchor_batch function handles reclaiming transactions from previously failed batches. Under what condition are failed batch items NOT reclaimed?", "options": ["When the batch has anchor_status 'PENDING'", "When the batch's lease has not yet expired", "When the batch's retry_count has reached or exceeded the configured max_retries", "When the batch contains more items than CC_ANCHOR_BATCH_SIZE"], "answer": 2, "explain": "Hunk 12 shows that claim_anchor_batch first reclaims items from failed batches whose lease has expired AND whose retry_count is still below max_retries. The SQL query uses HAVING MAX(b.retry_count) < ? to filter. Items in batches that have exhausted all retries (retry_count >= max_retries) are left as FAILED and never reclaimed.", "ref": "ownership_ledger.py hunk-12"}, {"q": "In scripts/verify_receipt.py, the verify_against_woc function was extended to handle batch receipts. What specific payload does it search for in the on-chain scriptPubKeys when a batch is present?", "options": ["The commitment hash of the individual receipt payload", "The raw merkle root hex string without any prefix", "The v2 preimage CC_VAULT\\x00v2\\x00<32-byte root> constructed via vault_v2_preimage()", "The leaf hash of the transaction with the cc-node-v1 domain separator"], "answer": 2, "explain": "Hunk 19 shows that when a receipt carries a batch with a merkle_root, verify_against_woc constructs the v2 preimage using vault_v2_preimage(batch['merkle_root']), which returns CC_VAULT\\x00v2\\x00<32-byte root>. It then searches for this needle in the scriptPubKeys. The v1 commitment-hash path remains intact for unbatched receipts.", "ref": "scripts/verify_receipt.py hunk-19"}, {"q": "In ownership_ledger.py, the _anchor_and_record function was modified to support batch mode. What happens when batch mode is active and _anchor_and_record is called?", "options": ["The transaction is broadcast immediately but the result is stored in the batch table", "The function records the tx with anchor_status 'NONE' and returns immediately without broadcasting", "The function queues the transaction and then immediately calls claim_anchor_batch to process it", "The function raises an exception because batch mode requires an external batcher"], "answer": 1, "explain": "Hunk 10 shows that when _anchor_mode() returns ANCHOR_MODE_BATCH, the function calls _record_anchor(tx_hash, None, 'NONE') and returns (None, 'NONE') immediately. It does not broadcast or claim a batch — it simply queues the transaction by recording it with status 'NONE', leaving the actual batching to be handled later by claim_anchor_batch and finalize_batch.", "ref": "ownership_ledger.py hunk-10"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::contextcut-merkle-batching-core';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+const sidebarEl = document.getElementById('sidebar');
+const hudHideBtn = document.getElementById('hudHideBtn');
+const hudShowBtn = document.getElementById('hudShowBtn');
+
+function setSidebarHidden(hidden) {
+  sidebarEl.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('sidebar-collapsed', hidden);
+
+  // Re-measure the 3D viewport when the stage width changes
+  if (threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+
+hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
+hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
+
+// --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
+const backTutorialsBtn = document.getElementById('backTutorialsBtn');
+if (backTutorialsBtn) {
+  try {
+    const backParam = new URLSearchParams(window.location.search).get('back');
+    if (backParam) {
+      const u = new URL(backParam);
+      if (u.protocol === 'https:' && u.hostname === 'stevokeano.github.io') {
+        backTutorialsBtn.href = u.href;
+      }
+    }
+  } catch (_) {}
+  backTutorialsBtn.addEventListener('click', (e) => {
+    if (backTutorialsBtn.getAttribute('href') !== 'tutorials.html') return;
+    try {
+      if (document.referrer && new URL(document.referrer).href !== window.location.href && window.history.length > 1) {
+        e.preventDefault();
+        window.history.back();
+      }
+    } catch (_) {}
+  });
+}
+
+// --- 3D viewport hide/show toggle ---
+const threeToggleBtn = document.getElementById('threeToggleBtn');
+let threeHidden = true;
+function setThreeHidden(hidden) {
+  threeHidden = hidden;
+  if (threeHost) threeHost.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('three-collapsed', hidden);
+  if (threeToggleBtn) {
+    threeToggleBtn.textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    threeToggleBtn.setAttribute('aria-pressed', String(!hidden));
+  }
+  if (!hidden && threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+if (threeToggleBtn) threeToggleBtn.addEventListener('click', () => setThreeHidden(!threeHidden));
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { ...prev, box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function _fmtSrTs(ms) {
+  try { return new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch (_) { return String(ms); }
+}
+function saveSrAnswer(card, idx) {
+  const prev = srState[card.id] || { box: 0, reps: 0 };
+  srState[card.id] = { ...prev, lastAnswer: idx, answeredAt: Date.now() };
+  saveSr();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const _savedSr = srState[card.id] || {};
+  if (_savedSr.answeredAt) { el.title = `Answered: ${_fmtSrTs(_savedSr.answeredAt)}`; }
+  el.addEventListener('click', (ev) => {
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const idx = btns.indexOf(ev.target.closest('button'));
+    if (idx < 0 || idx >= (card.options || []).length) return;
+    saveSrAnswer(card, idx);
+    const tsLabel = `Answered: ${_fmtSrTs(srState[card.id].answeredAt)}`;
+    el.title = tsLabel;
+    btns.forEach((b, bi) => {
+      b.classList.toggle('quiz-answered-saved', bi === idx);
+      if (bi === idx) b.title = tsLabel; else b.removeAttribute('title');
+    });
+  }, true);
+  setTimeout(() => {
+    const s = srState[card.id];
+    if (!s || s.lastAnswer == null) return;
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const b = btns[s.lastAnswer];
+    if (b) {
+      b.classList.add('quiz-answered-saved');
+      if (s.answeredAt) b.title = `Answered: ${_fmtSrTs(s.answeredAt)}`;
+    }
+  }, 0);
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || '3c42a4b';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      // HUD removed: Architecture Overview (H = sum h_i)
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); if (trayToggleBtn) trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+if (trayToggleBtn) trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+setThreeHidden(true);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
