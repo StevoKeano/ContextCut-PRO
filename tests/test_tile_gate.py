@@ -568,3 +568,48 @@ def test_receipt_redaction_omits_seal_digest_and_proof_token(client):
     assert "seal_digest" not in receipt
     assert "token" not in (receipt.get("proof") or {})
     assert receipt.get("proof_kind") is None
+
+
+def test_receipt_batched_merkle_proof_and_redaction():
+    import json
+
+    merkle_proof_list = ["aa" * 32, "bb" * 32, "cc" * 32]
+    tx = {
+        "batch_id": "batch-0001",
+        "anchor_txid": "ff" * 32,
+        "merkle_root": "dd" * 32,
+        "merkle_proof": json.dumps(merkle_proof_list),
+        "seal_digest": "ee" * 32,
+    }
+    proof = {"kind": "lease", "token": "secret-tok", "actor_label": "alice"}
+
+    receipt = tile_gate._build_receipt(tx, proof=proof)
+
+    assert receipt["batch"] == {
+        "batch_id": "batch-0001",
+        "version": "v2",
+        "merkle_root": "dd" * 32,
+        "anchor_txid": "ff" * 32,
+    }
+    assert receipt["merkle_proof"] == merkle_proof_list
+    assert not isinstance(receipt["merkle_proof"], str)
+    assert "seal_digest" not in receipt
+    assert "token" not in receipt
+    assert receipt["proof_kind"] == "lease"
+
+
+def test_receipt_unbatched_null_path_and_redaction():
+    tx = {
+        "batch_id": None,
+        "merkle_proof": None,
+        "seal_digest": "ee" * 32,
+    }
+    proof = {"kind": "lease", "token": "secret-tok", "actor_label": "alice"}
+
+    receipt = tile_gate._build_receipt(tx, proof=proof)
+
+    assert receipt["batch"] is None
+    assert receipt["merkle_proof"] is None
+    assert "seal_digest" not in receipt
+    assert "token" not in receipt
+    assert receipt["proof_kind"] == "lease"

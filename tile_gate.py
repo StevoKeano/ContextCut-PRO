@@ -173,6 +173,10 @@ def _vault_doc_lookup(doc_id: str) -> dict | None:
 
 
 def _vault_doc_lookup_by_name(owner_pubkey: str, original_name: str) -> dict | None:
+    try:
+        owner_pubkey = _normalize_ed25519_pubkey_hex(owner_pubkey)
+    except ValueError:
+        return None
     con = _vault_docs_connect()
     try:
         cur = con.execute(
@@ -192,6 +196,10 @@ def _vault_doc_lookup_by_name(owner_pubkey: str, original_name: str) -> dict | N
 
 
 def _vault_docs_list(owner_pubkey: str) -> list[dict]:
+    try:
+        owner_pubkey = _normalize_ed25519_pubkey_hex(owner_pubkey)
+    except ValueError:
+        return []
     con = _vault_docs_connect()
     try:
         cur = con.execute(
@@ -207,11 +215,37 @@ def _vault_docs_list(owner_pubkey: str) -> list[dict]:
         con.close()
 
 
+def _normalize_ed25519_pubkey_hex(value: str) -> str:
+    """Normalize an Ed25519 public key given as 64-char hex (any case) or
+    standard/URL-safe base64 (with or without '=' padding) to lowercase
+    64-char hex. Raises ValueError on empty, non-string, or invalid input."""
+    if not isinstance(value, str):
+        raise ValueError("owner_pubkey must be a string")
+    value = value.strip()
+    if not value:
+        raise ValueError("owner_pubkey must not be empty")
+    if len(value) == 64:
+        try:
+            return bytes.fromhex(value).hex()
+        except ValueError:
+            pass
+    import base64 as _b64
+    padded = value + "=" * (-len(value) % 4)
+    try:
+        raw = _b64.b64decode(padded, validate=True)
+    except (ValueError, TypeError):
+        raise ValueError("invalid owner_pubkey encoding")
+    if len(raw) != 32:
+        raise ValueError("owner_pubkey must decode to 32 bytes")
+    return raw.hex()
+
+
 def _verify_upload_signature(owner_pubkey_hex: str, signature_hex: str,
                              content_sha256_hex: str) -> bool:
     """Verify an Ed25519 signature over the hex SHA-256 digest of the upload."""
     try:
-        pubkey = Ed25519PublicKey.from_public_bytes(bytes.fromhex(owner_pubkey_hex))
+        pubkey_hex = _normalize_ed25519_pubkey_hex(owner_pubkey_hex)
+        pubkey = Ed25519PublicKey.from_public_bytes(bytes.fromhex(pubkey_hex))
         pubkey.verify(bytes.fromhex(signature_hex),
                       content_sha256_hex.encode("ascii"))
         return True
@@ -330,6 +364,10 @@ def _ledger_enabled() -> bool:
 
 def _revoke_lease_log_for_owner(doc_id: str, owner_pubkey: str) -> None:
     """Persist lease revocation for the previous owner across restarts."""
+    try:
+        owner_pubkey = _normalize_ed25519_pubkey_hex(owner_pubkey)
+    except ValueError:
+        return
     con = sqlite3.connect(_audit_db())
     try:
         con.execute(
@@ -348,6 +386,10 @@ def _revoke_lease_log_for_owner(doc_id: str, owner_pubkey: str) -> None:
 
 
 def _owner_revoked(doc_id: str, owner_pubkey: str) -> bool:
+    try:
+        owner_pubkey = _normalize_ed25519_pubkey_hex(owner_pubkey)
+    except ValueError:
+        return False
     con = sqlite3.connect(_audit_db())
     try:
         cur = con.execute(
@@ -367,7 +409,13 @@ def _ownership_gate(doc_id: str, requester: str) -> JSONResponse | None:
     state = ownership_ledger.get_asset_state(doc_id)
     if state is None:
         return None
-    if requester == state["owner_pubkey"] and state["status"] == "ACTIVE":
+    try:
+        requester_norm = _normalize_ed25519_pubkey_hex(requester)
+        owner_norm = _normalize_ed25519_pubkey_hex(state["owner_pubkey"])
+    except ValueError:
+        return JSONResponse({"error": "ownership frozen or transferred"},
+                            status_code=403)
+    if requester_norm == owner_norm and state["status"] == "ACTIVE":
         return None
     return JSONResponse({"error": "ownership frozen or transferred"}, status_code=403)
 
@@ -394,6 +442,24 @@ def _build_receipt(tx: dict, proof: object = None) -> dict:
         kind = proof.get("kind")
         if kind in ("invite", "lease", "session", "webhook"):
             proof_kind = kind
+    batch = None
+    batch_id = tx.get("batch_id")
+    if batch_id is not None:
+        batch = {
+            "batch_id": batch_id,
+            "version": "v2",
+            "merkle_root": tx.get("merkle_root"),
+            "anchor_txid": tx.get("anchor_txid"),
+        }
+    elif isinstance(tx.get("batch"), dict):
+        batch = tx["batch"]
+    merkle_proof = tx.get("merkle_proof")
+    if isinstance(merkle_proof, str):
+        try:
+            import json as _json
+            merkle_proof = _json.loads(merkle_proof)
+        except ValueError:
+            merkle_proof = None
     return {
         "receipt_version": "cc-receipt-v1",
         "commit_version": tx.get("commit_version"),
@@ -413,8 +479,8 @@ def _build_receipt(tx: dict, proof: object = None) -> dict:
         "anchor_txid": tx.get("anchor_txid"),
         "anchor_status": tx.get("anchor_status"),
         "proof_kind": proof_kind,
-        "batch": tx.get("batch"),
-        "merkle_proof": tx.get("merkle_proof"),
+        "batch": batch,
+        "merkle_proof": merkle_proof,
     }
 
 
@@ -504,9 +570,25 @@ async def ownership_receipt(doc_id: str, tx_hash: str, request: Request):
     # A valid lease whose subject is any current or historical owner of the
     # doc may download the receipt (frozen/former owners keep their closing
     # receipt); the ownership gate is intentionally not applied here.
-    owners = {k for row in ownership_ledger._tx_rows(doc_id) for k in (row.get("from_pubkey"), row.get("to_pubkey")) if k}
-    owners.add(ownership_ledger.get_asset_state(doc_id).get("owner_pubkey"))
-    if payload["sub"] not in owners:
+    owners = set()
+    for row in ownership_ledger._tx_rows(doc_id):
+        for k in (row.get("from_pubkey"), row.get("to_pubkey")):
+            if k:
+                try:
+                    owners.add(_normalize_ed25519_pubkey_hex(k))
+                except ValueError:
+                    pass
+    state_owner = ownership_ledger.get_asset_state(doc_id).get("owner_pubkey")
+    if state_owner:
+        try:
+            owners.add(_normalize_ed25519_pubkey_hex(state_owner))
+        except ValueError:
+            pass
+    try:
+        sub_norm = _normalize_ed25519_pubkey_hex(payload["sub"])
+    except ValueError:
+        sub_norm = payload["sub"]
+    if sub_norm not in owners:
         return JSONResponse({"error": "lease subject is not an owner of this doc"},
                             status_code=403)
     return {"status": "ok", "receipt": _build_receipt(tx)}

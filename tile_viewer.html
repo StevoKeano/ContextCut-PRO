@@ -146,8 +146,8 @@ async function genKeypair() {
   try {
     const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
     const raw = await crypto.subtle.exportKey("raw", kp.publicKey);
-    const b64 = btoa(String.fromCharCode(...new Uint8Array(raw)));
-    document.getElementById("ownerPubkey").value = b64;
+    const pub = parseEd25519Pubkey32(bytesToB64(new Uint8Array(raw)));
+    document.getElementById("ownerPubkey").value = pub.hex;
     try {
       const pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
       const pkcs8Bytes = new Uint8Array(pkcs8);
@@ -181,6 +181,35 @@ function b64ToBytes(b64) {
 
 function bytesToB64(bytes) {
   return btoa(String.fromCharCode(...bytes));
+}
+
+// Shared normalizer: accepts 64-char hex or standard/URL-safe base64 (with or
+// without '=' padding) and returns { bytes: Uint8Array(32), hex, base64 }.
+function parseEd25519Pubkey32(rawInput) {
+  if (typeof rawInput !== "string") {
+    throw new Error("Ed25519 public key must be a non-empty string");
+  }
+  const s = rawInput.trim();
+  if (!s) throw new Error("Ed25519 public key required");
+  if (/^[0-9a-fA-F]{64}$/.test(s)) {
+    const bytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) bytes[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16);
+    return { bytes: bytes, hex: s.toLowerCase(), base64: bytesToB64(bytes) };
+  }
+  let b64 = s.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4 !== 0) b64 += "=";
+  let bytes;
+  try {
+    bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  } catch (e) {
+    throw new Error("invalid Ed25519 public key (expected 64-char hex or base64): " + e);
+  }
+  if (bytes.length !== 32) {
+    throw new Error("Ed25519 public key must be exactly 32 bytes — got " +
+                    bytes.length + " (PKCS8/wrong-length input rejected)");
+  }
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return { bytes: bytes, hex: hex, base64: bytesToB64(bytes) };
 }
 
 // Mirrors Python json.dumps(payload, sort_keys=True, separators=(",", ":"),
@@ -260,11 +289,12 @@ async function doFreeze() {
   const priv = document.getElementById("ownPrivKey").value.trim();
   if (!priv) throw new Error("seller private key required");
   const state = await fetchLedgerState(id);
+  const ownerPub = parseEd25519Pubkey32(state.owner_pubkey);
   const payload = {
     action: "FREEZE",
     doc_id: id,
     doc_sha256: state.doc_sha256,
-    from_pubkey: state.owner_pubkey,
+    from_pubkey: ownerPub.hex,
     to_pubkey: null,
     prev_tx_hash: state.latest_tx_hash || ""
   };
@@ -272,7 +302,7 @@ async function doFreeze() {
   return postOwnership("/api/vault/ownership/freeze", {
     doc_id: id,
     doc_sha256: state.doc_sha256,
-    owner_pubkey: state.owner_pubkey,
+    owner_pubkey: ownerPub.hex,
     signature: signature
   });
 }
@@ -281,22 +311,23 @@ async function doTransfer() {
   const id = document.getElementById("ownDocId").value.trim() || docId;
   if (!id) throw new Error("no doc_id — enter one or open a document first");
   const priv = document.getElementById("ownPrivKey").value.trim();
-  const buyer = document.getElementById("ownBuyerPub").value.trim();
+  const buyer = parseEd25519Pubkey32(document.getElementById("ownBuyerPub").value).hex;
   if (!priv) throw new Error("seller private key required");
   if (!buyer) throw new Error("buyer public key required");
   const state = await fetchLedgerState(id);
+  const ownerPub = parseEd25519Pubkey32(state.owner_pubkey);
   const payload = {
     action: "TRANSFER",
     doc_id: id,
     doc_sha256: state.doc_sha256,
-    from_pubkey: state.owner_pubkey,
+    from_pubkey: ownerPub.hex,
     to_pubkey: buyer,
     prev_tx_hash: state.latest_tx_hash || ""
   };
   const signature = await signCanonical(priv, payload);
   return postOwnership("/api/vault/ownership/transfer", {
     doc_id: id,
-    from_pubkey: state.owner_pubkey,
+    from_pubkey: ownerPub.hex,
     to_pubkey: buyer,
     signature: signature
   });
@@ -394,7 +425,7 @@ async function openDoc() {
   const userId = document.getElementById("userId").value.trim();
   let userIdentity;
   if (ownerPubkey) {
-    userIdentity = ownerPubkey;
+    userIdentity = parseEd25519Pubkey32(ownerPubkey).hex;
   } else if (userId && userId !== "demo-user") {
     userIdentity = userId;
   } else {
@@ -518,9 +549,8 @@ document.getElementById("upHashBtn").addEventListener("click", async () => {
 async function doUpload() {
   const file = document.getElementById("upFile").files[0];
   if (!file) throw new Error("select a PDF file first");
-  const pubkey = document.getElementById("upPubkey").value.trim();
+  const pubkey = parseEd25519Pubkey32(document.getElementById("upPubkey").value).hex;
   const sig = document.getElementById("upSig").value.trim();
-  if (!pubkey) throw new Error("owner_pubkey required");
   if (!sig) throw new Error("signature required");
   const fd = new FormData();
   fd.append("file", file, file.name);
@@ -544,7 +574,7 @@ document.getElementById("upSubmitBtn").addEventListener("click", async () => {
     document.getElementById("docId").value = j.doc_id;
     document.getElementById("ownDocId").value = j.doc_id;
     document.getElementById("ownerPubkey").value =
-      j.owner_pubkey || document.getElementById("upPubkey").value.trim();
+      j.owner_pubkey ? parseEd25519Pubkey32(j.owner_pubkey).hex : pubkey;
     setUploadStatus("uploaded: " + j.original_name + " · sha256 " + j.sha256.slice(0, 16) +
                     "… · " + j.page_count + " pages");
     await openDoc();
@@ -558,7 +588,8 @@ document.getElementById("upRefreshBtn").addEventListener("click", async () => {
   if (!pubkey) { setUploadStatus("enter owner_pubkey first", true); return; }
   try {
     setUploadStatus("loading my docs...");
-    const r = await fetch("/api/vault/docs?owner_pubkey=" + encodeURIComponent(pubkey));
+    const r = await fetch("/api/vault/docs?owner_pubkey=" +
+                          encodeURIComponent(parseEd25519Pubkey32(pubkey).hex));
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error("HTTP " + r.status + (j.error ? " — " + j.error : ""));
     const docs = j.docs || [];
@@ -571,7 +602,7 @@ document.getElementById("upRefreshBtn").addEventListener("click", async () => {
         document.getElementById("docId").value = d.doc_id;
         document.getElementById("ownDocId").value = d.doc_id;
         document.getElementById("ownerPubkey").value =
-          d.owner_pubkey || document.getElementById("upPubkey").value.trim();
+          d.owner_pubkey ? parseEd25519Pubkey32(d.owner_pubkey).hex : pubkey;
         setUploadStatus("loaded " + d.original_name + " — opening");
         openDoc();
       });

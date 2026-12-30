@@ -443,19 +443,26 @@ def _tx_rows(doc_id: str) -> list[dict]:
     con = _connect()
     try:
         cur = con.execute(
-            "SELECT tx_hash, prev_tx_hash, doc_id, doc_sha256, action, "
-            "from_pubkey, to_pubkey, signature, ts_utc, "
-            "anchor_txid, anchor_network, anchor_status, anchor_error, "
-            "attestation_mode, actor_label, seal_digest, "
-            "salt, commitment_hash, commit_version "
-            "FROM ownership_tx WHERE doc_id = ? ORDER BY id ASC",
+            "SELECT t.tx_hash, t.prev_tx_hash, t.doc_id, t.doc_sha256, "
+            "t.action, t.from_pubkey, t.to_pubkey, t.signature, t.ts_utc, "
+            "t.anchor_txid, t.anchor_network, t.anchor_status, t.anchor_error, "
+            "t.attestation_mode, t.actor_label, t.seal_digest, "
+            "t.salt, t.commitment_hash, t.commit_version, "
+            "COALESCE(t.batch_id, i.batch_id) AS batch_id, "
+            "COALESCE(t.merkle_proof, i.merkle_proof) AS merkle_proof, "
+            "COALESCE(t.retry_count, b.retry_count, 0) AS retry_count "
+            "FROM ownership_tx t "
+            "LEFT JOIN anchor_batch_items i ON i.tx_hash = t.tx_hash "
+            "LEFT JOIN anchor_batch b ON b.batch_id = i.batch_id "
+            "WHERE t.doc_id = ? ORDER BY t.id ASC",
             (doc_id,),
         )
         cols = ("tx_hash", "prev_tx_hash", "doc_id", "doc_sha256", "action",
                 "from_pubkey", "to_pubkey", "signature", "ts_utc",
                 "anchor_txid", "anchor_network", "anchor_status", "anchor_error",
                 "attestation_mode", "actor_label", "seal_digest",
-                "salt", "commitment_hash", "commit_version")
+                "salt", "commitment_hash", "commit_version",
+                "batch_id", "merkle_proof", "retry_count")
         return [dict(zip(cols, row)) for row in cur.fetchall()]
     finally:
         con.close()
