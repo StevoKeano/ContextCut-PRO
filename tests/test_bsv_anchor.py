@@ -244,8 +244,13 @@ def test_bip143_sighash_invariants():
 def test_op_return_uses_op_false_prefix():
     txhex = bsv_anchor.build_anchor_tx(1, "ab" * 32)
     tx = bytes.fromhex(txhex)
-    # locate the OP_RETURN output: value 0 (8 bytes) + varint(len) + 00 6a
-    idx = tx.find(b"\x00\x6a")
+    # locate the OP_RETURN output: value 0 (8 bytes) + varint(len) + 00 6a.
+    # Anchor the search on the full marker (00 6a + length + CC_VAULT) so a
+    # 00 6a byte pair inside the DER signature can't false-match.
+    marker = b"\x00\x6a" + bsv_anchor._varint(
+        len(bsv_anchor.PROTOCOL_PREFIX) + 1 + len(bsv_anchor.PROTOCOL_VERSION)
+        + 1 + 32) + bsv_anchor.PROTOCOL_PREFIX
+    idx = tx.find(marker)
     assert idx != -1
     # the 8 bytes before the script length varint are the zero value
     assert tx[idx - 9:idx - 1] == b"\x00" * 8
@@ -270,6 +275,50 @@ def test_anchor_returns_none_without_utxo(client, vault, monkeypatch):
     tx_hash = r.json()["tx"]["tx_hash"]
     row = _ledger_row(tx_hash)
     assert row[2] == "FAILED"
+
+
+def test_outer_exception_clears_pending_change_in_memory_and_on_disk(
+        tmp_path, monkeypatch):
+    pending_path = tmp_path / "bsv_pending_change.json"
+    monkeypatch.setenv("BSV_PENDING_CHANGE_PATH", str(pending_path))
+    backend = bsv_anchor.BsvTestnetAnchor(wif=FAKE_WIF)
+    # seed both the in-memory cache and the on-disk file
+    backend._set_pending_change({"txid": "cd" * 32, "vout": 1, "value": 10_000})
+    assert backend._pending_change is not None
+    assert pending_path.exists()
+
+    # force an exception in the outer try (e.g. UTXO fetch failure)
+    with patch.object(backend, "_fetch_funding_utxo",
+                      side_effect=bsv_anchor.requests.ConnectionError("boom")):
+        result = backend.anchor("ab" * 32)
+
+    assert result is None
+    assert backend._pending_change is None
+    assert not pending_path.exists()
+
+
+def test_transient_broadcast_failure_retries_and_succeeds(monkeypatch):
+    monkeypatch.setenv("BSV_PENDING_CHANGE_PATH",
+                      "/tmp/bsv_pending_change_test_missing.json")
+    backend = bsv_anchor.BsvTestnetAnchor(wif=FAKE_WIF)
+
+    get_resp, post_resp = _woc_mock([FAKE_UTXO])
+    calls = []
+
+    def flaky_post(url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            raise bsv_anchor.requests.ConnectionError("transient")
+        return post_resp
+
+    with patch.object(bsv_anchor.requests, "get", return_value=get_resp), \
+         patch.object(bsv_anchor.requests, "post", side_effect=flaky_post), \
+         patch.object(bsv_anchor.time, "sleep") as sleep_mock:
+        txid = backend.anchor("ab" * 32)
+
+    assert txid == "deadbeef" * 8
+    assert len(calls) == 2  # one transient failure, one bounded retry
+    sleep_mock.assert_called_once()  # jittered backoff between attempts
 
 
 def test_verify_anchor_checks_op_return():

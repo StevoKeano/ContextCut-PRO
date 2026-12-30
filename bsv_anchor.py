@@ -20,7 +20,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import random
 import threading
+import time
 
 import requests
 from cryptography.hazmat.primitives import hashes
@@ -387,6 +389,38 @@ class BsvTestnetAnchor:
             raise RuntimeError(f"unexpected WOC response: {body!r}")
         return txid
 
+    @staticmethod
+    def _is_transient_broadcast_error(exc: Exception) -> bool:
+        """True for errors worth retrying: connection failures or WOC 429/5xx."""
+        if isinstance(exc, requests.ConnectionError):
+            return True
+        msg = str(exc)
+        if msg.startswith("WOC HTTP "):
+            try:
+                status = int(msg.split()[2].rstrip(":"))
+            except (IndexError, ValueError):
+                return False
+            return status == 429 or status >= 500
+        return False
+
+    def _broadcast_with_retry(self, txhex: str) -> str:
+        """Broadcast with bounded jittered backoff on transient errors."""
+        last_exc: Exception | None = None
+        for attempt in range(3):  # initial attempt + max 2 retries
+            try:
+                return self._broadcast(txhex)
+            except Exception as exc:
+                if not self._is_transient_broadcast_error(exc):
+                    raise
+                last_exc = exc
+                if attempt < 2:
+                    delay = 0.5 * (2 ** attempt) + random.uniform(0, 0.25)
+                    print(f"[bsv_anchor] transient broadcast error "
+                          f"(attempt {attempt + 1}/3), retrying in "
+                          f"{delay:.2f}s: {exc}", flush=True)
+                    time.sleep(delay)
+        raise last_exc
+
     def anchor(self, tx_hash: str) -> str | None:
         try:
             priv_int = wif_to_priv_int(self._wif)
@@ -407,7 +441,7 @@ class BsvTestnetAnchor:
                 txhex = build_anchor_tx(priv_int, tx_hash, fee_sat=500,
                                         utxo=utxo)
                 try:
-                    txid = self._broadcast(txhex)
+                    txid = self._broadcast_with_retry(txhex)
                 except Exception as exc:
                     print(f"[bsv_anchor] broadcast error: {exc}", flush=True)
                     # The cached change may be stale/unspendable — drop it and
@@ -420,7 +454,7 @@ class BsvTestnetAnchor:
                         return None
                     txhex = build_anchor_tx(priv_int, tx_hash, fee_sat=500,
                                             utxo=utxo)
-                    txid = self._broadcast(txhex)
+                    txid = self._broadcast_with_retry(txhex)
                 # The anchor tx pays change to vout=1 (vout=0 is OP_RETURN).
                 change_value = int(utxo["value"]) - 500
                 if change_value > self._DUST_SATS:
@@ -431,7 +465,7 @@ class BsvTestnetAnchor:
                 return txid
         except Exception as exc:
             print(f"[bsv_anchor] broadcast error: {exc}", flush=True)
-            self._pending_change = None
+            self._set_pending_change(None)
             return None
 
     def verify_anchor(self, anchor_txid: str) -> bool:
