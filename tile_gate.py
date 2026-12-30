@@ -502,7 +502,7 @@ async def ownership_receipt(doc_id: str, tx_hash: str, request: Request):
     # A valid lease whose subject is any current or historical owner of the
     # doc may download the receipt (frozen/former owners keep their closing
     # receipt); the ownership gate is intentionally not applied here.
-    owners = {row["from_pubkey"] for row in ownership_ledger._tx_rows(doc_id)}
+    owners = {k for row in ownership_ledger._tx_rows(doc_id) for k in (row.get("from_pubkey"), row.get("to_pubkey")) if k}
     owners.add(ownership_ledger.get_asset_state(doc_id).get("owner_pubkey"))
     if payload["sub"] not in owners:
         return JSONResponse({"error": "lease subject is not an owner of this doc"},
