@@ -132,6 +132,12 @@ def test_bsv_testnet_backend_anchors(client, vault, monkeypatch):
     assert url.endswith("/tx/raw")
     assert "txhex" in post.call_args[1]["json"]
 
+    # the OP_RETURN carries the salted commitment hash, not the tx_hash
+    txhex = post.call_args[1]["json"]["txhex"]
+    commitment = r.json()["tx"]["commitment_hash"]
+    assert bytes.fromhex(commitment).hex() in txhex
+    assert bytes.fromhex(r.json()["tx"]["tx_hash"]).hex() not in txhex
+
     tx_hash = r.json()["tx"]["tx_hash"]
     row = _ledger_row(tx_hash)
     assert row[0] == "deadbeef" * 8

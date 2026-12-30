@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import os
+import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 _ACTIONS = ("MINT", "FREEZE", "TRANSFER")
+COMMIT_VERSION = "cc-commit-v1"
 
 
 def _db_path() -> Path:
@@ -54,7 +56,20 @@ def _connect() -> sqlite3.Connection:
         "ts_utc TEXT NOT NULL)"
     )
     _migrate_anchor_columns(con)
+    _migrate_commitment_columns(con)
     return con
+
+
+def _migrate_commitment_columns(con: sqlite3.Connection) -> None:
+    """Safely add nullable commitment columns if missing."""
+    cur = con.execute("PRAGMA table_info(ownership_tx)")
+    existing = {row[1] for row in cur.fetchall()}
+    for col, decl in (("salt", "TEXT"),
+                      ("commitment_hash", "TEXT"),
+                      ("commit_version", "TEXT")):
+        if col not in existing:
+            con.execute(f"ALTER TABLE ownership_tx ADD COLUMN {col} {decl}")
+    con.commit()
 
 
 def _migrate_anchor_columns(con: sqlite3.Connection) -> None:
@@ -89,22 +104,26 @@ def _record_anchor(tx_hash: str, anchor_txid: str | None,
         con.close()
 
 
-def _anchor_and_record(tx_hash: str) -> None:
-    """Run the configured anchor backend; never let failures propagate."""
+def _anchor_and_record(tx_hash: str, commitment_hash: str | None = None,
+                       ) -> tuple[str | None, str | None]:
+    """Run the configured anchor backend on the salted commitment hash;
+    never let failures propagate. Returns (anchor_txid, anchor_status)."""
     backend = _resolve_anchor_backend()
+    anchor_digest = commitment_hash or tx_hash
     if isinstance(backend, NoopAnchor):
         _record_anchor(tx_hash, None, "NONE")
-        return
+        return None, "NONE"
     try:
-        anchor_txid = backend.anchor(tx_hash)
+        anchor_txid = backend.anchor(anchor_digest)
     except Exception as exc:  # backend raised despite internal handling
         _record_anchor(tx_hash, None, "FAILED", str(exc))
-        return
+        return None, "FAILED"
     if anchor_txid:
         _record_anchor(tx_hash, anchor_txid, "ANCHORED")
-    else:
-        _record_anchor(tx_hash, None, "FAILED",
-                       "broadcast failed (see anchor_error / network)")
+        return anchor_txid, "ANCHORED"
+    _record_anchor(tx_hash, None, "FAILED",
+                   "broadcast failed (see anchor_error / network)")
+    return None, "FAILED"
 
 
 # --------------------------------------------------------------------------
@@ -187,6 +206,25 @@ def _tx_hash(payload: dict, prev_tx_hash: str) -> str:
         (canonical_json(payload) + prev_tx_hash).encode()).hexdigest()
 
 
+def new_salt() -> str:
+    """Fresh 32-byte cryptographically random salt (hex)."""
+    return secrets.token_bytes(32).hex()
+
+
+def build_commitment(payload: dict, prev_tx_hash: str, ts_utc: str,
+                     salt_hex: str) -> str:
+    """Salted commitment hash: sha256 over a versioned, NUL-separated
+    preimage binding the tx payload, chain link, timestamp, and random salt.
+    Distinct from tx_hash so the on-chain OP_RETURN carries a value that
+    changes with every mint even for identical logical transactions."""
+    preimage = (COMMIT_VERSION.encode() + b"\x00" +
+                canonical_json(payload).encode() + b"\x00" +
+                prev_tx_hash.encode() + b"\x00" +
+                ts_utc.encode() + b"\x00" +
+                bytes.fromhex(salt_hex))
+    return hashlib.sha256(preimage).hexdigest()
+
+
 def _prev_tx_hash(con: sqlite3.Connection, doc_id: str) -> str:
     cur = con.execute(
         "SELECT tx_hash FROM ownership_tx WHERE doc_id = ? ORDER BY id DESC LIMIT 1",
@@ -206,19 +244,25 @@ def _insert_tx(con: sqlite3.Connection, payload: dict, prev_tx_hash: str,
     seal_digest = hashlib.sha256(
         (canonical_json(payload) + prev_tx_hash + ts_utc).encode()
     ).hexdigest()
+    salt_hex = new_salt()
+    commitment_hash = build_commitment(payload, prev_tx_hash, ts_utc, salt_hex)
     con.execute(
         "INSERT INTO ownership_tx(tx_hash, prev_tx_hash, doc_id, doc_sha256, "
         "action, from_pubkey, to_pubkey, signature, ts_utc, "
-        "attestation_mode, actor_label, seal_digest) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "attestation_mode, actor_label, seal_digest, "
+        "salt, commitment_hash, commit_version) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (tx_hash, prev_tx_hash, payload["doc_id"], payload["doc_sha256"],
          payload["action"], payload["from_pubkey"], payload["to_pubkey"],
-         signature_b64, ts_utc, attestation_mode, actor_label, seal_digest),
+         signature_b64, ts_utc, attestation_mode, actor_label, seal_digest,
+         salt_hex, commitment_hash, COMMIT_VERSION),
     )
     con.commit()
     return {"tx_hash": tx_hash, "prev_tx_hash": prev_tx_hash,
             "ts_utc": ts_utc, "attestation_mode": attestation_mode,
             "actor_label": actor_label, "seal_digest": seal_digest,
+            "salt": salt_hex, "commitment_hash": commitment_hash,
+            "commit_version": COMMIT_VERSION,
             **payload}
 
 
@@ -239,7 +283,10 @@ def mint(doc_id: str, doc_sha256: str, owner_pubkey: str,
         if not verify_signature(owner_pubkey, payload, signature_b64):
             raise PermissionError("invalid signature")
         tx = _insert_tx(con, payload, "", signature_b64, actor_label, attestation_mode)
-        _anchor_and_record(tx["tx_hash"])
+        anchor_txid, anchor_status = _anchor_and_record(
+            tx["tx_hash"], tx["commitment_hash"])
+        tx["anchor_txid"] = anchor_txid
+        tx["anchor_status"] = anchor_status
         return tx
     finally:
         con.close()
@@ -261,7 +308,10 @@ def freeze(doc_id: str, owner_pubkey: str, signature_b64: str,
         if not verify_signature(owner_pubkey, payload, signature_b64):
             raise PermissionError("invalid signature")
         tx = _insert_tx(con, payload, prev, signature_b64, actor_label, attestation_mode)
-        _anchor_and_record(tx["tx_hash"])
+        anchor_txid, anchor_status = _anchor_and_record(
+            tx["tx_hash"], tx["commitment_hash"])
+        tx["anchor_txid"] = anchor_txid
+        tx["anchor_status"] = anchor_status
         return tx
     finally:
         con.close()
@@ -284,7 +334,10 @@ def transfer(doc_id: str, from_pubkey: str, to_pubkey: str,
         if not verify_signature(from_pubkey, payload, signature_b64):
             raise PermissionError("invalid signature")
         tx = _insert_tx(con, payload, prev, signature_b64, actor_label, attestation_mode)
-        _anchor_and_record(tx["tx_hash"])
+        anchor_txid, anchor_status = _anchor_and_record(
+            tx["tx_hash"], tx["commitment_hash"])
+        tx["anchor_txid"] = anchor_txid
+        tx["anchor_status"] = anchor_status
         return tx
     finally:
         con.close()
@@ -301,17 +354,27 @@ def _tx_rows(doc_id: str) -> list[dict]:
             "SELECT tx_hash, prev_tx_hash, doc_id, doc_sha256, action, "
             "from_pubkey, to_pubkey, signature, ts_utc, "
             "anchor_txid, anchor_network, anchor_status, anchor_error, "
-            "attestation_mode, actor_label, seal_digest "
+            "attestation_mode, actor_label, seal_digest, "
+            "salt, commitment_hash, commit_version "
             "FROM ownership_tx WHERE doc_id = ? ORDER BY id ASC",
             (doc_id,),
         )
         cols = ("tx_hash", "prev_tx_hash", "doc_id", "doc_sha256", "action",
                 "from_pubkey", "to_pubkey", "signature", "ts_utc",
                 "anchor_txid", "anchor_network", "anchor_status", "anchor_error",
-                "attestation_mode", "actor_label", "seal_digest")
+                "attestation_mode", "actor_label", "seal_digest",
+                "salt", "commitment_hash", "commit_version")
         return [dict(zip(cols, row)) for row in cur.fetchall()]
     finally:
         con.close()
+
+
+def get_tx(doc_id: str, tx_hash: str) -> dict | None:
+    """Return a single ledger row by tx_hash (includes salt/commitment)."""
+    for row in _tx_rows(doc_id):
+        if row["tx_hash"] == tx_hash:
+            return row
+    return None
 
 
 def get_asset_state(doc_id: str) -> dict | None:
@@ -364,6 +427,19 @@ def verify_chain(doc_id: str) -> bool:
             return False
         if not verify_signature(row["from_pubkey"], payload, row["signature"]):
             return False
+        salt_hex = row.get("salt")
+        if salt_hex:
+            if row.get("commit_version") != COMMIT_VERSION:
+                return False
+            try:
+                if len(bytes.fromhex(salt_hex)) != 32:
+                    return False
+            except ValueError:
+                return False
+            expected_commitment = build_commitment(
+                payload, row["prev_tx_hash"], row["ts_utc"], salt_hex)
+            if row.get("commitment_hash") != expected_commitment:
+                return False
         prev = row["tx_hash"]
     return True
 

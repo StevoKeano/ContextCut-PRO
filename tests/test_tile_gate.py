@@ -324,6 +324,117 @@ def test_unsigned_mint_rejected(client):
     assert "invalid signature" in r.json()["error"]
 
 
+def _mint_receipted(client, key) -> dict:
+    import base64
+    import ownership_ledger
+    content = _make_pdf_bytes(pages=1)
+    doc_sha256 = hashlib.sha256(content).hexdigest()
+    pub_b64 = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    payload = ownership_ledger.build_sign_payload(
+        "sample.pdf", doc_sha256, "MINT", pub_b64, None, "")
+    sig = base64.b64encode(key.sign(
+        ownership_ledger.canonical_json(payload).encode())).decode()
+    r = client.post("/api/vault/ownership/mint", json={
+        "doc_id": "sample.pdf",
+        "doc_sha256": doc_sha256,
+        "owner_pubkey": pub_b64,
+        "signature": sig,
+    })
+    assert r.status_code == 200
+    return r.json()
+
+
+def test_mint_response_includes_receipt_without_proof_token(client):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    body = _mint_receipted(client, key)
+    receipt = body["receipt"]
+    assert receipt["receipt_version"] == "cc-receipt-v1"
+    assert receipt["commit_version"] == "cc-commit-v1"
+    assert receipt["tx_hash"] == body["tx"]["tx_hash"]
+    assert receipt["commitment_hash"] == body["tx"]["commitment_hash"]
+    assert receipt["salt"] == body["tx"]["salt"]
+    assert "seal_digest" not in receipt
+    assert "proof" not in receipt
+    assert receipt["proof_kind"] is None
+
+
+def test_receipt_endpoint_requires_bearer(client):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    body = _mint_receipted(client, key)
+    tx_hash = body["tx"]["tx_hash"]
+    r = client.get(f"/api/vault/ownership/sample.pdf/receipt/{tx_hash}")
+    assert r.status_code == 401
+
+
+def test_receipt_endpoint_owner_lease_succeeds(client):
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    body = _mint_receipted(client, key)
+    tx_hash = body["tx"]["tx_hash"]
+    pub_b64 = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+
+    lease = client.post("/api/vault/lease",
+                        json={"user_id": pub_b64, "doc_id": "sample.pdf"})
+    assert lease.status_code == 200
+    r = client.get(f"/api/vault/ownership/sample.pdf/receipt/{tx_hash}",
+                   headers={"Authorization": f"Bearer {lease.json()['lease_token']}"})
+    assert r.status_code == 200
+    receipt = r.json()["receipt"]
+    assert receipt["tx_hash"] == tx_hash
+    assert receipt["action"] == "MINT"
+    assert "seal_digest" not in receipt
+
+
+def test_receipt_endpoint_non_owner_lease_forbidden(client):
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    other = Ed25519PrivateKey.generate()
+    body = _mint_receipted(client, key)
+    tx_hash = body["tx"]["tx_hash"]
+    pub_b64 = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    other_b64 = base64.b64encode(other.public_key().public_bytes_raw()).decode()
+
+    # The lease endpoint is itself ownership-gated, so mint a second doc for
+    # the non-owner key and use that lease against the first doc's receipt.
+    other_content = _make_pdf_bytes(pages=1)
+    r_other = _upload(client, other_content, other)
+    assert r_other.status_code == 200
+    other_doc_id = r_other.json()["doc_id"]
+    lease = client.post("/api/vault/lease",
+                        json={"user_id": other_b64, "doc_id": other_doc_id})
+    assert lease.status_code == 200
+    r = client.get(f"/api/vault/ownership/sample.pdf/receipt/{tx_hash}",
+                   headers={"Authorization": f"Bearer {lease.json()['lease_token']}"})
+    assert r.status_code == 403
+
+
+def test_receipt_endpoint_unknown_tx_404(client):
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    body = _mint_receipted(client, key)
+    pub_b64 = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    lease = client.post("/api/vault/lease",
+                        json={"user_id": pub_b64, "doc_id": "sample.pdf"})
+    assert lease.status_code == 200
+    r = client.get("/api/vault/ownership/sample.pdf/receipt/" + "ab" * 32,
+                   headers={"Authorization": f"Bearer {lease.json()['lease_token']}"})
+    assert r.status_code == 404
+
+
+def test_public_ownership_state_does_not_leak_salt(client):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    _mint_receipted(client, key)
+    state = client.get("/api/vault/ownership/sample.pdf").json()
+    assert "salt" not in state
+    assert "commitment_hash" not in state
+
+
 def test_unsigned_transfer_rejected(client):
     """Tier 1 TRANSFER requires a signature — blank signature must be rejected."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey

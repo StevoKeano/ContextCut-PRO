@@ -380,13 +380,46 @@ CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE}/api/vault/owners
 check "post-freeze former owner transfer rejected" "403" "${CODE}"
 
 POST_FREEZE_XFER="$(sign_doc sample.pdf TRANSFER buyer "${BUYER_PUB}" "${OWNER_PUB}" "${FREEZE_TX_HASH}" valid '{}')"
-CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE}/api/vault/ownership/transfer" \
+CODE="$(curl -s -o "${TMP}/pf_xfer.json" -w '%{http_code}' -X POST "${BASE}/api/vault/ownership/transfer" \
   -H 'Content-Type: application/json' -d "${POST_FREEZE_XFER}")"
 check "post-freeze owner escrow transfer accepted" "200" "${CODE}"
 
 curl -s "${BASE}/api/vault/ownership/sample.pdf" > "${TMP}/s1_pf_xfer.json"
 check_py "post-freeze transfer re-activates for owner" \
   "import json; s=json.load(open('${TMP}/s1_pf_xfer.json')); assert s['owner_pubkey']=='${OWNER_PUB}' and s['status']=='ACTIVE' and s['chain_valid'] is True, s; print(s['status'], 'owner=owner')"
+
+echo; echo "== 6b. Salted commitment hashes & offline receipt verification =="
+check_py "commitment_hash is 64-hex and differs from tx_hash" \
+  "import json; tx=json.load(open('${TMP}/pf_xfer.json'))['tx']; assert len(tx['commitment_hash'])==64 and tx['commitment_hash']!=tx['tx_hash'] and len(tx['salt'])==64, tx; print('commitment', tx['commitment_hash'][:16], '!= tx_hash', tx['tx_hash'][:16])"
+
+CODE="$(curl -s -o "${TMP}/receipt.json" -w '%{http_code}' \
+  "${BASE}/api/vault/ownership/sample.pdf/receipt/$(get_tx_hash "${TMP}/pf_xfer.json" sample.pdf)" \
+  -H "Authorization: Bearer ${T1_OWNER_TOKEN}")"
+check "receipt endpoint returns 200 with owner lease" "200" "${CODE}"
+
+python3 - "${TMP}/receipt.json" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))["receipt"]
+assert r["receipt_version"] == "cc-receipt-v1"
+assert r["commit_version"] == "cc-commit-v1"
+assert "seal_digest" not in r and "proof" not in r
+json.dump(r, open(sys.argv[1] + ".receipt_only", "w"))
+print("receipt_version", r["receipt_version"], "action", r["action"])
+EOF
+check "receipt JSON shape (no seal_digest/proof.token)" "0" "$?"
+
+python3 "${REPO}/scripts/verify_receipt.py" "${TMP}/receipt.json.receipt_only" \
+  --pdf "${CC_VAULT_DIR}/sample.pdf"
+check "verify_receipt.py accepts the receipt" "0" "$?"
+
+python3 - "${TMP}/receipt.json.receipt_only" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+r["salt"] = ("00" if r["salt"][0] != "0" else "11") + r["salt"][2:]
+json.dump(r, open(sys.argv[1] + ".tampered", "w"))
+EOF
+python3 "${REPO}/scripts/verify_receipt.py" "${TMP}/receipt.json.receipt_only.tampered" >/dev/null 2>&1
+check "verify_receipt.py rejects tampered salt" "1" "$?"
 
 echo; echo "== 7. Outbound egress audit (bsv_testnet check) =="
 if [ -s "${EGRESS_LOG}" ]; then

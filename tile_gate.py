@@ -386,6 +386,36 @@ def _tier0_proof_ok(body: dict) -> bool:
     return bool(str(body.get("actor_label", "")).strip())
 
 
+def _build_receipt(tx: dict, proof: object = None) -> dict:
+    """Private, self-contained receipt for one ownership transaction.
+    Deliberately omits seal_digest and never includes proof.token."""
+    proof_kind = None
+    if isinstance(proof, dict):
+        kind = proof.get("kind")
+        if kind in ("invite", "lease", "session", "webhook"):
+            proof_kind = kind
+    return {
+        "receipt_version": "cc-receipt-v1",
+        "commit_version": tx.get("commit_version"),
+        "doc_id": tx.get("doc_id"),
+        "doc_sha256": tx.get("doc_sha256"),
+        "action": tx.get("action"),
+        "from_pubkey": tx.get("from_pubkey"),
+        "to_pubkey": tx.get("to_pubkey"),
+        "prev_tx_hash": tx.get("prev_tx_hash"),
+        "tx_hash": tx.get("tx_hash"),
+        "ts_utc": tx.get("ts_utc"),
+        "attestation_mode": tx.get("attestation_mode"),
+        "actor_label": tx.get("actor_label"),
+        "signature": tx.get("signature"),
+        "salt": tx.get("salt"),
+        "commitment_hash": tx.get("commitment_hash"),
+        "anchor_txid": tx.get("anchor_txid"),
+        "anchor_status": tx.get("anchor_status"),
+        "proof_kind": proof_kind,
+    }
+
+
 def _ownership_tx(doc_id: str, action: str, body: dict) -> JSONResponse:
     """Shared handler for mint/freeze/transfer POST bodies."""
     doc_path = _resolve_doc(doc_id)
@@ -420,7 +450,7 @@ def _ownership_tx(doc_id: str, action: str, body: dict) -> JSONResponse:
                             status_code=403)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
-    return {"status": "ok", "tx": tx}
+    return {"status": "ok", "tx": tx, "receipt": _build_receipt(tx, body.get("proof"))}
 
 
 @app.post("/api/vault/ownership/mint")
@@ -451,6 +481,33 @@ async def ownership_state(doc_id: str):
                     else "tier1_ed25519")
     return {**state, "chain_valid": ownership_ledger.verify_chain(doc_id),
             "custody_tier": custody_tier}
+
+
+@app.get("/api/vault/ownership/{doc_id}/receipt/{tx_hash}")
+async def ownership_receipt(doc_id: str, tx_hash: str, request: Request):
+    token = _bearer(request)
+    if token is None:
+        return JSONResponse({"error": "missing bearer token"}, status_code=401)
+    payload = _decode_token(token)
+    if payload is None:
+        return JSONResponse({"error": "invalid or expired lease"}, status_code=401)
+    if payload["sid"] in _REVOKED_SIDS:
+        return JSONResponse({"error": "lease revoked"}, status_code=401)
+    if payload["doc"] != doc_id:
+        return JSONResponse({"error": "lease not valid for this document"},
+                            status_code=403)
+    tx = ownership_ledger.get_tx(doc_id, tx_hash)
+    if tx is None:
+        return JSONResponse({"error": "no such transaction"}, status_code=404)
+    # A valid lease whose subject is any current or historical owner of the
+    # doc may download the receipt (frozen/former owners keep their closing
+    # receipt); the ownership gate is intentionally not applied here.
+    owners = {row["from_pubkey"] for row in ownership_ledger._tx_rows(doc_id)}
+    owners.add(ownership_ledger.get_asset_state(doc_id).get("owner_pubkey"))
+    if payload["sub"] not in owners:
+        return JSONResponse({"error": "lease subject is not an owner of this doc"},
+                            status_code=403)
+    return {"status": "ok", "receipt": _build_receipt(tx)}
 
 
 @app.post("/api/vault/upload")
@@ -630,6 +687,13 @@ async def tile(doc_id: str, page_idx: int, request: Request,
             "X-Tile-Ref": tile_ref,
         },
     )
+
+
+@app.get("/api/health")
+async def health():
+    vault_ok = _vault_dir().is_dir()
+    audit_ok = _audit_db().parent.is_dir()
+    return {"ok": True, "service": "tile_gate", "vault": vault_ok, "audit_db": audit_ok}
 
 
 @app.get("/")

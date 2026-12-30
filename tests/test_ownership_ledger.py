@@ -1,6 +1,7 @@
 """Tests for ownership_ledger.py — Ed25519 hash-chained ownership layer."""
 
 import base64
+import os
 import sqlite3
 
 import fitz
@@ -212,3 +213,139 @@ def test_freeze_by_non_owner_rejected(client, vault):
 def test_noop_anchor_backend():
     backend = ownership_ledger.NoopAnchor()
     assert backend.anchor("deadbeef") is None
+
+
+# ---------------------------------------------------------------------------
+# Salted commitment hashes (cc-commit-v1)
+# ---------------------------------------------------------------------------
+
+def test_mint_returns_salted_commitment(client, vault):
+    priv, pub = _keypair()
+    sha = _doc_sha256(vault)
+    r = _mint(client, priv, pub, sha)
+    assert r.status_code == 200
+    tx = r.json()["tx"]
+    assert len(tx["salt"]) == 64
+    bytes.fromhex(tx["salt"])  # valid hex
+    assert len(tx["commitment_hash"]) == 64
+    assert tx["commit_version"] == "cc-commit-v1"
+    assert tx["commitment_hash"] != tx["tx_hash"]
+    # legacy fields unchanged in shape
+    assert len(tx["tx_hash"]) == 64
+    assert len(tx["seal_digest"]) == 64
+
+
+def test_salt_is_unique_per_transaction(client, vault):
+    priv, pub = _keypair()
+    sha = _doc_sha256(vault)
+    assert _mint(client, priv, pub, sha).status_code == 200
+    assert _freeze(client, priv, pub, sha).status_code == 200
+    salts = set()
+    con = sqlite3.connect(os.environ["CC_LEDGER_DB"])
+    try:
+        for (salt,) in con.execute(
+                "SELECT salt FROM ownership_tx WHERE doc_id = ?", (DOC_ID,)):
+            salts.add(salt)
+    finally:
+        con.close()
+    assert len(salts) == 2  # random salt makes each commitment unique
+
+
+def test_commitment_deterministic_for_fixed_inputs():
+    payload = ownership_ledger.build_sign_payload(
+        DOC_ID, "ab" * 32, "MINT", "pub", None, "")
+    c1 = ownership_ledger.build_commitment(payload, "", "2026-01-01T00:00:00+00:00",
+                                           "cd" * 32)
+    c2 = ownership_ledger.build_commitment(payload, "", "2026-01-01T00:00:00+00:00",
+                                           "cd" * 32)
+    assert c1 == c2
+    # different salt -> different commitment
+    assert c1 != ownership_ledger.build_commitment(
+        payload, "", "2026-01-01T00:00:00+00:00", "ef" * 32)
+
+
+def test_legacy_rows_without_salt_still_verify_chain(client, vault):
+    priv, pub = _keypair()
+    sha = _doc_sha256(vault)
+    assert _mint(client, priv, pub, sha).status_code == 200
+    assert ownership_ledger.verify_chain(DOC_ID) is True
+
+    con = sqlite3.connect(os.environ["CC_LEDGER_DB"])
+    try:
+        con.execute("UPDATE ownership_tx SET salt = NULL, "
+                    "commitment_hash = NULL, commit_version = NULL "
+                    "WHERE doc_id = ?", (DOC_ID,))
+        con.commit()
+    finally:
+        con.close()
+    assert ownership_ledger.verify_chain(DOC_ID) is True
+
+
+def test_tampered_salt_breaks_chain(client, vault):
+    priv, pub = _keypair()
+    sha = _doc_sha256(vault)
+    assert _mint(client, priv, pub, sha).status_code == 200
+    assert ownership_ledger.verify_chain(DOC_ID) is True
+
+    con = sqlite3.connect(os.environ["CC_LEDGER_DB"])
+    try:
+        con.execute("UPDATE ownership_tx SET salt = ? WHERE doc_id = ?",
+                    ("00" * 32, DOC_ID))
+        con.commit()
+    finally:
+        con.close()
+    assert ownership_ledger.verify_chain(DOC_ID) is False
+
+
+def test_tampered_commitment_breaks_chain(client, vault):
+    priv, pub = _keypair()
+    sha = _doc_sha256(vault)
+    assert _mint(client, priv, pub, sha).status_code == 200
+
+    con = sqlite3.connect(os.environ["CC_LEDGER_DB"])
+    try:
+        con.execute("UPDATE ownership_tx SET commitment_hash = ? WHERE doc_id = ?",
+                    ("ff" * 32, DOC_ID))
+        con.commit()
+    finally:
+        con.close()
+    assert ownership_ledger.verify_chain(DOC_ID) is False
+
+
+def test_anchor_backend_receives_commitment_hash(client, vault, monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_ANCHOR_BACKEND", "bsv_testnet")
+    monkeypatch.setenv("BSV_TESTNET_WIF",
+                       "cMahea7zqjxrtgAbB7LSGbcQUr1uX1ojuat9jZodMN87JcbXMTcA")
+    monkeypatch.setenv("BSV_PENDING_CHANGE_PATH", str(tmp_path / "pending.json"))
+    import bsv_anchor
+
+    priv, pub = _keypair()
+    sha = _doc_sha256(vault)
+
+    seen = {}
+
+    class RecordingAnchor(bsv_anchor.BsvTestnetAnchor):
+        def anchor(self, tx_hash):
+            seen["digest"] = tx_hash
+            return super().anchor(tx_hash)
+
+    from unittest.mock import MagicMock, patch
+    get_resp = MagicMock()
+    get_resp.json.return_value = [
+        {"tx_hash": "cd" * 32, "tx_pos": 1, "value": 10_000, "height": 0}]
+    post_resp = MagicMock()
+    post_resp.json.return_value = "deadbeef" * 8
+
+    ownership_ledger.set_anchor_backend(RecordingAnchor())
+    try:
+        with patch.object(bsv_anchor.requests, "get", return_value=get_resp), \
+             patch.object(bsv_anchor.requests, "post", return_value=post_resp):
+            r = _mint(client, priv, pub, sha)
+    finally:
+        ownership_ledger.set_anchor_backend(None)
+    assert r.status_code == 200
+    tx = r.json()["tx"]
+    assert seen["digest"] == tx["commitment_hash"]
+    assert seen["digest"] != tx["tx_hash"]
+    assert tx["anchor_txid"] == "deadbeef" * 8
+    assert tx["anchor_status"] == "ANCHORED"
