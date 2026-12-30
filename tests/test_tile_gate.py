@@ -1,8 +1,11 @@
 """Tests for tile_gate.py — server-side PDF tiling + forensic watermarking."""
 
+import hashlib
 import io
 import os
 import time
+import uuid
+from pathlib import Path
 
 import fitz
 import jwt
@@ -153,3 +156,146 @@ def test_watermark_changes_pixels(client):
     w_img = Image.open(io.BytesIO(watermarked)).convert("RGB")
     p_img = Image.open(io.BytesIO(plain)).convert("RGB")
     assert list(w_img.getdata()) != list(p_img.getdata())
+
+
+# ---------------------------------------------------------------------------
+# UUID-based flat vault storage + Ed25519 owner-scoped upload
+# ---------------------------------------------------------------------------
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
+def _make_pdf_bytes(pages: int = 1) -> bytes:
+    doc = fitz.open()
+    for _ in range(pages):
+        doc.new_page(width=612, height=792)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _sign_upload(private_key: Ed25519PrivateKey, content: bytes) -> str:
+    digest_hex = hashlib.sha256(content).hexdigest()
+    return private_key.sign(digest_hex.encode("ascii")).hex()
+
+
+def _upload(client, content: bytes, private_key: Ed25519PrivateKey,
+            signature: str | None = None, filename: str = "seller.pdf"):
+    if signature is None:
+        signature = _sign_upload(private_key, content)
+    return client.post(
+        "/api/vault/upload",
+        files={"file": (filename, io.BytesIO(content), "application/pdf")},
+        data={"owner_pubkey": private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw).hex(),
+            "signature": signature},
+    )
+
+
+def test_two_owners_same_name_distinct_uuids(client):
+    import hashlib
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    key_a = Ed25519PrivateKey.generate()
+    key_b = Ed25519PrivateKey.generate()
+    content_a = _make_pdf_bytes(pages=2)
+    content_b = _make_pdf_bytes(pages=1)
+
+    r_a = _upload(client, content_a, key_a)
+    r_b = _upload(client, content_b, key_b)
+    assert r_a.status_code == 200
+    assert r_b.status_code == 200
+
+    body_a, body_b = r_a.json(), r_b.json()
+    assert body_a["original_name"] == "seller.pdf"
+    assert body_b["original_name"] == "seller.pdf"
+    assert body_a["doc_id"] != body_b["doc_id"]
+    assert uuid.UUID(body_a["doc_id"]).version == 4
+    assert uuid.UUID(body_b["doc_id"]).version == 4
+    assert body_a["sha256"] != body_b["sha256"]
+    assert body_a["page_count"] == 2
+    assert body_b["page_count"] == 1
+
+    vault_dir = os.environ["CC_VAULT_DIR"]
+    assert (Path(vault_dir) / f"{body_a['doc_id']}.pdf").is_file()
+    assert (Path(vault_dir) / f"{body_b['doc_id']}.pdf").is_file()
+    assert not (Path(vault_dir) / "seller.pdf").exists()
+
+    # Isolated lookups: each owner only sees their own row.
+    pub_a = key_a.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw).hex()
+    pub_b = key_b.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw).hex()
+
+    r_docs_a = client.get("/api/vault/docs", params={"owner_pubkey": pub_a})
+    r_docs_b = client.get("/api/vault/docs", params={"owner_pubkey": pub_b})
+    assert r_docs_a.status_code == 200
+    assert r_docs_b.status_code == 200
+    docs_a = r_docs_a.json()["docs"]
+    docs_b = r_docs_b.json()["docs"]
+    assert [d["doc_id"] for d in docs_a] == [body_a["doc_id"]]
+    assert [d["doc_id"] for d in docs_b] == [body_b["doc_id"]]
+
+    # Owner-scoped name resolution: same original_name, different owners.
+    r_lease_a = client.post("/api/vault/lease",
+                            json={"user_id": "alice", "doc_id": "seller.pdf",
+                                  "owner_pubkey": pub_a})
+    r_lease_b = client.post("/api/vault/lease",
+                            json={"user_id": "bob", "doc_id": "seller.pdf",
+                                  "owner_pubkey": pub_b})
+    assert r_lease_a.status_code == 200
+    assert r_lease_b.status_code == 200
+    assert r_lease_a.json()["page_count"] == 2
+    assert r_lease_b.json()["page_count"] == 1
+
+
+def test_upload_invalid_signature_rejected(client):
+    key = Ed25519PrivateKey.generate()
+    other_key = Ed25519PrivateKey.generate()
+    content = _make_pdf_bytes(pages=1)
+
+    r = _upload(client, content, key,
+                 signature=_sign_upload(other_key, content))
+    assert r.status_code == 401
+    assert r.json()["error"] == "invalid signature"
+
+    r = _upload(client, content, key, signature="deadbeef")
+    assert r.status_code == 401
+
+    vault_dir = os.environ["CC_VAULT_DIR"]
+    assert [p for p in Path(vault_dir).glob("*.pdf") if p.name != "sample.pdf"] == []
+
+
+def test_upload_rejects_non_pdf(client):
+    key = Ed25519PrivateKey.generate()
+    content = b"not a pdf at all"
+    r = _upload(client, content, key)
+    assert r.status_code == 400
+    assert "PDF" in r.json()["error"]
+
+
+def test_lease_and_tile_via_uuid_doc_id(client):
+    key = Ed25519PrivateKey.generate()
+    content = _make_pdf_bytes(pages=2)
+    r = _upload(client, content, key)
+    assert r.status_code == 200
+    doc_id = r.json()["doc_id"]
+
+    r = client.post("/api/vault/lease",
+                    json={"user_id": "alice", "doc_id": doc_id})
+    assert r.status_code == 200
+    lease = r.json()
+    assert lease["page_count"] == 2
+
+    r = _tile(client, lease["lease_token"], doc_id=doc_id)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/png"
+    img = Image.open(io.BytesIO(r.content))
+    assert img.size == (512, 512)
+
+    events = _events(os.environ["CC_AUDIT_DB"], lease["session_id"])
+    assert "TILE_SERVED" in events

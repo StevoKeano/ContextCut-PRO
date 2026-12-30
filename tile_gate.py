@@ -26,6 +26,8 @@ from pathlib import Path
 
 import fitz  # PyMuPDF
 import jwt
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageDraw, ImageFont
@@ -115,6 +117,119 @@ def _resolve_doc(doc_id: str) -> Path | None:
     if not candidate.is_file():
         return None
     return candidate
+
+
+# ---------------------------------------------------------------------------
+# UUID-based flat vault storage (vault_docs metadata in the audit DB)
+# ---------------------------------------------------------------------------
+
+def _vault_docs_connect() -> sqlite3.Connection:
+    con = sqlite3.connect(_audit_db())
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS vault_docs("
+        "doc_id TEXT PRIMARY KEY, owner_pubkey TEXT NOT NULL, "
+        "original_name TEXT NOT NULL, sha256 TEXT NOT NULL, "
+        "size_bytes INTEGER NOT NULL, page_count INTEGER NOT NULL, "
+        "created_at_utc TEXT NOT NULL)"
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_vault_docs_owner_name "
+        "ON vault_docs(owner_pubkey, original_name)"
+    )
+    return con
+
+
+def _vault_doc_insert(doc_id: str, owner_pubkey: str, original_name: str,
+                      sha256: str, size_bytes: int, page_count: int) -> None:
+    con = _vault_docs_connect()
+    try:
+        con.execute(
+            "INSERT INTO vault_docs(doc_id, owner_pubkey, original_name, sha256, "
+            "size_bytes, page_count, created_at_utc) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (doc_id, owner_pubkey, original_name, sha256, size_bytes, page_count,
+             datetime.now(timezone.utc).isoformat()),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def _vault_doc_lookup(doc_id: str) -> dict | None:
+    con = _vault_docs_connect()
+    try:
+        cur = con.execute(
+            "SELECT doc_id, owner_pubkey, original_name, sha256, size_bytes, "
+            "page_count, created_at_utc FROM vault_docs WHERE doc_id = ?",
+            (doc_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        cols = ("doc_id", "owner_pubkey", "original_name", "sha256",
+                "size_bytes", "page_count", "created_at_utc")
+        return dict(zip(cols, row))
+    finally:
+        con.close()
+
+
+def _vault_doc_lookup_by_name(owner_pubkey: str, original_name: str) -> dict | None:
+    con = _vault_docs_connect()
+    try:
+        cur = con.execute(
+            "SELECT doc_id, owner_pubkey, original_name, sha256, size_bytes, "
+            "page_count, created_at_utc FROM vault_docs "
+            "WHERE owner_pubkey = ? AND original_name = ? LIMIT 1",
+            (owner_pubkey, original_name),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        cols = ("doc_id", "owner_pubkey", "original_name", "sha256",
+                "size_bytes", "page_count", "created_at_utc")
+        return dict(zip(cols, row))
+    finally:
+        con.close()
+
+
+def _vault_docs_list(owner_pubkey: str) -> list[dict]:
+    con = _vault_docs_connect()
+    try:
+        cur = con.execute(
+            "SELECT doc_id, owner_pubkey, original_name, sha256, size_bytes, "
+            "page_count, created_at_utc FROM vault_docs "
+            "WHERE owner_pubkey = ? ORDER BY created_at_utc ASC",
+            (owner_pubkey,),
+        )
+        cols = ("doc_id", "owner_pubkey", "original_name", "sha256",
+                "size_bytes", "page_count", "created_at_utc")
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
+    finally:
+        con.close()
+
+
+def _verify_upload_signature(owner_pubkey_hex: str, signature_hex: str,
+                             content_sha256_hex: str) -> bool:
+    """Verify an Ed25519 signature over the hex SHA-256 digest of the upload."""
+    try:
+        pubkey = Ed25519PublicKey.from_public_bytes(bytes.fromhex(owner_pubkey_hex))
+        pubkey.verify(bytes.fromhex(signature_hex),
+                      content_sha256_hex.encode("ascii"))
+        return True
+    except (ValueError, TypeError, InvalidSignature):
+        return False
+
+
+def _resolve_lease_doc(doc_id: str, owner_pubkey: str) -> Path | None:
+    """Resolve a lease doc_id: UUID via vault_docs, owner-scoped original_name,
+    or legacy flat filename fallback."""
+    row = _vault_doc_lookup(doc_id)
+    if row is not None:
+        return _resolve_doc(row["doc_id"] + ".pdf")
+    if owner_pubkey:
+        row = _vault_doc_lookup_by_name(owner_pubkey, doc_id)
+        if row is not None:
+            return _resolve_doc(row["doc_id"] + ".pdf")
+    return _resolve_doc(doc_id)
 
 
 def _issue_token(user_id: str, doc_id: str, session_id: str) -> str:
@@ -312,15 +427,71 @@ async def ownership_state(doc_id: str):
     return {**state, "chain_valid": ownership_ledger.verify_chain(doc_id)}
 
 
+@app.post("/api/vault/upload")
+async def vault_upload(request: Request):
+    form = await request.form()
+    upload = form.get("file")
+    owner_pubkey = str(form.get("owner_pubkey", ""))
+    signature = str(form.get("signature", ""))
+
+    if upload is None or not hasattr(upload, "read"):
+        return JSONResponse({"error": "file field required"}, status_code=400)
+    if not owner_pubkey or not signature:
+        return JSONResponse({"error": "owner_pubkey and signature required"},
+                            status_code=400)
+
+    content = await upload.read()
+    if not content.startswith(b"%PDF-"):
+        return JSONResponse({"error": "only PDF uploads are accepted"},
+                            status_code=400)
+
+    content_sha256 = hashlib.sha256(content).hexdigest()
+    if not _verify_upload_signature(owner_pubkey, signature, content_sha256):
+        return JSONResponse({"error": "invalid signature"}, status_code=401)
+
+    doc_id = str(uuid.uuid4())
+    vault = _vault_dir()
+    doc_path = vault / f"{doc_id}.pdf"
+    doc_path.write_bytes(content)
+
+    doc = fitz.open(doc_path)
+    try:
+        page_count = doc.page_count
+    finally:
+        doc.close()
+
+    original_name = str(getattr(upload, "filename", "") or f"{doc_id}.pdf")
+    _vault_doc_insert(doc_id, owner_pubkey, original_name, content_sha256,
+                      len(content), page_count)
+    _audit("DOC_UPLOADED", "", owner_pubkey, doc_id)
+
+    return {
+        "doc_id": doc_id,
+        "original_name": original_name,
+        "sha256": content_sha256,
+        "page_count": page_count,
+        "owner_pubkey": owner_pubkey,
+    }
+
+
+@app.get("/api/vault/docs")
+async def vault_docs(request: Request):
+    owner_pubkey = request.query_params.get("owner_pubkey", "")
+    if not owner_pubkey:
+        return JSONResponse({"error": "owner_pubkey required"}, status_code=400)
+    return {"docs": _vault_docs_list(owner_pubkey)}
+
+
 @app.post("/api/vault/lease")
 async def lease(request: Request):
     body = await request.json()
     user_id = str(body.get("user_id", ""))
     doc_id = str(body.get("doc_id", ""))
+    owner_pubkey = str(body.get("owner_pubkey", ""))
     if not user_id or not doc_id:
         return JSONResponse({"error": "user_id and doc_id required"}, status_code=400)
 
-    doc_path = _resolve_doc(doc_id)
+    doc_path = _resolve_lease_doc(doc_id, owner_pubkey)
     if doc_path is None:
         return JSONResponse({"error": "doc not found or path traversal rejected"},
                             status_code=400)
@@ -405,7 +576,11 @@ async def tile(doc_id: str, page_idx: int, request: Request,
     if gate is not None:
         return gate
 
-    doc_path = _resolve_doc(doc_id)
+    doc_row = _vault_doc_lookup(doc_id)
+    if doc_row is not None:
+        doc_path = _resolve_doc(f"{doc_id}.pdf")
+    else:
+        doc_path = _resolve_doc(doc_id)
     if doc_path is None:
         return JSONResponse({"error": "doc not found"}, status_code=404)
 
