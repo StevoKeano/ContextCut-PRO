@@ -413,6 +413,8 @@ def _build_receipt(tx: dict, proof: object = None) -> dict:
         "anchor_txid": tx.get("anchor_txid"),
         "anchor_status": tx.get("anchor_status"),
         "proof_kind": proof_kind,
+        "batch": tx.get("batch"),
+        "merkle_proof": tx.get("merkle_proof"),
     }
 
 

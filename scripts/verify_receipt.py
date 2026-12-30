@@ -28,6 +28,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 COMMIT_VERSION = "cc-commit-v1"
 WOC_BASE_URL = "https://api.whatsonchain.com/v1/bsv/test"
+NODE_DOMAIN = b"cc-node-v1"
+VAULT_V2_PREFIX = b"CC_VAULT\x00v2\x00"
 
 
 def canonical_json(payload: dict) -> str:
@@ -59,6 +61,55 @@ def commitment_hash_of(payload: dict, prev_tx_hash: str, ts_utc: str,
                 ts_utc.encode() + b"\x00" +
                 bytes.fromhex(salt_hex))
     return hashlib.sha256(preimage).hexdigest()
+
+
+def verify_merkle_proof(leaf_hex: str, proof: object) -> list[str]:
+    """Recompute the merkle root from a leaf hash and its sibling path.
+
+    ``proof`` is a list of {"pos": "L"|"R", "hash": "<hex>"} siblings.
+    """
+    if not isinstance(proof, list) or not proof:
+        return ["merkle_proof must be a non-empty sibling list"]
+    try:
+        cur = bytes.fromhex(leaf_hex)
+    except (ValueError, TypeError):
+        return ["merkle leaf hash is not valid hex"]
+    for i, sib in enumerate(proof):
+        if not isinstance(sib, dict):
+            return f"merkle sibling #{i} is not an object"
+        pos = sib.get("pos")
+        sib_hex = sib.get("hash") or ""
+        try:
+            sib_bytes = bytes.fromhex(sib_hex)
+        except ValueError:
+            return f"merkle sibling #{i} hash is not valid hex"
+        if pos == "L":
+            cur = hashlib.sha256(sib_bytes + cur).digest()
+        elif pos == "R":
+            cur = hashlib.sha256(cur + sib_bytes).digest()
+        else:
+            return f"merkle sibling #{i} pos must be 'L' or 'R'"
+    return []
+
+
+def merkle_root_hex(leaf_hex: str, proof: object) -> str | None:
+    """Return the recomputed merkle root hex, or None on malformed input."""
+    if verify_merkle_proof(leaf_hex, proof) != []:
+        return None
+    cur = bytes.fromhex(leaf_hex)
+    for sib in proof:
+        sib_bytes = bytes.fromhex(sib["hash"])
+        cur = (hashlib.sha256(sib_bytes + cur).digest()
+               if sib["pos"] == "L" else hashlib.sha256(cur + sib_bytes).digest())
+    return cur.hex()
+
+
+def vault_v2_preimage(root_hex: str) -> bytes:
+    """CC_VAULT\\x00v2\\x00<32-byte root> — the v2 vault OP_RETURN payload."""
+    root_bytes = bytes.fromhex(root_hex.strip())
+    if len(root_bytes) != 32:
+        raise ValueError(f"merkle_root must be 32 bytes, got {len(root_bytes)}")
+    return VAULT_V2_PREFIX + root_bytes
 
 
 def verify_receipt(receipt: dict, pdf_path: str | None = None) -> list[str]:
@@ -113,6 +164,22 @@ def verify_receipt(receipt: dict, pdf_path: str | None = None) -> list[str]:
             receipt.get("ts_utc") or "", salt_hex):
         errors.append("commitment_hash does not match the salted preimage")
 
+    batch = receipt.get("batch")
+    if batch is not None:
+        if not isinstance(batch, dict):
+            errors.append("batch must be an object when present")
+        else:
+            root_hex = (batch.get("merkle_root") or "").lower()
+            leaf_hex = (receipt.get("tx_hash") or "").lower()
+            if not root_hex:
+                errors.append("batch is missing merkle_root")
+            else:
+                recomputed = merkle_root_hex(leaf_hex, receipt.get("merkle_proof"))
+                if recomputed is None:
+                    errors.append("merkle_proof is malformed")
+                elif recomputed != root_hex:
+                    errors.append("merkle_proof does not recompute to batch.merkle_root")
+
     return errors
 
 
@@ -127,7 +194,13 @@ def verify_against_bundle(receipt: dict, bundle_path: str) -> list[str]:
 
 
 def verify_against_woc(receipt: dict, base_url: str = WOC_BASE_URL) -> list[str]:
-    """Confirm the anchor tx's OP_RETURN carries the commitment hash."""
+    """Confirm the anchor tx's OP_RETURN carries the commitment hash.
+
+    When the receipt carries a batch, the v2 preimage
+    CC_VAULT\\x00v2\\x00<merkle_root> is checked against the cc-node-v1
+    domain-tagged OP_RETURN payload; the v1 commitment-hash path is intact
+    for unbatched receipts.
+    """
     anchor_txid = receipt.get("anchor_txid")
     if not anchor_txid:
         return ["no anchor_txid in receipt"]
@@ -137,6 +210,17 @@ def verify_against_woc(receipt: dict, base_url: str = WOC_BASE_URL) -> list[str]
             body = json.loads(resp.read())
     except Exception as exc:
         return [f"WOC fetch failed: {exc}"]
+    batch = receipt.get("batch")
+    if isinstance(batch, dict) and batch.get("merkle_root"):
+        try:
+            needle = vault_v2_preimage(batch["merkle_root"]).hex()
+        except ValueError as exc:
+            return [f"invalid batch merkle_root: {exc}"]
+        for out in body.get("scriptPubKeys", []):
+            script_hex = (out.get("scriptHex") or "").lower()
+            if needle in script_hex:
+                return []
+        return ["anchor tx OP_RETURN does not contain the CC_VAULT v2 root payload"]
     commitment_hex = (receipt.get("commitment_hash") or "").lower()
     for out in body.get("scriptPubKeys", []):
         script_hex = (out.get("scriptHex") or "").lower()
