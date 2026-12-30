@@ -35,6 +35,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import (
 
 PROTOCOL_PREFIX = b"CC_VAULT"
 PROTOCOL_VERSION = b"v1"
+PROTOCOL_VERSION_V2 = b"v2"
 DEFAULT_WOC_BASE_URL = "https://api.whatsonchain.com/v1/bsv/test"
 SIGHASH_ALL_FORKID = 0x41
 
@@ -207,14 +208,11 @@ def _bip143_sighash(nversion: bytes, prev_txid: bytes, utxo_vout: int,
     return hashlib.sha256(hashlib.sha256(preimage).digest()).digest()
 
 
-def build_anchor_tx(priv_int: int, tx_hash_hex: str,
-                    fee_sat: int = 500,
-                    utxo: dict | None = None) -> str:
-    """Build a raw testnet transaction: 1 P2PKH input with two outputs —
-    an OP_FALSE OP_RETURN data output and a change output back to the funding
-    address.  ``utxo`` is a WhatsOnChain unspent dict with ``tx_hash``/``tx_pos``
-    /``value``; when omitted a deterministic placeholder UTXO is used.
-    Returns the serialized hex."""
+def _build_anchor_tx_raw(priv_int: int, data_payload: bytes,
+                          fee_sat: int = 500,
+                          utxo: dict | None = None) -> str:
+    """Shared 1-input / 2-output builder: OP_FALSE OP_RETURN data output plus
+    a change output back to the funding address.  Returns the serialized hex."""
     from_pub = _pubkey_compressed(priv_int)
     from_addr = priv_int_to_address(priv_int)
     pkh = _b58check_decode(from_addr)[1:]
@@ -233,9 +231,7 @@ def build_anchor_tx(priv_int: int, tx_hash_hex: str,
     if change_value <= 0:
         raise ValueError("insufficient funds: fee exceeds UTXO value")
 
-    data = PROTOCOL_PREFIX + b"\x00" + PROTOCOL_VERSION + b"\x00" + \
-        bytes.fromhex(tx_hash_hex)
-    op_return = b"\x00\x6a" + _varint(len(data)) + data
+    op_return = b"\x00\x6a" + _varint(len(data_payload)) + data_payload
     change_script = _p2pkh_script(pkh)
 
     nversion = b"\x01\x00\x00\x00"
@@ -264,6 +260,32 @@ def build_anchor_tx(priv_int: int, tx_hash_hex: str,
     tx += _varint(2) + outputs
     tx += nlocktime
     return tx.hex()
+
+
+def build_anchor_tx(priv_int: int, tx_hash_hex: str,
+                    fee_sat: int = 500,
+                    utxo: dict | None = None) -> str:
+    """Build a raw testnet transaction: 1 P2PKH input with two outputs —
+    an OP_FALSE OP_RETURN data output and a change output back to the funding
+    address.  ``utxo`` is a WhatsOnChain unspent dict with ``tx_hash``/``tx_pos``
+    /``value``; when omitted a deterministic placeholder UTXO is used.
+    Returns the serialized hex."""
+    data = PROTOCOL_PREFIX + b"\x00" + PROTOCOL_VERSION + b"\x00" + \
+        bytes.fromhex(tx_hash_hex)
+    return _build_anchor_tx_raw(priv_int, data, fee_sat=fee_sat, utxo=utxo)
+
+
+def build_merkle_root_tx(priv_int: int, root_hex: str,
+                          fee_sat: int = 500,
+                          utxo: dict | None = None) -> str:
+    """Phase 2 (D1): anchor a Merkle root with the v2 preimage
+    ``CC_VAULT\\x00v2\\x00<32-byte root>``.  Same 1-input / 2-output shape
+    as build_anchor_tx; returns the serialized hex."""
+    root = bytes.fromhex(root_hex)
+    if len(root) != 32:
+        raise ValueError("merkle root must be 32 bytes (64 hex chars)")
+    data = PROTOCOL_PREFIX + b"\x00" + PROTOCOL_VERSION_V2 + b"\x00" + root
+    return _build_anchor_tx_raw(priv_int, data, fee_sat=fee_sat, utxo=utxo)
 
 
 # --------------------------------------------------------------------------
@@ -468,6 +490,55 @@ class BsvTestnetAnchor:
             self._set_pending_change(None)
             return None
 
+    def anchor_merkle_root(self, root_hex: str) -> str | None:
+        """Phase 2: anchor a Merkle root (v2 preimage) with the same
+        pending-change chaining and retry semantics as anchor()."""
+        try:
+            priv_int = wif_to_priv_int(self._wif)
+            with self._pending_change_lock:
+                # Chain off the previous unconfirmed change output when it is
+                # above dust + fee; otherwise re-sync from WhatsOnChain.
+                pending = self._usable_pending_change()
+                if pending:
+                    utxo = {"tx_hash": pending["txid"],
+                            "tx_pos": pending["vout"],
+                            "value": pending["value"]}
+                    used_pending = True
+                else:
+                    utxo = self._fetch_funding_utxo()
+                    used_pending = False
+                if not utxo:
+                    return None  # no spendable UTXO — fail cleanly
+                txhex = build_merkle_root_tx(priv_int, root_hex, fee_sat=500,
+                                             utxo=utxo)
+                try:
+                    txid = self._broadcast_with_retry(txhex)
+                except Exception as exc:
+                    print(f"[bsv_anchor] broadcast error: {exc}", flush=True)
+                    # The cached change may be stale/unspendable — drop it and
+                    # retry once with a fresh WOC unspent fetch.
+                    self._set_pending_change(None)
+                    if not used_pending:
+                        return None
+                    utxo = self._fetch_funding_utxo()
+                    if not utxo:
+                        return None
+                    txhex = build_merkle_root_tx(priv_int, root_hex,
+                                                 fee_sat=500, utxo=utxo)
+                    txid = self._broadcast_with_retry(txhex)
+                # The anchor tx pays change to vout=1 (vout=0 is OP_RETURN).
+                change_value = int(utxo["value"]) - 500
+                if change_value > self._DUST_SATS:
+                    self._set_pending_change({"txid": txid, "vout": 1,
+                                              "value": change_value})
+                else:
+                    self._set_pending_change(None)
+                return txid
+        except Exception as exc:
+            print(f"[bsv_anchor] broadcast error: {exc}", flush=True)
+            self._set_pending_change(None)
+            return None
+
     def verify_anchor(self, anchor_txid: str) -> bool:
         """Confirm the OP_RETURN output contains the ledger tx_hash."""
         try:
@@ -477,6 +548,22 @@ class BsvTestnetAnchor:
             body = resp.json()
             return any(
                 PROTOCOL_PREFIX.hex() in (out.get("scriptHex") or "")
+                for out in body.get("scriptPubKeys", [])
+            )
+        except Exception:
+            return False
+
+    def verify_anchor_v2(self, anchor_txid: str) -> bool:
+        """Phase 2 (D1): confirm the OP_RETURN output carries the v2-tagged
+        Merkle-root preimage ``CC_VAULT\\x00v2\\x00<32-byte root>``."""
+        try:
+            resp = requests.get(f"{self._base_url}/tx/hash/{anchor_txid}",
+                               timeout=30)
+            resp.raise_for_status()
+            body = resp.json()
+            needle = (PROTOCOL_PREFIX + b"\x00" + PROTOCOL_VERSION_V2)
+            return any(
+                needle.hex() in (out.get("scriptHex") or "")
                 for out in body.get("scriptPubKeys", [])
             )
         except Exception:
