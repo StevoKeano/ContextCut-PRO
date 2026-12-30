@@ -2,16 +2,25 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>ContextCut Tile Viewer</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230f172a'/><rect x='4' y='7' width='8' height='6' rx='1' fill='%2338bdf8'/><path d='M6 7V5a2 2 0 1 1 4 0v2' fill='none' stroke='%2338bdf8' stroke-width='1.5'/></svg>"><title>ContextCut Tile Viewer</title>
 <style>
   body { background:#111; color:#eee; font-family:monospace; margin:1rem; }
   #controls { margin-bottom:1rem; display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
   input, button { background:#222; color:#eee; border:1px solid #444; padding:.4rem .6rem; }
   button { cursor:pointer; }
   #status { color:#8f8; }
+  #ownerBadge { display:none; background:#0f172a; color:#38bdf8; border:1px solid #38bdf8; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; cursor:pointer; }
+  #ownerBadge.invalid { color:#f87171; border-color:#f87171; }
   canvas { border:1px solid #333; background:#000; }
   #grid { display:grid; grid-template-columns:repeat(4, 512px); gap:2px; }
   canvas.tile { display:block; }
+  #ownPanel { margin:1rem 0; border:1px solid #444; background:#1a1a1a; padding:.5rem; }
+  #ownPanel summary { cursor:pointer; color:#38bdf8; }
+  #ownPanel .row { margin:.4rem 0; display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+  #ownPanel input { flex:1; min-width:16rem; }
+  #ownStatus { color:#8f8; white-space:pre-wrap; }
+  #ownStatus.err { color:#f87171; }
+  #ownStatus a { color:#38bdf8; }
 </style>
 </head>
 <body>
@@ -19,10 +28,31 @@
 <div id="controls">
   <label>doc_id <input id="docId" type="text" value="sample.pdf"></label>
   <label>user_id <input id="userId" type="text" value="demo-user"></label>
+  <label>Owner pubkey (optional) <input id="ownerPubkey" type="text" placeholder="base64 Ed25519 pubkey"></label>
+  <button id="genKeyBtn" title="Generate an Ed25519 keypair in-browser (private key kept in memory only, never persisted)">Gen Keypair</button>
+  <span id="ownerBadge" title=""></span>
   <button id="openBtn">Open Document</button>
   <button id="closeBtn">Close / Release Lease</button>
   <span id="status">idle</span>
 </div>
+<details id="ownPanel">
+  <summary>Transfer Ownership (Ed25519)</summary>
+  <div class="row">
+    <label>doc_id <input id="ownDocId" type="text" placeholder="defaults to loaded document"></label>
+  </div>
+  <div class="row">
+    <label>Seller private key (base64) <input id="ownPrivKey" type="text" placeholder="base64 Ed25519 private key (32 bytes)"></label>
+  </div>
+  <div class="row">
+    <label>Buyer public key (base64) <input id="ownBuyerPub" type="text" placeholder="base64 Ed25519 pubkey"></label>
+  </div>
+  <div class="row">
+    <button id="freezeBtn">1. Freeze Document</button>
+    <button id="transferBtn">2. Transfer to Buyer</button>
+    <button id="freezeTransferBtn">Transfer (Freeze + Transfer)</button>
+  </div>
+  <div class="row"><span id="ownStatus"></span></div>
+</details>
 <div id="grid"></div>
 
 <script>
@@ -37,11 +67,250 @@ let docId = null;
 let pageIdx = 0;
 let renewTimer = null;
 let tiles = [];
+let sessionPrivKeyB64 = null; // Ed25519 private key (base64), memory only
 
 const statusEl = document.getElementById("status");
 const gridEl = document.getElementById("grid");
+const ownerBadgeEl = document.getElementById("ownerBadge");
 
 function setStatus(msg) { statusEl.textContent = msg; }
+
+function showOwnershipBadge(j) {
+  const txid = j.anchor_txid || "";
+  const parts = [j.status, j.anchor_status, j.anchor_network];
+  if (txid) parts.push(txid.slice(0, 10) + "…");
+  if (j.chain_valid === false) parts.push("chain INVALID");
+  ownerBadgeEl.textContent = parts.join(" · ");
+  ownerBadgeEl.title = "anchor_txid: " + txid + "\nlatest_tx_hash: " + (j.latest_tx_hash || "");
+  ownerBadgeEl.style.display = "inline-block";
+  ownerBadgeEl.classList.toggle("invalid", j.chain_valid === false);
+}
+
+function hideOwnershipBadge() {
+  ownerBadgeEl.textContent = "";
+  ownerBadgeEl.title = "";
+  ownerBadgeEl.style.display = "none";
+  ownerBadgeEl.classList.remove("invalid");
+}
+
+async function checkOwnership(id) {
+  hideOwnershipBadge();
+  try {
+    const r = await fetch("/api/vault/ownership/" + encodeURIComponent(id));
+    if (r.status === 404) return;
+    if (!r.ok) return;
+    showOwnershipBadge(await r.json());
+  } catch (e) { /* ownership check is best-effort */ }
+}
+
+async function genKeypair() {
+  try {
+    const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const raw = await crypto.subtle.exportKey("raw", kp.publicKey);
+    const b64 = btoa(String.fromCharCode(...new Uint8Array(raw)));
+    document.getElementById("ownerPubkey").value = b64;
+    try {
+      const pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
+      const pkcs8Bytes = new Uint8Array(pkcs8);
+      // Ed25519 PKCS8 prefix is 16 bytes; the raw 32-byte seed is the tail.
+      sessionPrivKeyB64 = btoa(String.fromCharCode(...pkcs8Bytes.slice(-32)));
+      document.getElementById("ownPrivKey").value = sessionPrivKeyB64;
+      setStatus("Ed25519 keypair generated — private key kept in memory (copyable, never persisted)");
+    } catch (e2) {
+      setStatus("public key generated; private key export unsupported: " + e2);
+    }
+  } catch (e) {
+    setStatus("WebCrypto Ed25519 not supported in this browser: " + e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ownership transfer panel — canonical JSON signing (matches ownership_ledger.py)
+// ---------------------------------------------------------------------------
+
+function b64ToBytes(b64) {
+  // Normalize: strip whitespace/newlines, convert URL-safe alphabet, pad.
+  let s = String(b64).replace(/\s+/g, "")
+    .replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4 !== 0) s += "=";
+  try {
+    return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  } catch (e) {
+    throw new Error("invalid base64 private key: " + e);
+  }
+}
+
+function bytesToB64(bytes) {
+  return btoa(String.fromCharCode(...bytes));
+}
+
+// Mirrors Python json.dumps(payload, sort_keys=True, separators=(",", ":"),
+// ensure_ascii=True) — non-ASCII chars are escaped as \uXXXX like Python.
+function canonicalJson(obj) {
+  if (obj === null || typeof obj !== "object") return JSON.stringify(obj);
+  if (Array.isArray(obj)) return "[" + obj.map(canonicalJson).join(",") + "]";
+  return "{" + Object.keys(obj).sort()
+    .map(k => JSON.stringify(k) + ":" + canonicalJson(obj[k])).join(",") + "}";
+}
+
+async function importEd25519Private(b64) {
+  const raw = b64ToBytes(b64);
+  if (raw.length === 32) {
+    // Web Crypto Ed25519 expects PKCS8; wrap the raw 32-byte seed.
+    const prefix = new Uint8Array([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
+      0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]);
+    const pkcs8 = new Uint8Array(prefix.length + raw.length);
+    pkcs8.set(prefix, 0);
+    pkcs8.set(raw, prefix.length);
+    return crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"]);
+  }
+  if (raw.length === 48 || raw.length === 64) {
+    // Full PKCS8 DER (48 bytes) or raw+prefix variants — try direct import.
+    return crypto.subtle.importKey("pkcs8", raw, { name: "Ed25519" }, false, ["sign"]);
+  }
+  throw new Error("Ed25519 private key must be 32 bytes (raw seed) or valid PKCS8 — got " +
+                  raw.length + " bytes");
+}
+
+async function signCanonical(privKeyB64, payloadObj) {
+  const key = await importEd25519Private(privKeyB64);
+  const data = new TextEncoder().encode(canonicalJson(payloadObj));
+  const sig = await crypto.subtle.sign({ name: "Ed25519" }, key, data);
+  return bytesToB64(new Uint8Array(sig));
+}
+
+function setOwnStatus(msg, isErr) {
+  const el = document.getElementById("ownStatus");
+  el.textContent = msg;
+  el.classList.toggle("err", !!isErr);
+}
+
+function anchorLink(txid) {
+  if (!txid) return "";
+  return ' <a href="https://test.whatsonchain.com/tx/' + txid +
+         '" target="_blank" rel="noopener">' + txid.slice(0, 16) + "…</a>";
+}
+
+async function fetchLedgerState(id) {
+  const r = await fetch("/api/vault/ownership/" + encodeURIComponent(id));
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw new Error("GET /api/vault/ownership/" + id + " → HTTP " + r.status +
+                    (j.error ? " — " + j.error : ""));
+  }
+  return j;
+}
+
+async function postOwnership(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw new Error("POST " + path + " → HTTP " + r.status +
+                    (j.error ? " — " + j.error : ""));
+  }
+  return j;
+}
+
+async function doFreeze() {
+  const id = document.getElementById("ownDocId").value.trim() || docId;
+  if (!id) throw new Error("no doc_id — enter one or open a document first");
+  const priv = document.getElementById("ownPrivKey").value.trim();
+  if (!priv) throw new Error("seller private key required");
+  const state = await fetchLedgerState(id);
+  const payload = {
+    action: "FREEZE",
+    doc_id: id,
+    doc_sha256: state.doc_sha256,
+    from_pubkey: state.owner_pubkey,
+    to_pubkey: null,
+    prev_tx_hash: state.latest_tx_hash || ""
+  };
+  const signature = await signCanonical(priv, payload);
+  return postOwnership("/api/vault/ownership/freeze", {
+    doc_id: id,
+    doc_sha256: state.doc_sha256,
+    owner_pubkey: state.owner_pubkey,
+    signature: signature
+  });
+}
+
+async function doTransfer() {
+  const id = document.getElementById("ownDocId").value.trim() || docId;
+  if (!id) throw new Error("no doc_id — enter one or open a document first");
+  const priv = document.getElementById("ownPrivKey").value.trim();
+  const buyer = document.getElementById("ownBuyerPub").value.trim();
+  if (!priv) throw new Error("seller private key required");
+  if (!buyer) throw new Error("buyer public key required");
+  const state = await fetchLedgerState(id);
+  const payload = {
+    action: "TRANSFER",
+    doc_id: id,
+    doc_sha256: state.doc_sha256,
+    from_pubkey: state.owner_pubkey,
+    to_pubkey: buyer,
+    prev_tx_hash: state.latest_tx_hash || ""
+  };
+  const signature = await signCanonical(priv, payload);
+  return postOwnership("/api/vault/ownership/transfer", {
+    doc_id: id,
+    from_pubkey: state.owner_pubkey,
+    to_pubkey: buyer,
+    signature: signature
+  });
+}
+
+function renderTxResult(j, label) {
+  const tx = j.tx || {};
+  setOwnStatus(label + " ok — tx_hash " + (tx.tx_hash || "?").slice(0, 16) + "… · " +
+    "status=" + (tx.status || "?") + " · anchor_status=" + (tx.anchor_status || "NONE") +
+    anchorLink(tx.anchor_txid));
+}
+
+document.getElementById("freezeBtn").addEventListener("click", async () => {
+  setOwnStatus("Freezing...");
+  try {
+    renderTxResult(await doFreeze(), "freeze");
+    await checkOwnership(document.getElementById("ownDocId").value.trim() || docId);
+  } catch (e) { setOwnStatus(String(e.message || e), true); }
+});
+
+document.getElementById("transferBtn").addEventListener("click", async () => {
+  setOwnStatus("Transferring...");
+  try {
+    const j = await doTransfer();
+    const tx = j.tx || {};
+    setOwnStatus("transfer ok — new owner: " + (tx.to_pubkey || "?").slice(0, 16) +
+      "… · chain_valid=" + (tx.chain_valid !== undefined ? tx.chain_valid : "?") +
+      anchorLink(tx.anchor_txid));
+    leaseToken = null;
+    stopRenewal();
+    clearAll();
+    setStatus("ownership transferred — lease cleared");
+    await checkOwnership(document.getElementById("ownDocId").value.trim() || docId);
+  } catch (e) { setOwnStatus(String(e.message || e), true); }
+});
+
+document.getElementById("freezeTransferBtn").addEventListener("click", async () => {
+  setOwnStatus("Freezing...");
+  try {
+    await doFreeze();
+    setOwnStatus("Transferring...");
+    const j = await doTransfer();
+    const tx = j.tx || {};
+    setOwnStatus("Done — transfer ok — new owner: " + (tx.to_pubkey || "?").slice(0, 16) +
+      "… · chain_valid=" + (tx.chain_valid !== undefined ? tx.chain_valid : "?") +
+      anchorLink(tx.anchor_txid));
+    leaseToken = null;
+    stopRenewal();
+    clearAll();
+    setStatus("ownership transferred — lease cleared");
+    await checkOwnership(document.getElementById("ownDocId").value.trim() || docId);
+  } catch (e) { setOwnStatus(String(e.message || e), true); }
+});
 
 function clearAll() {
   for (const c of tiles) {
@@ -81,16 +350,33 @@ function startRenewal() {
 
 async function openDoc() {
   docId = document.getElementById("docId").value.trim();
+  document.getElementById("ownDocId").value = docId;
+  const ownerPubkey = document.getElementById("ownerPubkey").value.trim();
   const userId = document.getElementById("userId").value.trim();
+  let userIdentity;
+  if (ownerPubkey) {
+    userIdentity = ownerPubkey;
+  } else if (userId && userId !== "demo-user") {
+    userIdentity = userId;
+  } else {
+    setStatus("enter an owner pubkey (or a real user_id) — 'demo-user' is not accepted for gated docs");
+    return;
+  }
   gridEl.innerHTML = "";
   tiles = [];
   pageIdx = 0;
 
+  await checkOwnership(docId);
+
   const r = await fetch("/api/vault/lease", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId, doc_id: docId })
+    body: JSON.stringify({ user_id: userIdentity, doc_id: docId })
   });
+  if (r.status === 403) {
+    setStatus("403 — ownership gate blocked access (enter active owner pubkey)");
+    return;
+  }
   if (!r.ok) { setStatus("lease failed: HTTP " + r.status); return; }
   const j = await r.json();
   leaseToken = j.lease_token;
@@ -105,7 +391,9 @@ async function loadPage(idx, pageCount) {
   pageIdx = idx;
   gridEl.innerHTML = "";
   tiles = [];
-  const cols = Math.ceil(window.innerWidth / TILE_PX);
+  const cols = Math.min(Math.ceil(window.innerWidth / TILE_PX), 3);
+  gridEl.style.display = "grid";
+  gridEl.style.gridTemplateColumns = `repeat(${cols}, ${TILE_PX}px)`;
   for (let row = 0; row < 2; row++) {
     for (let col = 0; col < cols; col++) {
       const c = document.createElement("canvas");
@@ -113,9 +401,10 @@ async function loadPage(idx, pageCount) {
       c.width = TILE_PX;
       c.height = TILE_PX;
       c.addEventListener("contextmenu", e => e.preventDefault());
+      const ok = await drawTile(c, row, col);
+      if (!ok) break;
       gridEl.appendChild(c);
       tiles.push(c);
-      await drawTile(c, row, col);
     }
   }
 }
@@ -133,6 +422,7 @@ async function drawTile(canvas, row, col) {
     setStatus("401 — lease invalid, canvas cleared");
     return;
   }
+  if (r.status === 404) return false;
   if (!r.ok) return;
   const blob = await r.blob();
   const url = URL.createObjectURL(blob);
@@ -142,9 +432,15 @@ async function drawTile(canvas, row, col) {
     URL.revokeObjectURL(url);
   };
   img.src = url;
+  return true;
 }
 
 document.getElementById("openBtn").addEventListener("click", openDoc);
+document.getElementById("genKeyBtn").addEventListener("click", genKeypair);
+ownerBadgeEl.addEventListener("click", () => {
+  const t = ownerBadgeEl.title;
+  if (t) navigator.clipboard.writeText(t).catch(() => {});
+});
 document.getElementById("closeBtn").addEventListener("click", async () => {
   stopRenewal();
   clearAll();
