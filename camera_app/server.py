@@ -224,10 +224,11 @@ async def interpret(request: Request):
 
     if not text:
         return JSONResponse({"error": "vision returned empty response"}, status_code=502)
+    print(f"[INTERPRET] ({len(data) // 1024} KB) {text}", flush=True)
 
     audio_url = ""
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(2.5, read=20.0)) as client:
             r = await client.post(
                 TTS_URL + "/audio/speech",
                 json={
