@@ -543,9 +543,8 @@ document.getElementById("upSubmitBtn").addEventListener("click", async () => {
     const j = await doUpload();
     document.getElementById("docId").value = j.doc_id;
     document.getElementById("ownDocId").value = j.doc_id;
-    if (!document.getElementById("ownerPubkey").value.trim()) {
-      document.getElementById("ownerPubkey").value = document.getElementById("upPubkey").value.trim();
-    }
+    document.getElementById("ownerPubkey").value =
+      j.owner_pubkey || document.getElementById("upPubkey").value.trim();
     setUploadStatus("uploaded: " + j.original_name + " · sha256 " + j.sha256.slice(0, 16) +
                     "… · " + j.page_count + " pages");
     await openDoc();
@@ -571,6 +570,8 @@ document.getElementById("upRefreshBtn").addEventListener("click", async () => {
       b.addEventListener("click", () => {
         document.getElementById("docId").value = d.doc_id;
         document.getElementById("ownDocId").value = d.doc_id;
+        document.getElementById("ownerPubkey").value =
+          d.owner_pubkey || document.getElementById("upPubkey").value.trim();
         setUploadStatus("loaded " + d.original_name + " — opening");
         openDoc();
       });
