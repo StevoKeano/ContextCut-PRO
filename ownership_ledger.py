@@ -64,7 +64,10 @@ def _migrate_anchor_columns(con: sqlite3.Connection) -> None:
     for col, decl in (("anchor_txid", "TEXT"),
                       ("anchor_network", "TEXT"),
                       ("anchor_status", "TEXT"),
-                      ("anchor_error", "TEXT")):
+                      ("anchor_error", "TEXT"),
+                      ("attestation_mode", "TEXT"),
+                      ("actor_label", "TEXT"),
+                      ("seal_digest", "TEXT")):
         if col not in existing:
             con.execute(f"ALTER TABLE ownership_tx ADD COLUMN {col} {decl}")
     con.commit()
@@ -194,20 +197,29 @@ def _prev_tx_hash(con: sqlite3.Connection, doc_id: str) -> str:
 
 
 def _insert_tx(con: sqlite3.Connection, payload: dict, prev_tx_hash: str,
-               signature_b64: str) -> dict:
+               signature_b64: str, actor_label: str = "",
+               attestation_mode: str = "tier1_ed25519") -> dict:
+    if attestation_mode not in ("tier1_ed25519", "tier0_attested"):
+        raise ValueError("attestation_mode must be 'tier1_ed25519' or 'tier0_attested'")
     tx_hash = _tx_hash(payload, prev_tx_hash)
     ts_utc = datetime.now(timezone.utc).isoformat()
+    seal_digest = hashlib.sha256(
+        (canonical_json(payload) + prev_tx_hash + ts_utc).encode()
+    ).hexdigest()
     con.execute(
         "INSERT INTO ownership_tx(tx_hash, prev_tx_hash, doc_id, doc_sha256, "
-        "action, from_pubkey, to_pubkey, signature, ts_utc) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "action, from_pubkey, to_pubkey, signature, ts_utc, "
+        "attestation_mode, actor_label, seal_digest) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (tx_hash, prev_tx_hash, payload["doc_id"], payload["doc_sha256"],
          payload["action"], payload["from_pubkey"], payload["to_pubkey"],
-         signature_b64, ts_utc),
+         signature_b64, ts_utc, attestation_mode, actor_label, seal_digest),
     )
     con.commit()
     return {"tx_hash": tx_hash, "prev_tx_hash": prev_tx_hash,
-            "ts_utc": ts_utc, **payload}
+            "ts_utc": ts_utc, "attestation_mode": attestation_mode,
+            "actor_label": actor_label, "seal_digest": seal_digest,
+            **payload}
 
 
 # --------------------------------------------------------------------------
@@ -215,7 +227,8 @@ def _insert_tx(con: sqlite3.Connection, payload: dict, prev_tx_hash: str,
 # --------------------------------------------------------------------------
 
 def mint(doc_id: str, doc_sha256: str, owner_pubkey: str,
-         signature_b64: str) -> dict:
+         signature_b64: str, actor_label: str = "",
+         attestation_mode: str = "tier1_ed25519") -> dict:
     """MINT: allowed only if doc_id has no prior transactions."""
     con = _connect()
     try:
@@ -225,14 +238,15 @@ def mint(doc_id: str, doc_sha256: str, owner_pubkey: str,
                                      owner_pubkey, None, "")
         if not verify_signature(owner_pubkey, payload, signature_b64):
             raise PermissionError("invalid signature")
-        tx = _insert_tx(con, payload, "", signature_b64)
+        tx = _insert_tx(con, payload, "", signature_b64, actor_label, attestation_mode)
         _anchor_and_record(tx["tx_hash"])
         return tx
     finally:
         con.close()
 
 
-def freeze(doc_id: str, owner_pubkey: str, signature_b64: str) -> dict:
+def freeze(doc_id: str, owner_pubkey: str, signature_b64: str,
+           actor_label: str = "", attestation_mode: str = "tier1_ed25519") -> dict:
     """FREEZE: must be signed by the current owner."""
     con = _connect()
     try:
@@ -246,7 +260,7 @@ def freeze(doc_id: str, owner_pubkey: str, signature_b64: str) -> dict:
                                      owner_pubkey, None, prev)
         if not verify_signature(owner_pubkey, payload, signature_b64):
             raise PermissionError("invalid signature")
-        tx = _insert_tx(con, payload, prev, signature_b64)
+        tx = _insert_tx(con, payload, prev, signature_b64, actor_label, attestation_mode)
         _anchor_and_record(tx["tx_hash"])
         return tx
     finally:
@@ -254,7 +268,8 @@ def freeze(doc_id: str, owner_pubkey: str, signature_b64: str) -> dict:
 
 
 def transfer(doc_id: str, from_pubkey: str, to_pubkey: str,
-             signature_b64: str) -> dict:
+             signature_b64: str, actor_label: str = "",
+             attestation_mode: str = "tier1_ed25519") -> dict:
     """TRANSFER: signed by the current owner; ownership moves to to_pubkey."""
     con = _connect()
     try:
@@ -268,7 +283,7 @@ def transfer(doc_id: str, from_pubkey: str, to_pubkey: str,
                                      from_pubkey, to_pubkey, prev)
         if not verify_signature(from_pubkey, payload, signature_b64):
             raise PermissionError("invalid signature")
-        tx = _insert_tx(con, payload, prev, signature_b64)
+        tx = _insert_tx(con, payload, prev, signature_b64, actor_label, attestation_mode)
         _anchor_and_record(tx["tx_hash"])
         return tx
     finally:
@@ -285,13 +300,15 @@ def _tx_rows(doc_id: str) -> list[dict]:
         cur = con.execute(
             "SELECT tx_hash, prev_tx_hash, doc_id, doc_sha256, action, "
             "from_pubkey, to_pubkey, signature, ts_utc, "
-            "anchor_txid, anchor_network, anchor_status, anchor_error "
+            "anchor_txid, anchor_network, anchor_status, anchor_error, "
+            "attestation_mode, actor_label, seal_digest "
             "FROM ownership_tx WHERE doc_id = ? ORDER BY id ASC",
             (doc_id,),
         )
         cols = ("tx_hash", "prev_tx_hash", "doc_id", "doc_sha256", "action",
                 "from_pubkey", "to_pubkey", "signature", "ts_utc",
-                "anchor_txid", "anchor_network", "anchor_status", "anchor_error")
+                "anchor_txid", "anchor_network", "anchor_status", "anchor_error",
+                "attestation_mode", "actor_label", "seal_digest")
         return [dict(zip(cols, row)) for row in cur.fetchall()]
     finally:
         con.close()
@@ -324,6 +341,9 @@ def get_asset_state(doc_id: str) -> dict | None:
         "anchor_txid": latest["anchor_txid"],
         "anchor_network": latest["anchor_network"],
         "anchor_status": latest["anchor_status"] or "NONE",
+        "attestation_mode": latest["attestation_mode"] or "tier1_ed25519",
+        "actor_label": latest["actor_label"] or "",
+        "seal_digest": latest["seal_digest"] or "",
     }
 
 

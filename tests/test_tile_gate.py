@@ -23,6 +23,7 @@ def vault(tmp_path, monkeypatch):
     db = tmp_path / "audit.db"
     monkeypatch.setenv("CC_VAULT_DIR", str(vault_dir))
     monkeypatch.setenv("CC_AUDIT_DB", str(db))
+    monkeypatch.setenv("CC_LEDGER_DB", str(tmp_path / "ledger.db"))
     monkeypatch.setenv("CC_LEASE_SECRET", "test-secret")
     tile_gate._REVOKED_SIDS.clear()
 
@@ -299,3 +300,62 @@ def test_lease_and_tile_via_uuid_doc_id(client):
 
     events = _events(os.environ["CC_AUDIT_DB"], lease["session_id"])
     assert "TILE_SERVED" in events
+
+
+def test_unsigned_mint_rejected(client):
+    """Tier 1 MINT requires a signature — blank signature must be rejected."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+
+    key = Ed25519PrivateKey.generate()
+    pub_hex = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw).hex()
+    content = _make_pdf_bytes(pages=1)
+    doc_sha256 = hashlib.sha256(content).hexdigest()
+
+    r = client.post("/api/vault/ownership/mint", json={
+        "doc_id": "sample.pdf",
+        "doc_sha256": doc_sha256,
+        "owner_pubkey": pub_hex,
+        "signature": "",
+    })
+    assert r.status_code == 403
+    assert "invalid signature" in r.json()["error"]
+
+
+def test_unsigned_transfer_rejected(client):
+    """Tier 1 TRANSFER requires a signature — blank signature must be rejected."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    import base64
+
+    key_a = Ed25519PrivateKey.generate()
+    key_b = Ed25519PrivateKey.generate()
+    pub_a = base64.b64encode(key_a.public_key().public_bytes_raw()).decode()
+    pub_b = base64.b64encode(key_b.public_key().public_bytes_raw()).decode()
+    content = _make_pdf_bytes(pages=1)
+    doc_sha256 = hashlib.sha256(content).hexdigest()
+
+    import ownership_ledger
+    payload = ownership_ledger.build_sign_payload(
+        "sample.pdf", doc_sha256, "MINT", pub_a, None, "")
+    sig_mint = base64.b64encode(key_a.sign(
+        ownership_ledger.canonical_json(payload).encode())).decode()
+
+    r_mint = client.post("/api/vault/ownership/mint", json={
+        "doc_id": "sample.pdf",
+        "doc_sha256": doc_sha256,
+        "owner_pubkey": pub_a,
+        "signature": sig_mint,
+    })
+    assert r_mint.status_code == 200
+
+    r_transfer = client.post("/api/vault/ownership/transfer", json={
+        "doc_id": "sample.pdf",
+        "from_pubkey": pub_a,
+        "to_pubkey": pub_b,
+        "signature": "",
+    })
+    assert r_transfer.status_code == 403
+    assert "invalid signature" in r_transfer.json()["error"]

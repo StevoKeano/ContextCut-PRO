@@ -372,6 +372,20 @@ def _ownership_gate(doc_id: str, requester: str) -> JSONResponse | None:
     return JSONResponse({"error": "ownership frozen or transferred"}, status_code=403)
 
 
+def _tier0_proof_ok(body: dict) -> bool:
+    """Tier 0 attestation requires an explicit invite/lease/session/webhook
+    proof plus a non-empty actor_label. Tier 1 stays strict on signatures."""
+    proof = body.get("proof")
+    if not isinstance(proof, dict):
+        return False
+    kind = str(proof.get("kind", ""))
+    if kind not in ("invite", "lease", "session", "webhook"):
+        return False
+    if not str(proof.get("token", "")).strip():
+        return False
+    return bool(str(body.get("actor_label", "")).strip())
+
+
 def _ownership_tx(doc_id: str, action: str, body: dict) -> JSONResponse:
     """Shared handler for mint/freeze/transfer POST bodies."""
     doc_path = _resolve_doc(doc_id)
@@ -380,18 +394,26 @@ def _ownership_tx(doc_id: str, action: str, body: dict) -> JSONResponse:
                             status_code=400)
     doc_sha256 = str(body.get("doc_sha256") or _doc_sha256(doc_path))
     signature = str(body.get("signature", ""))
+    actor_label = str(body.get("actor_label", ""))
+    attestation_mode = str(body.get("attestation_mode", "tier1_ed25519"))
+    if attestation_mode == "tier0_attested" and not _tier0_proof_ok(body):
+        return JSONResponse(
+            {"error": "tier0_attested requires an explicit invite/lease/session/"
+                      "webhook proof and actor_label"},
+            status_code=403)
     try:
         if action == "MINT":
             tx = ownership_ledger.mint(doc_id, doc_sha256,
-                                       str(body.get("owner_pubkey", "")), signature)
+                                       str(body.get("owner_pubkey", "")),
+                                       signature, actor_label, attestation_mode)
         elif action == "FREEZE":
             tx = ownership_ledger.freeze(doc_id, str(body.get("owner_pubkey", "")),
-                                         signature)
+                                         signature, actor_label, attestation_mode)
             _revoke_lease_log_for_owner(doc_id, str(body.get("owner_pubkey", "")))
         else:  # TRANSFER
             tx = ownership_ledger.transfer(
                 doc_id, str(body.get("from_pubkey", "")),
-                str(body.get("to_pubkey", "")), signature)
+                str(body.get("to_pubkey", "")), signature, actor_label, attestation_mode)
             _revoke_lease_log_for_owner(doc_id, str(body.get("from_pubkey", "")))
     except PermissionError:
         return JSONResponse({"error": "invalid signature or unauthorized actor"},
@@ -424,7 +446,11 @@ async def ownership_state(doc_id: str):
     state = ownership_ledger.get_asset_state(doc_id)
     if state is None:
         return JSONResponse({"error": "no ownership record"}, status_code=404)
-    return {**state, "chain_valid": ownership_ledger.verify_chain(doc_id)}
+    custody_tier = ("tier0_attested"
+                    if state.get("attestation_mode") == "tier0_attested"
+                    else "tier1_ed25519")
+    return {**state, "chain_valid": ownership_ledger.verify_chain(doc_id),
+            "custody_tier": custody_tier}
 
 
 @app.post("/api/vault/upload")
