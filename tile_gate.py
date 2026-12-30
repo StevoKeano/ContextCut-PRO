@@ -14,6 +14,7 @@ Env vars:
 """
 
 from __future__ import annotations
+from contextlib import asynccontextmanager
 
 import hashlib
 import os
@@ -41,9 +42,75 @@ TILE_PX = 512
 TILE_DPI = 150
 WATERMARK_ALPHA = 41  # ~16% of 255
 
-app = FastAPI(title="tile_gate")
+
+@asynccontextmanager
+async def _tile_gate_lifespan(_app: FastAPI):
+    _REVOKED_SIDS.clear()
+    _REVOKED_SIDS.update(_load_active_revoked_sessions(_revoked_db_path()))
+    yield
+
+app = FastAPI(title="tile_gate", lifespan=_tile_gate_lifespan)
 
 _REVOKED_SIDS: set[str] = set()
+import datetime as _rev_dt
+REVOCATION_GRACE_SECONDS = 300
+
+def _revoked_db_path() -> str:
+    return os.environ.get("CC_AUDIT_DB", "/var/lib/contextcut/lease_audit.db")
+
+def _init_revoked_sessions_db(db_path: str) -> None:
+    with sqlite3.connect(db_path, timeout=5.0) as conn:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS revoked_sessions (
+                session_id      TEXT PRIMARY KEY,
+                doc_id          TEXT NOT NULL,
+                sub             TEXT NOT NULL,
+                revoked_at      TEXT NOT NULL,
+                expires_at_utc  TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_revoked_sessions_exp
+            ON revoked_sessions(expires_at_utc)
+        """)
+
+def _prune_expired_revocations(db_path: str) -> int:
+    now_iso = _rev_dt.datetime.now(_rev_dt.timezone.utc).isoformat()
+    with sqlite3.connect(db_path, timeout=5.0) as conn:
+        cur = conn.execute(
+            "DELETE FROM revoked_sessions WHERE expires_at_utc <= ?",
+            (now_iso,),
+        )
+        return cur.rowcount
+
+def _load_active_revoked_sessions(db_path: str) -> set[str]:
+    _init_revoked_sessions_db(db_path)
+    _prune_expired_revocations(db_path)
+    now_iso = _rev_dt.datetime.now(_rev_dt.timezone.utc).isoformat()
+    with sqlite3.connect(db_path, timeout=5.0) as conn:
+        rows = conn.execute(
+            "SELECT session_id FROM revoked_sessions WHERE expires_at_utc > ?",
+            (now_iso,),
+        ).fetchall()
+    return {r[0] for r in rows if r and r[0]}
+
+def _persist_revoked_session(session_id: str, doc_id: str, sub: str, exp_unix: int) -> None:
+    db_path = _revoked_db_path()
+    _init_revoked_sessions_db(db_path)
+    now_dt = _rev_dt.datetime.now(_rev_dt.timezone.utc)
+    exp_dt = (
+        _rev_dt.datetime.fromtimestamp(exp_unix + REVOCATION_GRACE_SECONDS, tz=_rev_dt.timezone.utc)
+        if exp_unix > 0
+        else now_dt + _rev_dt.timedelta(seconds=REVOCATION_GRACE_SECONDS)
+    )
+    with sqlite3.connect(db_path, timeout=5.0) as conn:
+        conn.execute("""
+            INSERT OR IGNORE INTO revoked_sessions
+                (session_id, doc_id, sub, revoked_at, expires_at_utc)
+            VALUES (?, ?, ?, ?, ?)
+        """, (session_id, doc_id, sub, now_dt.isoformat(), exp_dt.isoformat()))
+    _REVOKED_SIDS.add(session_id)
 
 
 def _vault_dir() -> Path:
@@ -793,7 +860,14 @@ async def close(request: Request):
         return JSONResponse({"error": "invalid or expired lease"}, status_code=401)
 
     session_id = payload["sid"]
-    _REVOKED_SIDS.add(session_id)
+    if session_id in _REVOKED_SIDS:
+        return JSONResponse({"error": "lease revoked"}, status_code=401)
+    _persist_revoked_session(
+        session_id,
+        payload.get("doc") or payload.get("doc_id") or "",
+        payload.get("sub") or payload.get("user_id") or "",
+        int(payload.get("exp") or 0),
+    )
     _audit("LEASE_CLOSED", session_id, payload["sub"], payload["doc"],
            auth_mode="lease_token")
     return {"status": "closed", "session_id": session_id}
