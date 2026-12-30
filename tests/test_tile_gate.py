@@ -91,6 +91,18 @@ def test_path_traversal_rejected(client):
     assert r.status_code in (400, 404)
 
 
+def test_tile_viewer_html_endpoint(client):
+    r = client.get("/tile_viewer.html")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "no-store" in r.headers["cache-control"]
+    expected = (Path(tile_gate.__file__).resolve().parent / "tile_viewer.html")
+    if expected.is_file():
+        assert r.text == expected.read_text(encoding="utf-8")
+    else:
+        assert r.status_code == 404
+
+
 def test_tile_fetch(client):
     lease = _lease(client)
     r = _tile(client, lease["lease_token"])

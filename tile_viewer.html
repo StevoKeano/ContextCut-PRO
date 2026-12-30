@@ -706,8 +706,14 @@ document.getElementById("closeBtn").addEventListener("click", async () => {
 leaseLinkToken = parseLeaseLinkToken();
 if (leaseLinkToken) {
   applyReadOnlyMode();
-  const docFromUrl = new URLSearchParams(window.location.search).get("doc_id");
-  if (docFromUrl) document.getElementById("docId").value = docFromUrl;
+  const q = new URLSearchParams(window.location.search);
+  const h = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const docFromUrl = (q.get("doc") || q.get("doc_id") || h.get("doc") || h.get("doc_id") || "").trim();
+  if (docFromUrl) {
+    const docInput = document.getElementById("docId");
+    docInput.value = docFromUrl;
+    docInput.readOnly = true;
+  }
   openDoc();
 }
 </script>

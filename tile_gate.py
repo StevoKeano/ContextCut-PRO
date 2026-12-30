@@ -863,6 +863,18 @@ async def viewer():
     return JSONResponse({"error": "tile_viewer.html not found"}, status_code=404)
 
 
+@app.get("/tile_viewer.html")
+async def viewer_html():
+    html = Path(__file__).resolve().parent / "tile_viewer.html"
+    if not html.is_file():
+        return JSONResponse({"error": "tile_viewer.html not found"}, status_code=404)
+    return Response(
+        content=html.read_text(encoding="utf-8"),
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
 def main() -> None:
     import uvicorn
     port = int(os.environ.get("CC_TILE_GATE_PORT", "8790"))
