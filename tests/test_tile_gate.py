@@ -470,3 +470,67 @@ def test_unsigned_transfer_rejected(client):
     })
     assert r_transfer.status_code == 403
     assert "invalid signature" in r_transfer.json()["error"]
+
+def test_transfer_receipt_accessible_to_buyer_immediately(client, vault):
+    import base64
+    import hashlib
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    import ownership_ledger
+
+    def _gen_keypair():
+        priv = Ed25519PrivateKey.generate()
+        pub_b64 = base64.b64encode(
+            priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        ).decode()
+        return priv, pub_b64
+
+    def _sign_tx(priv, doc_id, sha, action, from_pub, to_pub, prev_tx):
+        payload = ownership_ledger.build_sign_payload(
+            doc_id, sha, action, from_pub, to_pub, prev_tx
+        )
+        msg = ownership_ledger.canonical_json(payload).encode()
+        return base64.b64encode(priv.sign(msg)).decode()
+
+    seller_priv, seller_pub = _gen_keypair()
+    buyer_priv, buyer_pub = _gen_keypair()
+    doc_id = "sample.pdf"
+    sha = hashlib.sha256((vault / doc_id).read_bytes()).hexdigest()
+
+    mint_resp = client.post(
+        "/api/vault/ownership/mint",
+        json={
+            "doc_id": doc_id,
+            "doc_sha256": sha,
+            "owner_pubkey": seller_pub,
+            "signature": _sign_tx(seller_priv, doc_id, sha, "MINT", seller_pub, None, ""),
+        },
+    )
+    assert mint_resp.status_code == 200
+    prev_tx = mint_resp.json()["tx"]["tx_hash"]
+
+    xfer_resp = client.post(
+        "/api/vault/ownership/transfer",
+        json={
+            "doc_id": doc_id,
+            "from_pubkey": seller_pub,
+            "to_pubkey": buyer_pub,
+            "signature": _sign_tx(seller_priv, doc_id, sha, "TRANSFER", seller_pub, buyer_pub, prev_tx),
+        },
+    )
+    assert xfer_resp.status_code == 200
+    xfer_tx = xfer_resp.json()["tx"]["tx_hash"]
+
+    lease_resp = client.post("/api/vault/lease", json={"user_id": buyer_pub, "doc_id": doc_id})
+    assert lease_resp.status_code == 200
+    buyer_token = lease_resp.json()["lease_token"]
+
+    receipt_resp = client.get(
+        f"/api/vault/ownership/{doc_id}/receipt/{xfer_tx}",
+        headers={"Authorization": f"Bearer {buyer_token}"},
+    )
+    assert receipt_resp.status_code == 200
+    receipt = receipt_resp.json()["receipt"]
+    assert receipt["action"] == "TRANSFER"
+    assert receipt["to_pubkey"] == buyer_pub
+    assert receipt["salt"]
