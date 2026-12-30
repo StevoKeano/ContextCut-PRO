@@ -553,18 +553,42 @@ class BsvTestnetAnchor:
         except Exception:
             return False
 
-    def verify_anchor_v2(self, anchor_txid: str) -> bool:
+    def verify_anchor_v2(
+        self,
+        anchor_txid: str,
+        expected_root_hex: str | None = None,
+    ) -> bool:
         """Phase 2 (D1): confirm the OP_RETURN output carries the v2-tagged
-        Merkle-root preimage ``CC_VAULT\\x00v2\\x00<32-byte root>``."""
+        Merkle-root preimage ``CC_VAULT\x00v2\x00<32-byte root>`` and, if
+        ``expected_root_hex`` is given, matches that 32-byte digest."""
         try:
-            resp = requests.get(f"{self._base_url}/tx/hash/{anchor_txid}",
-                               timeout=30)
+            resp = requests.get(
+                f"{self._base_url}/tx/hash/{anchor_txid}",
+                timeout=30,
+            )
             resp.raise_for_status()
             body = resp.json()
-            needle = (PROTOCOL_PREFIX + b"\x00" + PROTOCOL_VERSION_V2)
-            return any(
-                needle.hex() in (out.get("scriptHex") or "")
-                for out in body.get("scriptPubKeys", [])
-            )
+            needle_hex = (PROTOCOL_PREFIX + b"\x00" + PROTOCOL_VERSION_V2 + b"\x00").hex()
+
+            script_hexes: list[str] = []
+            for out in body.get("scriptPubKeys") or []:
+                if isinstance(out, dict) and out.get("scriptHex"):
+                    script_hexes.append(str(out["scriptHex"]).lower())
+            if not script_hexes:
+                for out in body.get("vout") or []:
+                    spk = out.get("scriptPubKey") if isinstance(out, dict) else None
+                    if isinstance(spk, dict) and spk.get("hex"):
+                        script_hexes.append(str(spk["hex"]).lower())
+
+            expected = expected_root_hex.lower().strip() if expected_root_hex else None
+            for hex_script in script_hexes:
+                if needle_hex not in hex_script:
+                    continue
+                if expected is None:
+                    return True
+                idx = hex_script.rfind(expected)
+                if idx != -1 and len(hex_script) - (idx + len(expected)) in (0, 2):
+                    return True
+            return False
         except Exception:
             return False
