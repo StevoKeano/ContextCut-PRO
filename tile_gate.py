@@ -35,6 +35,8 @@ from PIL import Image, ImageDraw, ImageFont
 import ownership_ledger
 
 LEASE_TTL = 15
+MAX_LEASE_TTL = 3600
+LEASE_READ_SCOPES = frozenset({"read", "lease"})
 TILE_PX = 512
 TILE_DPI = 150
 WATERMARK_ALPHA = 41  # ~16% of 255
@@ -68,7 +70,8 @@ def _secret() -> str:
     return os.environ.get("CC_LEASE_SECRET") or _DEFAULT_SECRET
 
 
-def _audit(event: str, session_id: str, user_id: str, doc_id: str, tile_ref: str = "") -> None:
+def _audit(event: str, session_id: str, user_id: str, doc_id: str,
+           tile_ref: str = "", auth_mode: str | None = None) -> None:
     con = sqlite3.connect(_audit_db())
     try:
         con.execute(
@@ -76,10 +79,14 @@ def _audit(event: str, session_id: str, user_id: str, doc_id: str, tile_ref: str
             "id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, session_id TEXT, "
             "user_id TEXT, doc_id TEXT, tile_ref TEXT, ts_utc TEXT)"
         )
+        try:
+            con.execute("ALTER TABLE lease_log ADD COLUMN auth_mode TEXT")
+        except sqlite3.OperationalError:
+            pass
         con.execute(
-            "INSERT INTO lease_log(event, session_id, user_id, doc_id, tile_ref, ts_utc) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (event, session_id, user_id, doc_id, tile_ref,
+            "INSERT INTO lease_log(event, session_id, user_id, doc_id, tile_ref, "
+            "auth_mode, ts_utc) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (event, session_id, user_id, doc_id, tile_ref, auth_mode,
              datetime.now(timezone.utc).isoformat()),
         )
         con.commit()
@@ -266,25 +273,70 @@ def _resolve_lease_doc(doc_id: str, owner_pubkey: str) -> Path | None:
     return _resolve_doc(doc_id)
 
 
-def _issue_token(user_id: str, doc_id: str, session_id: str) -> str:
+def _max_lease_ttl() -> int:
+    """Explicit cap for lease TTLs; falls back to MAX_LEASE_TTL on bad env."""
+    try:
+        cap = int(os.environ.get("CC_MAX_LEASE_TTL", str(MAX_LEASE_TTL)))
+    except ValueError:
+        cap = MAX_LEASE_TTL
+    return cap if cap > 0 else MAX_LEASE_TTL
+
+
+def _clamp_lease_ttl(requested: object) -> int:
+    """Clamp a requested lease TTL to a safe positive bound. Raises ValueError
+    on zero/negative/non-numeric TTLs; caps at the explicit maximum."""
+    try:
+        ttl = int(requested)
+    except (TypeError, ValueError):
+        raise ValueError("ttl must be a positive integer")
+    if ttl <= 0:
+        raise ValueError("ttl must be positive")
+    return min(ttl, _max_lease_ttl())
+
+
+def _issue_token(user_id: str, doc_id: str, session_id: str,
+                 ttl: int = LEASE_TTL) -> str:
     now = int(time.time())
     payload = {
         "sub": user_id,
         "doc": doc_id,
         "sid": session_id,
+        "scope": "lease",
         "iat": now,
-        "exp": now + LEASE_TTL,
+        "exp": now + ttl,
     }
     return jwt.encode(payload, _secret(), algorithm="HS256")
 
 
 def _decode_token(token: str) -> dict | None:
+    """Strict lease decode: requires a dict payload with explicit exp, a
+    non-empty doc, and an explicit read/lease scope. Tokens missing scope or
+    carrying write/transfer/freeze/mint authority are rejected."""
     try:
-        return jwt.decode(token, _secret(), algorithms=["HS256"])
+        payload = jwt.decode(
+            token, _secret(), algorithms=["HS256"],
+            options={"require_exp": True, "require_iat": True,
+                     "verify_exp": True, "verify_nbf": True},
+        )
     except jwt.ExpiredSignatureError:
         return None
     except jwt.InvalidTokenError:
         return None
+    if not isinstance(payload, dict):
+        return None
+    doc = payload.get("doc")
+    if not isinstance(doc, str) or not doc.strip():
+        return None
+    scope = payload.get("scope")
+    if not isinstance(scope, str) or scope.strip().lower() not in LEASE_READ_SCOPES:
+        return None
+    sid = payload.get("sid")
+    sub = payload.get("sub")
+    if not isinstance(sid, str) or not sid.strip():
+        return None
+    if not isinstance(sub, str) or not sub.strip():
+        return None
+    return payload
 
 
 def _bearer(request: Request) -> str | None:
@@ -521,6 +573,21 @@ def _ownership_tx(doc_id: str, action: str, body: dict) -> JSONResponse:
     return {"status": "ok", "tx": tx, "receipt": _build_receipt(tx, body.get("proof"))}
 
 
+def _lease_identity_ok(payload: dict, doc_id: str) -> JSONResponse | None:
+    """Shared lease resolution checks: revoked session, revoked owner, and
+    doc binding. Returns a clean 401/403 JSONResponse or None if allowed."""
+    sid = payload.get("sid")
+    sub = payload.get("sub")
+    if sid in _REVOKED_SIDS:
+        return JSONResponse({"error": "lease revoked"}, status_code=401)
+    if _owner_revoked(doc_id, sub):
+        return JSONResponse({"error": "lease revoked"}, status_code=401)
+    if payload.get("doc") != doc_id:
+        return JSONResponse({"error": "lease not valid for this document"},
+                            status_code=403)
+    return None
+
+
 @app.post("/api/vault/ownership/mint")
 async def ownership_mint(request: Request):
     body = await request.json()
@@ -559,11 +626,9 @@ async def ownership_receipt(doc_id: str, tx_hash: str, request: Request):
     payload = _decode_token(token)
     if payload is None:
         return JSONResponse({"error": "invalid or expired lease"}, status_code=401)
-    if payload["sid"] in _REVOKED_SIDS:
-        return JSONResponse({"error": "lease revoked"}, status_code=401)
-    if payload["doc"] != doc_id:
-        return JSONResponse({"error": "lease not valid for this document"},
-                            status_code=403)
+    err = _lease_identity_ok(payload, doc_id)
+    if err is not None:
+        return err
     tx = ownership_ledger.get_tx(doc_id, tx_hash)
     if tx is None:
         return JSONResponse({"error": "no such transaction"}, status_code=404)
@@ -591,6 +656,8 @@ async def ownership_receipt(doc_id: str, tx_hash: str, request: Request):
     if sub_norm not in owners:
         return JSONResponse({"error": "lease subject is not an owner of this doc"},
                             status_code=403)
+    _audit("RECEIPT_DOWNLOADED", payload["sid"], payload["sub"], doc_id,
+           tx_hash, auth_mode="lease_token")
     return {"status": "ok", "receipt": _build_receipt(tx)}
 
 
@@ -657,6 +724,11 @@ async def lease(request: Request):
     owner_pubkey = str(body.get("owner_pubkey", ""))
     if not user_id or not doc_id:
         return JSONResponse({"error": "user_id and doc_id required"}, status_code=400)
+    try:
+        ttl = _clamp_lease_ttl(body["ttl"]) if "ttl" in body else LEASE_TTL
+    except (ValueError, KeyError):
+        return JSONResponse({"error": "ttl must be a positive integer"},
+                            status_code=400)
 
     doc_path = _resolve_lease_doc(doc_id, owner_pubkey)
     if doc_path is None:
@@ -668,7 +740,7 @@ async def lease(request: Request):
         return gate
 
     session_id = uuid.uuid4().hex
-    _audit("LEASE_ISSUED", session_id, user_id, doc_id)
+    _audit("LEASE_ISSUED", session_id, user_id, doc_id, auth_mode="lease_token")
 
     doc = fitz.open(doc_path)
     try:
@@ -677,9 +749,9 @@ async def lease(request: Request):
         doc.close()
 
     return {
-        "lease_token": _issue_token(user_id, doc_id, session_id),
+        "lease_token": _issue_token(user_id, doc_id, session_id, ttl=ttl),
         "session_id": session_id,
-        "expires_in": LEASE_TTL,
+        "expires_in": ttl,
         "page_count": page_count,
     }
 
@@ -694,14 +766,16 @@ async def renew(request: Request):
         return JSONResponse({"error": "invalid or expired lease"}, status_code=401)
 
     session_id = payload["sid"]
-    if session_id in _REVOKED_SIDS:
-        return JSONResponse({"error": "lease revoked"}, status_code=401)
+    err = _lease_identity_ok(payload, payload["doc"])
+    if err is not None:
+        return err
 
     gate = _ownership_gate(payload["doc"], payload["sub"])
     if gate is not None:
         return gate
 
-    _audit("LEASE_RENEWED", session_id, payload["sub"], payload["doc"])
+    _audit("LEASE_RENEWED", session_id, payload["sub"], payload["doc"],
+           auth_mode="lease_token")
     return {
         "lease_token": _issue_token(payload["sub"], payload["doc"], session_id),
         "session_id": session_id,
@@ -720,7 +794,8 @@ async def close(request: Request):
 
     session_id = payload["sid"]
     _REVOKED_SIDS.add(session_id)
-    _audit("LEASE_CLOSED", session_id, payload["sub"], payload["doc"])
+    _audit("LEASE_CLOSED", session_id, payload["sub"], payload["doc"],
+           auth_mode="lease_token")
     return {"status": "closed", "session_id": session_id}
 
 
@@ -733,11 +808,9 @@ async def tile(doc_id: str, page_idx: int, request: Request,
     payload = _decode_token(token)
     if payload is None:
         return JSONResponse({"error": "invalid or expired lease"}, status_code=401)
-    if payload["sid"] in _REVOKED_SIDS:
-        return JSONResponse({"error": "lease revoked"}, status_code=401)
-    if payload["doc"] != doc_id:
-        return JSONResponse({"error": "lease not valid for this document"},
-                            status_code=403)
+    err = _lease_identity_ok(payload, doc_id)
+    if err is not None:
+        return err
 
     gate = _ownership_gate(doc_id, payload["sub"])
     if gate is not None:
@@ -760,7 +833,8 @@ async def tile(doc_id: str, page_idx: int, request: Request,
         return JSONResponse({"error": "tile out of bounds"}, status_code=404)
 
     tile_ref = f"p{page_idx}:r{row}c{col}"
-    _audit("TILE_SERVED", payload["sid"], payload["sub"], doc_id, tile_ref)
+    _audit("TILE_SERVED", payload["sid"], payload["sub"], doc_id, tile_ref,
+           auth_mode="lease_token")
 
     return Response(
         content=png,

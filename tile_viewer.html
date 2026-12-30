@@ -10,6 +10,7 @@
   button { cursor:pointer; }
   #status { color:#8f8; }
   #ownerBadge { display:none; background:#0f172a; color:#38bdf8; border:1px solid #38bdf8; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; cursor:pointer; }
+  #leaseBadge { display:none; background:#1a1a1a; color:#fbbf24; border:1px solid #fbbf24; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; }
   #ownerBadge.invalid { color:#f87171; border-color:#f87171; }
   canvas { border:1px solid #333; background:#000; }
   #grid { display:grid; grid-template-columns:repeat(4, 512px); gap:2px; }
@@ -59,6 +60,7 @@
   <label>Owner pubkey (optional) <input id="ownerPubkey" type="text" placeholder="base64 Ed25519 pubkey"></label>
   <button id="genKeyBtn" title="Generate an Ed25519 keypair in-browser (private key kept in memory only, never persisted)">Gen Keypair</button>
   <span id="ownerBadge" title=""></span>
+  <span id="leaseBadge" title="Viewer is locked to the lease token in the URL — read-only">Read-only lease link</span>
   <button id="openBtn">Open Document</button>
   <button id="closeBtn">Close / Release Lease</button>
   <button id="prevPageBtn" disabled>Prev</button>
@@ -100,6 +102,31 @@ let pageCount = 0;
 let renewTimer = null;
 let tiles = [];
 let sessionPrivKeyB64 = null; // Ed25519 private key (base64), memory only
+let leaseLinkToken = null; // read-only lease token from ?lease=/#lease= (never persisted)
+
+// Parse an optional ?lease= (or #lease=) token. Never written to localStorage.
+function parseLeaseLinkToken() {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    let t = q.get("lease");
+    if (!t) {
+      const hp = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      t = hp.get("lease");
+    }
+    t = (t || "").trim();
+    return t || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Read-only viewer mode: show badge, hide/disable keypair, upload, transfer, freeze.
+function applyReadOnlyMode() {
+  document.getElementById("leaseBadge").style.display = "inline-block";
+  document.getElementById("genKeyBtn").style.display = "none";
+  document.getElementById("uploadPanel").style.display = "none";
+  document.getElementById("ownPanel").style.display = "none";
+}
 
 const statusEl = document.getElementById("status");
 const gridEl = document.getElementById("grid");
@@ -421,6 +448,36 @@ function startRenewal() {
 async function openDoc() {
   docId = document.getElementById("docId").value.trim();
   document.getElementById("ownDocId").value = docId;
+  gridEl.innerHTML = "";
+  tiles = [];
+  pageIdx = 0;
+  pageCount = 0;
+  updatePageNav();
+
+  await checkOwnership(docId);
+
+  if (leaseLinkToken) {
+    // Read-only lease-link mode: attach the URL token, skip lease acquisition.
+    leaseToken = leaseLinkToken;
+    sessionId = "lease-link";
+    setStatus("read-only lease link — loading");
+    const probe = await fetch(
+      "/api/vault/tile/" + encodeURIComponent(docId) + "/0?row=0&col=0",
+      { headers: { "Authorization": "Bearer " + leaseToken } }
+    );
+    if (probe.status === 401) {
+      leaseToken = null;
+      clearAll();
+      setStatus("401 — lease link invalid or expired");
+      return;
+    }
+    if (!probe.ok) { setStatus("lease link probe failed: HTTP " + probe.status); return; }
+    const pageCount = await probeLeasePageCount();
+    await loadPage(0, pageCount);
+    startRenewal();
+    return;
+  }
+
   const ownerPubkey = document.getElementById("ownerPubkey").value.trim();
   const userId = document.getElementById("userId").value.trim();
   let userIdentity;
@@ -432,13 +489,6 @@ async function openDoc() {
     setStatus("enter an owner pubkey (or a real user_id) — 'demo-user' is not accepted for gated docs");
     return;
   }
-  gridEl.innerHTML = "";
-  tiles = [];
-  pageIdx = 0;
-  pageCount = 0;
-  updatePageNav();
-
-  await checkOwnership(docId);
 
   const r = await fetch("/api/vault/lease", {
     method: "POST",
@@ -456,6 +506,22 @@ async function openDoc() {
   setStatus("lease acquired — " + j.page_count + " pages");
   startRenewal();
   await loadPage(0, j.page_count);
+}
+
+async function probeLeasePageCount() {
+  // Probe the last page index to derive page_count (best-effort).
+  for (let idx = 64; idx >= 0; idx--) {
+    const r = await fetch(
+      "/api/vault/tile/" + encodeURIComponent(docId) + "/" + idx +
+      "?row=0&col=0",
+      { headers: { "Authorization": "Bearer " + leaseToken } }
+    );
+    if (r.status === 404) continue;
+    if (r.status === 401) { leaseToken = null; stopRenewal(); clearAll(); return 0; }
+    if (r.ok) return idx + 1;
+    return 1;
+  }
+  return 0;
 }
 
 async function gotoPage(idx) {
@@ -623,7 +689,7 @@ ownerBadgeEl.addEventListener("click", () => {
 document.getElementById("closeBtn").addEventListener("click", async () => {
   stopRenewal();
   clearAll();
-  if (leaseToken) {
+  if (leaseToken && !leaseLinkToken) {
     await fetch("/api/vault/lease/close", {
       method: "POST",
       headers: { "Authorization": "Bearer " + leaseToken }
@@ -635,6 +701,15 @@ document.getElementById("closeBtn").addEventListener("click", async () => {
   updatePageNav();
   setStatus("lease closed");
 });
+
+// Boot: read-only lease-link mode if ?lease=/#lease= is present.
+leaseLinkToken = parseLeaseLinkToken();
+if (leaseLinkToken) {
+  applyReadOnlyMode();
+  const docFromUrl = new URLSearchParams(window.location.search).get("doc_id");
+  if (docFromUrl) document.getElementById("docId").value = docFromUrl;
+  openDoc();
+}
 </script>
 </body>
 </html>

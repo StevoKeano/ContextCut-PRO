@@ -131,11 +131,11 @@ def test_freeze_blocks_lease_and_tile(client, vault):
 
     assert client.get(f"/api/vault/ownership/{DOC_ID}").json()["status"] == "FROZEN"
 
-    assert _tile(client, token).status_code == 403
+    assert _tile(client, token).status_code == 401
     r = client.post("/api/vault/lease/renew",
                     headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 403
-    assert r.json()["error"] == "ownership frozen or transferred"
+    assert r.status_code == 401
+    assert r.json()["error"] == "lease revoked"
 
     assert _lease(client, pub).status_code == 403
 
@@ -159,7 +159,7 @@ def test_transfer_moves_ownership(client, vault):
     assert state["chain_valid"] is True
 
     # old owner rejected
-    assert _tile(client, token_a).status_code == 403
+    assert _tile(client, token_a).status_code == 401
     assert _lease(client, pub_a).status_code == 403
 
     # new owner succeeds

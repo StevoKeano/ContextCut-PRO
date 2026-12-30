@@ -613,3 +613,139 @@ def test_receipt_unbatched_null_path_and_redaction():
     assert "seal_digest" not in receipt
     assert "token" not in receipt
     assert receipt["proof_kind"] == "lease"
+
+
+# ---------------------------------------------------------------------------
+# Lease token enforcement: expiry, scope, revocation, doc binding, TTL
+# ---------------------------------------------------------------------------
+
+def _raw_token(sub="alice", doc="sample.pdf", sid=None, scope="lease",
+                ttl=15):
+    now = int(time.time())
+    payload = {
+        "sub": sub,
+        "doc": doc,
+        "sid": sid or uuid.uuid4().hex,
+        "iat": now,
+        "exp": now + ttl,
+    }
+    if scope is not None:
+        payload["scope"] = scope
+    return jwt.encode(payload, "test-secret", algorithm="HS256")
+
+
+def test_expired_token_401_on_tile_renew_and_receipt(client):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    import base64
+    key = Ed25519PrivateKey.generate()
+    body = _mint_receipted(client, key)
+    tx_hash = body["tx"]["tx_hash"]
+    pub_b64 = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+
+    expired = _raw_token(sub=pub_b64, ttl=-5)
+    assert _tile(client, expired).status_code == 401
+    r = client.post("/api/vault/lease/renew",
+                    headers={"Authorization": f"Bearer {expired}"})
+    assert r.status_code == 401
+    r = client.get(f"/api/vault/ownership/sample.pdf/receipt/{tx_hash}",
+                   headers={"Authorization": f"Bearer {expired}"})
+    assert r.status_code == 401
+
+
+def test_missing_scope_fails_closed(client):
+    token = _raw_token(scope=None)
+    assert _tile(client, token).status_code == 401
+    r = client.post("/api/vault/lease/renew",
+                    headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 401
+
+
+@pytest.mark.parametrize("scope", ["write", "transfer", "freeze", "mint",
+                                   "read-write", "lease:write", ""])
+def test_non_read_scope_fails_closed(client, scope):
+    token = _raw_token(scope=scope)
+    assert _tile(client, token).status_code == 401
+    r = client.post("/api/vault/lease/renew",
+                    headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 401
+
+
+@pytest.mark.parametrize("scope", ["read", "READ", "lease", " lease "])
+def test_read_scope_accepted(client, scope):
+    token = _raw_token(scope=scope)
+    assert _tile(client, token).status_code == 200
+
+
+def test_revoked_sid_401_on_tile_and_renew(client):
+    lease = _lease(client)
+    sid = lease["session_id"]
+    tile_gate._REVOKED_SIDS.add(sid)
+    token = _raw_token(sid=sid)
+    assert _tile(client, token).status_code == 401
+    r = client.post("/api/vault/lease/renew",
+                    headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 401
+
+
+def test_revoked_owner_pubkey_normalized_401(client):
+    import base64
+    import sqlite3
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    pub_b64 = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    pub_hex = key.public_key().public_bytes_raw().hex()
+
+    con = sqlite3.connect(os.environ["CC_AUDIT_DB"])
+    try:
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS revoked_owners("
+            "doc_id TEXT, owner_pubkey TEXT, revoked_at TEXT, "
+            "PRIMARY KEY(doc_id, owner_pubkey))")
+        con.execute(
+            "INSERT OR REPLACE INTO revoked_owners(doc_id, owner_pubkey, revoked_at) "
+            "VALUES (?, ?, ?)",
+            ("sample.pdf", pub_hex, "2026-01-01T00:00:00+00:00"))
+        con.commit()
+    finally:
+        con.close()
+
+    # Token subject in base64 form must match the hex-normalized revoked row.
+    token = _raw_token(sub=pub_b64)
+    assert _tile(client, token).status_code == 401
+    r = client.post("/api/vault/lease/renew",
+                    headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 401
+
+
+def test_doc_claim_mismatch_403(client):
+    token = _raw_token(doc="sample.pdf")
+    r = _tile(client, token, doc_id="other.pdf")
+    assert r.status_code == 403
+    assert r.json()["error"] == "lease not valid for this document"
+
+
+def test_ttl_zero_or_negative_rejected_at_issuance(client):
+    for bad_ttl in (0, -1, -15, "abc"):
+        r = client.post("/api/vault/lease",
+                        json={"user_id": "alice", "doc_id": "sample.pdf",
+                              "ttl": bad_ttl})
+        assert r.status_code == 400, f"ttl={bad_ttl!r} should be rejected"
+        assert r.json()["error"] == "ttl must be a positive integer"
+
+
+def test_ttl_clamped_to_maximum(client, monkeypatch):
+    monkeypatch.setenv("CC_MAX_LEASE_TTL", "30")
+    r = client.post("/api/vault/lease",
+                    json={"user_id": "alice", "doc_id": "sample.pdf",
+                          "ttl": 3600})
+    assert r.status_code == 200
+    assert r.json()["expires_in"] == 30
+    payload = jwt.decode(r.json()["lease_token"], "test-secret",
+                         algorithms=["HS256"])
+    assert payload["exp"] - payload["iat"] == 30
+
+    r = client.post("/api/vault/lease",
+                    json={"user_id": "alice", "doc_id": "sample.pdf",
+                          "ttl": 5})
+    assert r.status_code == 200
+    assert r.json()["expires_in"] == 5
