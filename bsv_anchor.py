@@ -557,6 +557,7 @@ class BsvTestnetAnchor:
         self,
         anchor_txid: str,
         expected_root_hex: str | None = None,
+        min_confirmations: int = 0,
     ) -> bool:
         """Phase 2 (D1): confirm the OP_RETURN output carries the v2-tagged
         Merkle-root preimage ``CC_VAULT\x00v2\x00<32-byte root>`` and, if
@@ -568,6 +569,12 @@ class BsvTestnetAnchor:
             )
             resp.raise_for_status()
             body = resp.json()
+            if min_confirmations > 0:
+                confs = body.get("confirmations")
+                if not isinstance(confs, int) or isinstance(confs, bool) or confs < min_confirmations:
+                    return False
+                if not body.get("blockhash"):
+                    return False
             needle_hex = (PROTOCOL_PREFIX + b"\x00" + PROTOCOL_VERSION_V2 + b"\x00").hex()
 
             script_hexes: list[str] = []
