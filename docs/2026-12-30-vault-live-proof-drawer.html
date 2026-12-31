@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vault: Live Proof API &amp; Drawer</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { width:100%; max-width:none; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; width:100%; max-width:none; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { width:100%; max-width:none; margin:0; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; width:100%; max-width:none; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { width:100%; max-width:none; margin:0; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+  #sidebar.is-collapsed { display:none !important; }
+  body.sidebar-collapsed #app { grid-template-columns:1fr !important; }
+  #threeHost.is-collapsed { display:none !important; }
+  body.three-collapsed #proseTray { flex:1 1 auto !important; max-height:none !important; height:100% !important; border-top:none !important; }
+  #threeToggleBtn {
+    position:fixed;
+    top:10px;
+    right:12px;
+    z-index:9999;
+  }
+  #hudShowBtn {
+    display:none;
+    position:fixed;
+    top:10px;
+    left:10px;
+    z-index:9999;
+  }
+  body.sidebar-collapsed #hudShowBtn { display:inline-block; }
+  .side-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .side-head h1 { margin:0; flex:1 1 auto; min-width:0; }
+  #hudHideBtn { flex:0 0 auto; white-space:nowrap; }
+
+.quiz-answered-saved {
+  outline: 2px solid #4ade80;
+  outline-offset: 1px;
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- right after <div id="app"> (outside #sidebar) -->
+  <button id="hudShowBtn" type="button" class="pill-btn" title="Show side panel">Show &gt;&gt;&gt;</button>
+  <button id="threeToggleBtn" type="button" class="pill-btn" title="Toggle 3D view" aria-pressed="false">Show 3D</button>
+  <aside id="sidebar">
+    <div>
+      <div class="side-head">
+      <h1>Vault: Live Proof API &amp; Drawer</h1>
+      <button id="hudHideBtn" type="button" class="pill-btn" title="Hide side panel">Hide &lt;&lt;&lt;</button>
+    </div>
+      <div class="sub">ContextCut-PRO | docs/smoke-tests.html &amp; tile_gate.py &amp; tile_viewer.html</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" id="backTutorialsBtn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+      <!-- inside #sidebar button row -->
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "a1f980a", "overview": {"backgroundProse": "This change introduces four interconnected features to the ContextCut-PRO system. First, a read-only session proof API endpoint (`GET /api/vault/session/{session_id}/proof`) that aggregates lease-log event counts, recent events with parsed tile references, revocation status, and BSV anchor verification into a single JSON response. Second, a Live Proof drawer in the tile viewer HTML that polls this endpoint every 3 seconds and renders the proof data in a slide-out panel with badges for revocation and anchor verification status. Third, a fragment-based token bootstrap mechanism (`consumeFragmentToken`) that accepts a JWT via `#token=` or `#lease=` in the URL hash, immediately scrubs it from the address bar via `history.replaceState`, and also supports `postMessage` from a parent frame as an alternative delivery channel. Fourth, a standalone smoke-test runner HTML page that provides six categorized bash checks (systemd health, LAN AI reachability, SQLite revocation ledger, Python compile/hydration, vault E2E, and git drift guard) with a copyable combined bundle generator.", "intuitionProse": "The core design philosophy is 'zero-mutation observability': every new surface is strictly read-only. The proof API deliberately succeeds even for revoked sessions so the UI can show a red REVOKED badge rather than a 401 error. The token bootstrap scrubs the JWT from the URL immediately to prevent it from leaking into browser history or server access logs. The smoke-test runner categorizes each check as 'safe' (read-only) or 'synth' (synthetic E2E), and persists checkbox state in localStorage so progress survives page reloads. The polling in the proof drawer is started only when the drawer is opened and stopped on close or beforeunload, avoiding unnecessary network traffic.", "alternatives": [{"name": "WebSocket push for live proof updates", "whyNot": "Polling every 3 seconds is simpler to implement, requires no additional server-side connection management, and works through proxies that may not support WebSocket upgrades. The proof data changes infrequently enough that polling latency is acceptable."}, {"name": "Store the lease token in sessionStorage or localStorage", "whyNot": "The code explicitly avoids storage to prevent the token from persisting across sessions or being readable by other scripts. The fragment bootstrap scrubs the URL immediately and holds the token only in the in-memory `leaseLinkToken` variable, which is lost on page reload."}, {"name": "Return 401 for revoked sessions on the proof endpoint", "whyNot": "The endpoint deliberately succeeds for revoked sessions so the recipient popup can live-display `revoked=true` with a red badge. Returning 401 would prevent the UI from showing the revocation proof, which is the whole point of the drawer."}, {"name": "Use a server-rendered HTML page for the smoke tests", "whyNot": "A static HTML page with client-side JavaScript is easier to distribute and update without server deployment. The page generates copyable bash scripts on the client side, so no server-side templating is needed."}], "edgeCases": {"malformed_tile_ref_parse": {"title": "Malformed tile_ref string in lease_log", "short": "_parse_tile_ref returns all-None dict on any parse failure", "invariant": "The proof endpoint never raises a 500 due to a corrupt tile_ref in the database", "prose": "The `_parse_tile_ref` function wraps the entire parse in a try/except catching ValueError and IndexError, returning `{'page': None, 'row': None, 'col': None}` on failure. This means a malformed tile_ref like 'p:rc' or an empty string won't crash the proof endpoint. The client-side `renderProof` function also handles null page/row/col gracefully by filtering out falsy bits in the event line."}, "missing_or_corrupt_ledger_db": {"title": "Ownership ledger DB missing or unreadable", "short": "_ledger_anchor_for_doc returns None when the DB file doesn't exist or is corrupt", "invariant": "The proof endpoint succeeds with anchor=null rather than failing when the ledger DB is absent", "prose": "The `_ledger_anchor_for_doc` function checks `db_path.is_file()` before attempting to connect, and wraps the sqlite3.connect and query in try/except blocks that return None on any sqlite3.Error. The client-side `renderProof` handles a null anchor by displaying a dash. This means the proof drawer works even on a fresh install with no ownership ledger."}, "jwt_payload_missing_sid_claim": {"title": "JWT token lacks a 'sid' claim", "short": "sidFromToken returns null, proof polling shows 'no active session' error", "invariant": "The proof drawer never fires a fetch with an undefined or empty session ID", "prose": "The `sidFromToken` function catches all parse errors and returns null if the 'sid' field is missing or not a string. The `pollProof` function checks for a null sid and sets an error status message without making a network request. This prevents a fetch to `/api/vault/session/undefined/proof` or `/api/vault/session//proof`."}, "postmessage_origin_mismatch": {"title": "postMessage from a cross-origin parent frame", "short": "installPostMessageBootstrap silently ignores messages from different origins", "invariant": "The tile viewer never accepts a lease token from an untrusted origin", "prose": "The `installPostMessageBootstrap` function checks `ev.origin !== window.location.origin` and returns early if they don't match. This prevents a malicious iframe from injecting a lease token. However, if `ev.origin` is empty (e.g., from a same-origin message sent via `window.postMessage`), the check passes, which is correct behavior for same-origin messaging."}, "smoke_test_localstorage_quota_exceeded": {"title": "localStorage quota exceeded when persisting checkbox state", "short": "The smoke-test runner silently fails to persist checkbox state", "invariant": "The smoke-test runner remains functional even if localStorage is full or unavailable", "prose": "The smoke-test runner calls `localStorage.setItem(stateKey, JSON.stringify(checked))` without a try/catch. If the quota is exceeded or localStorage is disabled (e.g., in private browsing mode), this will throw an uncaught exception. The initial `JSON.parse(localStorage.getItem(stateKey) || '{}')` is safe, but the write operations in the checkbox change handler and clear button are not wrapped. This is a minor edge case since the state key is small, but it could fail in restrictive environments."}}, "srQuizzes": [{"id": "ov-vault-live-proof-drawer-q1", "q": "Why does the session proof endpoint (`GET /api/vault/session/{session_id}/proof`) deliberately return a successful response even for revoked sessions, rather than returning a 401 or 403?", "options": ["Because the endpoint is read-only and the UI needs to display a red REVOKED badge with the revocation timestamp, which requires a successful response containing the revoked=true flag", "Because revoked sessions should still be able to serve tiles, so the endpoint must succeed to allow tile fetching", "Because the endpoint caches the proof result and serves stale data for revoked sessions to avoid database lookups", "Because the JWT token for a revoked session is still valid until its expiry, so the endpoint treats it as active"], "answer": 0, "explain": "The docstring in `session_proof` explicitly states: 'Deliberately succeeds even for revoked sessions so the recipient popup can live-display revoked=true.' The client-side `renderProof` function uses the `j.revoked` boolean to show a red REVOKED badge. If the endpoint returned 401/403 for revoked sessions, the UI couldn't display the revocation proof.", "ref": "tile_gate.py: session_proof endpoint docstring and _revoked_session_row"}, {"id": "ov-vault-live-proof-drawer-q2", "q": "What is the purpose of `history.replaceState(null, '', window.location.pathname + window.location.search)` in the `consumeFragmentToken` function?", "options": ["It removes the hash fragment from the URL to prevent the JWT token from lingering in the address bar, browser history, or server access logs", "It adds a cache-busting query parameter to force a fresh page load", "It stores the token in the URL's search params so it survives a page reload", "It creates a new browser history entry so the user can navigate back to the tokenized URL"], "answer": 0, "explain": "The comment in the code explains: 'scrub the hash via history.replaceState(null, '', pathname + search) so the bearer token never lingers in the address bar (copy/paste) or server access logs.' The `replaceState` call with an empty hash removes the fragment while preserving the pathname and search params. Using `replaceState` (not `pushState`) avoids creating a new history entry.", "ref": "tile_viewer.html: consumeFragmentToken function"}]}, "edgeSrQuizzes": [{"id": "edge-vault-live-proof-drawer-q1", "q": "In `_ledger_anchor_for_doc`, what happens when the `bsv_anchor` module is not installed or `verify_anchor_v2` raises an exception?", "options": ["The function catches the exception and sets `verified=False`, returning the anchor dict with verified=false rather than propagating the error", "The function re-raises the exception, causing the proof endpoint to return a 500 error", "The function returns None, omitting the anchor entirely from the proof response", "The function logs the error to stderr but continues execution with verified=True as an optimistic default"], "answer": 0, "explain": "The code wraps the `bsv_anchor` import and `verify_anchor_v2` call in a try/except that catches all exceptions and sets `verified = False`. This means the proof endpoint always succeeds with the anchor data, even if the BSV verification module is missing or the verification fails. The client-side `renderProof` shows an 'unverified' badge with a red border in this case.", "ref": "tile_gate.py: _ledger_anchor_for_doc function, lines with try/except around bsv_anchor"}], "files": [{"file": "docs/smoke-tests.html", "hunks": [{"hunkHeader": "@@ -0,0 +1,387 @@ (part 1/4)", "diff": "@@ -0,0 +1,387 @@\n+<!doctype html>\n+<html lang=\"en\">\n+<head>\n+  <meta charset=\"utf-8\" />\n+  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n+  <title>ContextCut-PRO Safe Smoke Test Runner\u003c/title>\n+  <style>\n+    :root {\n+      --bg: #0d1117;\n+      --panel: #161b22;\n+      --panel-2: #1f2630;\n+      --border: #30363d;\n+      --text: #e6edf3;\n+      --muted: #8b949e;\n+      --accent: #58a6ff;\n+      --ok: #3fb950;\n+      --warn: #d29922;\n+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", monospace;\n+      --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;\n+    }\n+    * { box-sizing: border-box; }\n+    body {\n+      margin: 0;\n+      background: var(--bg);\n+      color: var(--text);\n+      font-family: var(--sans);\n+      line-height: 1.5;\n+    }\n+    header {\n+      border-bottom: 1px solid var(--border);\n+      background: var(--panel);\n+      padding: 18px 24px;\n+    }\n+    header h1 {\n+      margin: 0 0 6px;\n+      font-size: 1.25rem;\n+      font-weight: 650;\n+    }\n+    header p {\n+      margin: 0;\n+      color: var(--muted);\n+      font-size: 0.92rem;\n+    }\n+    main {\n+      max-width: 1080px;\n+      margin: 0 auto;\n+      padding: 20px 24px 56px;\n+    }\n+    .controls {\n+      display: grid;\n+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));\n+      gap: 12px;\n+      background: var(--panel);\n+      border: 1px solid var(--border);\n+      border-radius: 8px;\n+      padding: 14px;\n+      margin-bottom: 18px;\n+    }\n+    label {\n+      display: flex;\n+      flex-direction: column;\n+      gap: 5px;\n+      font-size: 0.78rem;\n+      color: var(--muted);\n+      text-transform: uppercase;\n+      letter-spacing: 0.04em;\n+    }\n+    input[type=\"text\"] {\n+      background: var(--bg);\n+      color: var(--text);\n+      border: 1px solid var(--border);\n+      border-radius: 6px;\n+      padding: 8px 10px;\n+      font-family: var(--mono);\n+      font-size: 0.85rem;\n+    }\n+    .toolbar {\n+      display: flex;\n+      flex-wrap: wrap;\n+      align-items: center;\n+      gap: 10px;\n+      margin-bottom: 18px;\n+    }\n+    button {\n+      background: var(--panel-2);\n+      color: var(--text);\n+      border: 1px solid var(--border);\n+      border-radius: 6px;\n+      padding: 7px 12px;\n+      font-size: 0.85rem;\n+      font-weight: 600;\n+      cursor: pointer;\n+    }\n+    button:hover { border-color: var(--accent); }\n+    button.primary {\n+      background: #1f6feb;\n+      border-color: #388bfd;\n+      color: #fff;\n+    }\n+    .progress {\n+      margin-left: auto;\n+      font-family: var(--mono);\n+      font-size: 0.85rem;\n+      color: var(--muted);\n+    }\n+    .card {\n+      background: var(--panel);\n+      border: 1px solid var(--border);\n+      border-radius: 8px;", "clean": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <title>ContextCut-PRO Safe Smoke Test Runner\u003c/title>\n  <style>\n    :root {\n      --bg: #0d1117;\n      --panel: #161b22;\n      --panel-2: #1f2630;\n      --border: #30363d;\n      --text: #e6edf3;\n      --muted: #8b949e;\n      --accent: #58a6ff;\n      --ok: #3fb950;\n      --warn: #d29922;\n      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", monospace;\n      --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;\n    }\n    * { box-sizing: border-box; }\n    body {\n      margin: 0;\n      background: var(--bg);\n      color: var(--text);\n      font-family: var(--sans);\n      line-height: 1.5;\n    }\n    header {\n      border-bottom: 1px solid var(--border);\n      background: var(--panel);\n      padding: 18px 24px;\n    }\n    header h1 {\n      margin: 0 0 6px;\n      font-size: 1.25rem;\n      font-weight: 650;\n    }\n    header p {\n      margin: 0;\n      color: var(--muted);\n      font-size: 0.92rem;\n    }\n    main {\n      max-width: 1080px;\n      margin: 0 auto;\n      padding: 20px 24px 56px;\n    }\n    .controls {\n      display: grid;\n      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));\n      gap: 12px;\n      background: var(--panel);\n      border: 1px solid var(--border);\n      border-radius: 8px;\n      padding: 14px;\n      margin-bottom: 18px;\n    }\n    label {\n      display: flex;\n      flex-direction: column;\n      gap: 5px;\n      font-size: 0.78rem;\n      color: var(--muted);\n      text-transform: uppercase;\n      letter-spacing: 0.04em;\n    }\n    input[type=\"text\"] {\n      background: var(--bg);\n      color: var(--text);\n      border: 1px solid var(--border);\n      border-radius: 6px;\n      padding: 8px 10px;\n      font-family: var(--mono);\n      font-size: 0.85rem;\n    }\n    .toolbar {\n      display: flex;\n      flex-wrap: wrap;\n      align-items: center;\n      gap: 10px;\n      margin-bottom: 18px;\n    }\n    button {\n      background: var(--panel-2);\n      color: var(--text);\n      border: 1px solid var(--border);\n      border-radius: 6px;\n      padding: 7px 12px;\n      font-size: 0.85rem;\n      font-weight: 600;\n      cursor: pointer;\n    }\n    button:hover { border-color: var(--accent); }\n    button.primary {\n      background: #1f6feb;\n      border-color: #388bfd;\n      color: #fff;\n    }\n    .progress {\n      margin-left: auto;\n      font-family: var(--mono);\n      font-size: 0.85rem;\n      color: var(--muted);\n    }\n    .card {\n      background: var(--panel);\n      border: 1px solid var(--border);\n      border-radius: 8px;", "file": "docs/smoke-tests.html", "id": "hunk-1", "note": {"whyNow": "This is the file creation — the HTML skeleton, viewport meta, and the first half of the CSS custom-property theme. It establishes the visual language for the entire page.", "beforeProse": "No file existed before. This hunk creates `docs/smoke-tests.html` from scratch, starting with the document type declaration and the `<head>` section.", "afterProse": "The result is a dark-themed page shell with a carefully structured CSS variable system. The `:root` block defines nine custom properties covering backgrounds, borders, text colors, and semantic accents (green for safe, amber for synthetic). The body, header, main, controls grid, label, input, toolbar, and button styles are all laid out here, using a monospace/sans-serif font stack and a grid-based responsive layout for the controls section. The button styling is cut off mid-rule, continuing into the next hunk."}}, {"hunkHeader": "@@ -0,0 +1,387 @@ (part 2/4)", "diff": "+      margin-bottom: 14px;\n+      overflow: hidden;\n+    }\n+    .card-head {\n+      display: flex;\n+      align-items: center;\n+      gap: 10px;\n+      padding: 11px 14px;\n+      background: rgba(255, 255, 255, 0.02);\n+      border-bottom: 1px solid var(--border);\n+    }\n+    .card-head input[type=\"checkbox\"] {\n+      width: 16px;\n+      height: 16px;\n+      accent-color: var(--ok);\n+      cursor: pointer;\n+    }\n+    .card-title { font-weight: 600; font-size: 0.96rem; }\n+    .badge {\n+      font-size: 0.72rem;\n+      font-family: var(--mono);\n+      padding: 2px 7px;\n+      border-radius: 999px;\n+      border: 1px solid var(--border);\n+    }\n+    .badge.safe { color: var(--ok); border-color: rgba(63, 185, 80, 0.4); }\n+    .badge.synth { color: var(--warn); border-color: rgba(210, 153, 34, 0.45); }\n+    .card-head .copy-btn { margin-left: auto; padding: 4px 10px; font-size: 0.78rem; }\n+    .card-desc {\n+      padding: 9px 14px 0;\n+      color: var(--muted);\n+      font-size: 0.88rem;\n+    }\n+    pre {\n+      margin: 10px 14px 14px;\n+      padding: 12px;\n+      background: var(--bg);\n+      border: 1px solid var(--border);\n+      border-radius: 6px;\n+      overflow-x: auto;\n+      font-family: var(--mono);\n+      font-size: 0.82rem;\n+      line-height: 1.45;\n+    }\n+    .modal-backdrop {\n+      display: none;\n+      position: fixed;\n+      inset: 0;\n+      background: rgba(0, 0, 0, 0.7);\n+      align-items: center;\n+      justify-content: center;\n+      padding: 20px;\n+      z-index: 20;\n+    }\n+    .modal-backdrop.open { display: flex; }\n+    .modal {\n+      width: min(920px, 100%);\n+      max-height: 85vh;\n+      display: flex;\n+      flex-direction: column;\n+      background: var(--panel);\n+      border: 1px solid var(--border);\n+      border-radius: 8px;\n+      overflow: hidden;\n+    }\n+    .modal-head {\n+      display: flex;\n+      align-items: center;\n+      justify-content: space-between;\n+      padding: 12px 16px;\n+      border-bottom: 1px solid var(--border);\n+      font-weight: 600;\n+    }\n+    .modal pre { margin: 14px; overflow: auto; }\n+  \u003c/style>\n+\u003c/head>\n+<body>\n+  <header>\n+    <h1>ContextCut-PRO Safe Smoke Test Runner\u003c/h1>\n+    <p>Zero-mutation bash checks for <code>openclaw\u003c/code>. No kills, no deletes of live data, no external CDNs.\u003c/p>\n+  \u003c/header>\n+\n+  <main>\n+    <section class=\"controls\">\n+      <label>\n+        Repo Root\n+        <input id=\"repoRoot\" type=\"text\" value=\"/home/steve/dev/ContextCut-PRO\" />\n+      \u003c/label>\n+      <label>\n+        Audit DB Path\n+        <input id=\"auditDb\" type=\"text\" value=\"/var/lib/contextcut/lease_audit.db\" />\n+      \u003c/label>\n+      <label>\n+        Tile Gate URL\n+        <input id=\"gateUrl\" type=\"text\" value=\"http://127.0.0.1:8790\" />\n+      \u003c/label>\n+      <label>\n+        Windows 4090 / JEPA Host\n+        <input id=\"winHost\" type=\"text\" value=\"192.168.137.1\" />\n+      \u003c/label>\n+    \u003c/section>\n+\n+    <div class=\"toolbar\">\n+      <button class=\"primary\" id=\"buildBundleBtn\">Generate Copyable Safe Bundle\u003c/button>\n+      <button id=\"clearChecksBtn\">Reset Checkboxes\u003c/button>\n+      <span class=\"progress\" id=\"progressLabel\">0 / 0 verified\u003c/span>\n+    \u003c/div>\n+\n+    <div id=\"cards\">\u003c/div>\n+  \u003c/main>", "clean": "      margin-bottom: 14px;\n      overflow: hidden;\n    }\n    .card-head {\n      display: flex;\n      align-items: center;\n      gap: 10px;\n      padding: 11px 14px;\n      background: rgba(255, 255, 255, 0.02);\n      border-bottom: 1px solid var(--border);\n    }\n    .card-head input[type=\"checkbox\"] {\n      width: 16px;\n      height: 16px;\n      accent-color: var(--ok);\n      cursor: pointer;\n    }\n    .card-title { font-weight: 600; font-size: 0.96rem; }\n    .badge {\n      font-size: 0.72rem;\n      font-family: var(--mono);\n      padding: 2px 7px;\n      border-radius: 999px;\n      border: 1px solid var(--border);\n    }\n    .badge.safe { color: var(--ok); border-color: rgba(63, 185, 80, 0.4); }\n    .badge.synth { color: var(--warn); border-color: rgba(210, 153, 34, 0.45); }\n    .card-head .copy-btn { margin-left: auto; padding: 4px 10px; font-size: 0.78rem; }\n    .card-desc {\n      padding: 9px 14px 0;\n      color: var(--muted);\n      font-size: 0.88rem;\n    }\n    pre {\n      margin: 10px 14px 14px;\n      padding: 12px;\n      background: var(--bg);\n      border: 1px solid var(--border);\n      border-radius: 6px;\n      overflow-x: auto;\n      font-family: var(--mono);\n      font-size: 0.82rem;\n      line-height: 1.45;\n    }\n    .modal-backdrop {\n      display: none;\n      position: fixed;\n      inset: 0;\n      background: rgba(0, 0, 0, 0.7);\n      align-items: center;\n      justify-content: center;\n      padding: 20px;\n      z-index: 20;\n    }\n    .modal-backdrop.open { display: flex; }\n    .modal {\n      width: min(920px, 100%);\n      max-height: 85vh;\n      display: flex;\n      flex-direction: column;\n      background: var(--panel);\n      border: 1px solid var(--border);\n      border-radius: 8px;\n      overflow: hidden;\n    }\n    .modal-head {\n      display: flex;\n      align-items: center;\n      justify-content: space-between;\n      padding: 12px 16px;\n      border-bottom: 1px solid var(--border);\n      font-weight: 600;\n    }\n    .modal pre { margin: 14px; overflow: auto; }\n  \u003c/style>\n\u003c/head>\n<body>\n  <header>\n    <h1>ContextCut-PRO Safe Smoke Test Runner\u003c/h1>\n    <p>Zero-mutation bash checks for <code>openclaw\u003c/code>. No kills, no deletes of live data, no external CDNs.\u003c/p>\n  \u003c/header>\n\n  <main>\n    <section class=\"controls\">\n      <label>\n        Repo Root\n        <input id=\"repoRoot\" type=\"text\" value=\"/home/steve/dev/ContextCut-PRO\" />\n      \u003c/label>\n      <label>\n        Audit DB Path\n        <input id=\"auditDb\" type=\"text\" value=\"/var/lib/contextcut/lease_audit.db\" />\n      \u003c/label>\n      <label>\n        Tile Gate URL\n        <input id=\"gateUrl\" type=\"text\" value=\"http://127.0.0.1:8790\" />\n      \u003c/label>\n      <label>\n        Windows 4090 / JEPA Host\n        <input id=\"winHost\" type=\"text\" value=\"192.168.137.1\" />\n      \u003c/label>\n    \u003c/section>\n\n    <div class=\"toolbar\">\n      <button class=\"primary\" id=\"buildBundleBtn\">Generate Copyable Safe Bundle\u003c/button>\n      <button id=\"clearChecksBtn\">Reset Checkboxes\u003c/button>\n      <span class=\"progress\" id=\"progressLabel\">0 / 0 verified\u003c/span>\n    \u003c/div>\n\n    <div id=\"cards\">\u003c/div>\n  \u003c/main>", "file": "docs/smoke-tests.html", "id": "hunk-2", "note": {"whyNow": "Continues the CSS where hunk-1 left off, completing the card component styles and the modal system, then transitions into the HTML body markup with the header and controls section.", "beforeProse": "Before this hunk, only the top-level page chrome and controls grid were styled. Card components, badges, and the modal had no styles yet.", "afterProse": "The card component is fully styled: a bordered container with a flex header holding a checkbox, title, tier badge (green for safe, amber for synthetic), and a copy button. The `<pre>` block for displaying commands gets its own dark background with horizontal scroll. The modal system uses a fixed backdrop with `rgba(0,0,0,0.7)` and a centered panel capped at 920px. The HTML body begins with the header — declaring the page purpose as \"zero-mutation bash checks\" — and opens the controls section with a labeled input for the repo root path."}}, {"hunkHeader": "@@ -0,0 +1,387 @@ (part 3/4)", "diff": "+\n+  <div class=\"modal-backdrop\" id=\"bundleModal\" role=\"dialog\" aria-modal=\"true\">\n+    <div class=\"modal\">\n+      <div class=\"modal-head\">\n+        <span>Combined Safe Smoke Script\u003c/span>\n+        <div>\n+          <button id=\"copyBundleBtn\">Copy Script\u003c/button>\n+          <button id=\"closeModalBtn\">Close\u003c/button>\n+        \u003c/div>\n+      \u003c/div>\n+      <pre id=\"bundleCode\">\u003c/pre>\n+    \u003c/div>\n+  \u003c/div>\n+\n+  <script>\n+    const TESTS = [\n+      {\n+        id: \"svc_cwd\",\n+        title: \"1. Systemd CWD & Health Endpoints\",\n+        tier: \"safe\",\n+        desc: \"Confirms tile-gate.service runs from the canonical repo with no split-brain CWD, and checks local HTTP health.\",\n+        cmd: (v) => [\n+          `PID=$(systemctl show tile-gate.service -p MainPID --value)`,\n+          `echo \"tile-gate PID=$PID CWD=$(readlink -f /proc/$PID/cwd 2>/dev/null || echo n/a)\"`,\n+          `systemctl is-active tile-gate.service`,\n+          `curl -fsS --max-time 3 ${v.gateUrl}/api/health && echo \"\"`,\n+          `curl -fsS --max-time 3 http://127.0.0.1:8787/api/health >/dev/null && echo \"OK: eyes 8787\" || echo \"WARN: eyes 8787\"`,\n+          `curl -fsS --max-time 3 http://127.0.0.1:18787/api/preferences >/dev/null && echo \"OK: dash 18787\" || echo \"WARN: dash 18787\"`\n+        ].join(\"\\n\")\n+      },\n+      {\n+        id: \"lan_ai\",\n+        title: \"2. Workstation Reachability (JEPA & Ollama)\",\n+        tier: \"safe\",\n+        desc: \"Read-only GET probes against the Windows 4090 bridge over ICS.\",\n+        cmd: (v) => [\n+          `curl -fsS --max-time 3 http://${v.winHost}:8190/health && echo \"\" || echo \"WARN: JEPA 8190 unreachable\"`,\n+          `curl -fsS --max-time 3 http://${v.winHost}:11434/api/tags | head -c 300; echo \"\"`\n+        ].join(\"\\n\")\n+      },\n+      {\n+        id: \"sqlite_revocations\",\n+        title: \"3. SQLite Revocation Ledger & WAL Check\",\n+        tier: \"safe\",\n+        desc: \"Inspects schema, row counts, and recent revoked sessions without mutating rows.\",\n+        cmd: (v) => [\n+          `sqlite3 -header -column ${v.auditDb} \"PRAGMA integrity_check; SELECT COUNT(*) AS revoked_rows FROM revoked_sessions;\"`,\n+          `sqlite3 -header -column ${v.auditDb} \"SELECT substr(session_id,1,12) AS sid_pfx, doc_id, revoked_at, expires_at_utc FROM revoked_sessions ORDER BY revoked_at DESC LIMIT 5;\"`\n+        ].join(\"\\n\")\n+      },\n+      {\n+        id: \"py_compile_hydrate\",\n+        title: \"4. Compile & Startup Hydration Check\",\n+        tier: \"safe\",\n+        desc: \"Byte-compiles tile_gate.py and exercises _load_active_revoked_sessions against the live DB.\",\n+        cmd: (v) => [\n+          `python3 -m py_compile ${v.repoRoot}/tile_gate.py && echo \"OK: py_compile\"`,\n+          `PYTHONPATH=${v.repoRoot} CC_AUDIT_DB=${v.auditDb} python3 -c \"import tile_gate; s = tile_gate._load_active_revoked_sessions(tile_gate._revoked_db_path()); print('Hydrated count:', len(s), sorted(x[:12] for x in s))\"`\n+        ].join(\"\\n\")\n+      },\n+      {\n+        id: \"vault_e2e\",\n+        title: \"5. Vault E2E Smoke Suite\",\n+        tier: \"synth\",\n+        desc: \"Runs the repo's end-to-end lease, tile, close, 401 replay, and audit-log verification.\",\n+        cmd: (v) => `${v.repoRoot}/scripts/smoke_vault_e2e.sh`\n+      },\n+      {\n+        id: \"git_clean_check\",\n+        title: \"6. Repo Status & Drift Guard\",\n+        tier: \"safe\",\n+        desc: \"Checks git status, stray backup files, and systemd drop-in override.\",\n+        cmd: (v) => [\n+          `git -C ${v.repoRoot} status -s`,\n+          `ls -la ${v.repoRoot}/tile_gate.py.bak.* 2>/dev/null || echo \"OK: no .bak files\"`,\n+          `systemd-analyze cat-config tile-gate.service | grep -E '^(WorkingDirectory|Environment=CC_)' || true`\n+        ].join(\"\\n\")\n+      }\n+    ];\n+\n+    const stateKey = \"ccpro_smoke_checks_v1\";\n+    const checked = JSON.parse(localStorage.getItem(stateKey) || \"{}\");\n+    const cardsEl = document.getElementById(\"cards\");\n+\n+    function vals() {\n+      return {\n+        repoRoot: document.getElementById(\"repoRoot\").value.trim() || \"/home/steve/dev/ContextCut-PRO\",\n+        auditDb: document.getElementById(\"auditDb\").value.trim() || \"/var/lib/contextcut/lease_audit.db\",\n+        gateUrl: document.getElementById(\"gateUrl\").value.trim() || \"http://127.0.0.1:8790\",\n+        winHost: document.getElementById(\"winHost\").value.trim() || \"192.168.137.1\"\n+      };\n+    }\n+\n+    function updateProgress() {\n+      const done = TESTS.filter(t => !!checked[t.id]).length;\n+      document.getElementById(\"progressLabel\").textContent = `${done} / ${TESTS.length} verified`;\n+    }\n+\n+    function copyText(text, btn) {\n+      navigator.clipboard?.writeText(text).then(() => {\n+        const prev = btn.textContent;\n+        btn.textContent = \"Copied\";\n+        setTimeout(() => { btn.textContent = prev; }, 1200);\n+      });\n+    }\n+\n+    function render() {\n+      const v = vals();\n+      cardsEl.innerHTML = \"\";\n+      for (const t of TESTS) {", "clean": "\n  <div class=\"modal-backdrop\" id=\"bundleModal\" role=\"dialog\" aria-modal=\"true\">\n    <div class=\"modal\">\n      <div class=\"modal-head\">\n        <span>Combined Safe Smoke Script\u003c/span>\n        <div>\n          <button id=\"copyBundleBtn\">Copy Script\u003c/button>\n          <button id=\"closeModalBtn\">Close\u003c/button>\n        \u003c/div>\n      \u003c/div>\n      <pre id=\"bundleCode\">\u003c/pre>\n    \u003c/div>\n  \u003c/div>\n\n  <script>\n    const TESTS = [\n      {\n        id: \"svc_cwd\",\n        title: \"1. Systemd CWD & Health Endpoints\",\n        tier: \"safe\",\n        desc: \"Confirms tile-gate.service runs from the canonical repo with no split-brain CWD, and checks local HTTP health.\",\n        cmd: (v) => [\n          `PID=$(systemctl show tile-gate.service -p MainPID --value)`,\n          `echo \"tile-gate PID=$PID CWD=$(readlink -f /proc/$PID/cwd 2>/dev/null || echo n/a)\"`,\n          `systemctl is-active tile-gate.service`,\n          `curl -fsS --max-time 3 ${v.gateUrl}/api/health && echo \"\"`,\n          `curl -fsS --max-time 3 http://127.0.0.1:8787/api/health >/dev/null && echo \"OK: eyes 8787\" || echo \"WARN: eyes 8787\"`,\n          `curl -fsS --max-time 3 http://127.0.0.1:18787/api/preferences >/dev/null && echo \"OK: dash 18787\" || echo \"WARN: dash 18787\"`\n        ].join(\"\\n\")\n      },\n      {\n        id: \"lan_ai\",\n        title: \"2. Workstation Reachability (JEPA & Ollama)\",\n        tier: \"safe\",\n        desc: \"Read-only GET probes against the Windows 4090 bridge over ICS.\",\n        cmd: (v) => [\n          `curl -fsS --max-time 3 http://${v.winHost}:8190/health && echo \"\" || echo \"WARN: JEPA 8190 unreachable\"`,\n          `curl -fsS --max-time 3 http://${v.winHost}:11434/api/tags | head -c 300; echo \"\"`\n        ].join(\"\\n\")\n      },\n      {\n        id: \"sqlite_revocations\",\n        title: \"3. SQLite Revocation Ledger & WAL Check\",\n        tier: \"safe\",\n        desc: \"Inspects schema, row counts, and recent revoked sessions without mutating rows.\",\n        cmd: (v) => [\n          `sqlite3 -header -column ${v.auditDb} \"PRAGMA integrity_check; SELECT COUNT(*) AS revoked_rows FROM revoked_sessions;\"`,\n          `sqlite3 -header -column ${v.auditDb} \"SELECT substr(session_id,1,12) AS sid_pfx, doc_id, revoked_at, expires_at_utc FROM revoked_sessions ORDER BY revoked_at DESC LIMIT 5;\"`\n        ].join(\"\\n\")\n      },\n      {\n        id: \"py_compile_hydrate\",\n        title: \"4. Compile & Startup Hydration Check\",\n        tier: \"safe\",\n        desc: \"Byte-compiles tile_gate.py and exercises _load_active_revoked_sessions against the live DB.\",\n        cmd: (v) => [\n          `python3 -m py_compile ${v.repoRoot}/tile_gate.py && echo \"OK: py_compile\"`,\n          `PYTHONPATH=${v.repoRoot} CC_AUDIT_DB=${v.auditDb} python3 -c \"import tile_gate; s = tile_gate._load_active_revoked_sessions(tile_gate._revoked_db_path()); print('Hydrated count:', len(s), sorted(x[:12] for x in s))\"`\n        ].join(\"\\n\")\n      },\n      {\n        id: \"vault_e2e\",\n        title: \"5. Vault E2E Smoke Suite\",\n        tier: \"synth\",\n        desc: \"Runs the repo's end-to-end lease, tile, close, 401 replay, and audit-log verification.\",\n        cmd: (v) => `${v.repoRoot}/scripts/smoke_vault_e2e.sh`\n      },\n      {\n        id: \"git_clean_check\",\n        title: \"6. Repo Status & Drift Guard\",\n        tier: \"safe\",\n        desc: \"Checks git status, stray backup files, and systemd drop-in override.\",\n        cmd: (v) => [\n          `git -C ${v.repoRoot} status -s`,\n          `ls -la ${v.repoRoot}/tile_gate.py.bak.* 2>/dev/null || echo \"OK: no .bak files\"`,\n          `systemd-analyze cat-config tile-gate.service | grep -E '^(WorkingDirectory|Environment=CC_)' || true`\n        ].join(\"\\n\")\n      }\n    ];\n\n    const stateKey = \"ccpro_smoke_checks_v1\";\n    const checked = JSON.parse(localStorage.getItem(stateKey) || \"{}\");\n    const cardsEl = document.getElementById(\"cards\");\n\n    function vals() {\n      return {\n        repoRoot: document.getElementById(\"repoRoot\").value.trim() || \"/home/steve/dev/ContextCut-PRO\",\n        auditDb: document.getElementById(\"auditDb\").value.trim() || \"/var/lib/contextcut/lease_audit.db\",\n        gateUrl: document.getElementById(\"gateUrl\").value.trim() || \"http://127.0.0.1:8790\",\n        winHost: document.getElementById(\"winHost\").value.trim() || \"192.168.137.1\"\n      };\n    }\n\n    function updateProgress() {\n      const done = TESTS.filter(t => !!checked[t.id]).length;\n      document.getElementById(\"progressLabel\").textContent = `${done} / ${TESTS.length} verified`;\n    }\n\n    function copyText(text, btn) {\n      navigator.clipboard?.writeText(text).then(() => {\n        const prev = btn.textContent;\n        btn.textContent = \"Copied\";\n        setTimeout(() => { btn.textContent = prev; }, 1200);\n      });\n    }\n\n    function render() {\n      const v = vals();\n      cardsEl.innerHTML = \"\";\n      for (const t of TESTS) {", "file": "docs/smoke-tests.html", "id": "hunk-3", "note": {"whyNow": "This hunk completes the HTML structure (the modal markup) and begins the JavaScript, introducing the TESTS data array that powers the entire runner.", "beforeProse": "The HTML body was incomplete — the modal backdrop and script section hadn't been written yet. No JavaScript existed.", "afterProse": "The modal markup is a standard dialog pattern with a head containing copy and close buttons, and a `<pre>` for the generated script. The JavaScript begins with the `TESTS` array, which defines four test objects so far: `svc_cwd` (systemd CWD verification and HTTP health checks against ports 8787 and 18787), `lan_ai` (read-only probes to a Windows 4090 workstation running JEPA on port 8190 and Ollama on 11434), and `sqlite_revocations` (integrity check and recent revocation queries against an audit database). Each test's `cmd` function takes a variables object and returns a multi-line bash string. The array is cut off mid-entry at `py_compile_hydrate`."}}, {"hunkHeader": "@@ -0,0 +1,387 @@ (part 4/4)", "diff": "+        const card = document.createElement(\"article\");\n+        card.className = \"card\";\n+        const cmdText = t.cmd(v);\n+        card.innerHTML = `\n+          <div class=\"card-head\">\n+            <input type=\"checkbox\" data-id=\"${t.id}\" ${checked[t.id] ? \"checked\" : \"\"} />\n+            <span class=\"card-title\">${t.title}\u003c/span>\n+            <span class=\"badge ${t.tier}\">${t.tier === \"safe\" ? \"READ-ONLY / SAFE\" : \"SYNTHETIC E2E\"}\u003c/span>\n+            <button class=\"copy-btn\" type=\"button\">Copy\u003c/button>\n+          \u003c/div>\n+          <p class=\"card-desc\">${t.desc}\u003c/p>\n+          <pre>\u003c/pre>\n+        `;\n+        card.querySelector(\"pre\").textContent = cmdText;\n+        const cb = card.querySelector('input[type=\"checkbox\"]');\n+        cb.addEventListener(\"change\", () => {\n+          checked[t.id] = cb.checked;\n+          localStorage.setItem(stateKey, JSON.stringify(checked));\n+          updateProgress();\n+        });\n+        card.querySelector(\".copy-btn\").addEventListener(\"click\", (e) => copyText(cmdText, e.currentTarget));\n+        cardsEl.appendChild(card);\n+      }\n+      updateProgress();\n+    }\n+\n+    for (const id of [\"repoRoot\", \"auditDb\", \"gateUrl\", \"winHost\"]) {\n+      document.getElementById(id).addEventListener(\"input\", render);\n+    }\n+\n+    document.getElementById(\"clearChecksBtn\").addEventListener(\"click\", () => {\n+      Object.keys(checked).forEach(k => delete checked[k]);\n+      localStorage.setItem(stateKey, JSON.stringify(checked));\n+      render();\n+    });\n+\n+    const modal = document.getElementById(\"bundleModal\");\n+    document.getElementById(\"buildBundleBtn\").addEventListener(\"click\", () => {\n+      const v = vals();\n+      const script = [\n+        \"#!/usr/bin/env bash\",\n+        \"set -u\",\n+        ...TESTS.map(t => `\\necho \"=== ${t.title} ===\"\\n${t.cmd(v)}`)\n+      ].join(\"\\n\");\n+      document.getElementById(\"bundleCode\").textContent = script;\n+      modal.classList.add(\"open\");\n+    });\n+\n+    document.getElementById(\"closeModalBtn\").addEventListener(\"click\", () => modal.classList.remove(\"open\"));\n+    modal.addEventListener(\"click\", (e) => { if (e.target === modal) modal.classList.remove(\"open\"); });\n+    document.getElementById(\"copyBundleBtn\").addEventListener(\"click\", (e) => {\n+      copyText(document.getElementById(\"bundleCode\").textContent, e.currentTarget);\n+    });\n+\n+    render();\n+  \u003c/script>\n+\u003c/body>\n+\u003c/html>", "clean": "        const card = document.createElement(\"article\");\n        card.className = \"card\";\n        const cmdText = t.cmd(v);\n        card.innerHTML = `\n          <div class=\"card-head\">\n            <input type=\"checkbox\" data-id=\"${t.id}\" ${checked[t.id] ? \"checked\" : \"\"} />\n            <span class=\"card-title\">${t.title}\u003c/span>\n            <span class=\"badge ${t.tier}\">${t.tier === \"safe\" ? \"READ-ONLY / SAFE\" : \"SYNTHETIC E2E\"}\u003c/span>\n            <button class=\"copy-btn\" type=\"button\">Copy\u003c/button>\n          \u003c/div>\n          <p class=\"card-desc\">${t.desc}\u003c/p>\n          <pre>\u003c/pre>\n        `;\n        card.querySelector(\"pre\").textContent = cmdText;\n        const cb = card.querySelector('input[type=\"checkbox\"]');\n        cb.addEventListener(\"change\", () => {\n          checked[t.id] = cb.checked;\n          localStorage.setItem(stateKey, JSON.stringify(checked));\n          updateProgress();\n        });\n        card.querySelector(\".copy-btn\").addEventListener(\"click\", (e) => copyText(cmdText, e.currentTarget));\n        cardsEl.appendChild(card);\n      }\n      updateProgress();\n    }\n\n    for (const id of [\"repoRoot\", \"auditDb\", \"gateUrl\", \"winHost\"]) {\n      document.getElementById(id).addEventListener(\"input\", render);\n    }\n\n    document.getElementById(\"clearChecksBtn\").addEventListener(\"click\", () => {\n      Object.keys(checked).forEach(k => delete checked[k]);\n      localStorage.setItem(stateKey, JSON.stringify(checked));\n      render();\n    });\n\n    const modal = document.getElementById(\"bundleModal\");\n    document.getElementById(\"buildBundleBtn\").addEventListener(\"click\", () => {\n      const v = vals();\n      const script = [\n        \"#!/usr/bin/env bash\",\n        \"set -u\",\n        ...TESTS.map(t => `\\necho \"=== ${t.title} ===\"\\n${t.cmd(v)}`)\n      ].join(\"\\n\");\n      document.getElementById(\"bundleCode\").textContent = script;\n      modal.classList.add(\"open\");\n    });\n\n    document.getElementById(\"closeModalBtn\").addEventListener(\"click\", () => modal.classList.remove(\"open\"));\n    modal.addEventListener(\"click\", (e) => { if (e.target === modal) modal.classList.remove(\"open\"); });\n    document.getElementById(\"copyBundleBtn\").addEventListener(\"click\", (e) => {\n      copyText(document.getElementById(\"bundleCode\").textContent, e.currentTarget);\n    });\n\n    render();\n  \u003c/script>\n\u003c/body>\n\u003c/html>", "file": "docs/smoke-tests.html", "id": "hunk-4", "note": {"whyNow": "This is the final hunk — it completes the JavaScript by implementing the render loop, event wiring, bundle builder, and closing the HTML document.", "beforeProse": "The TESTS array was incomplete and no rendering or interaction logic existed yet.", "afterProse": "The render function creates a card element for each test, populating it with a checkbox (persisted to localStorage), a tier badge, a description, and the interpolated command text. Event listeners are attached for checkbox changes (saving state), copy buttons (clipboard), and input fields (triggering re-render). The bundle builder concatenates all selected tests into a single bash script with `set -u`, displayed in the modal. The page closes with `render()` as the initial call, then `\u003c/script>\u003c/body>\u003c/html>`."}}], "briefing": "This diff introduces a single-page smoke-test runner for ContextCut-PRO, a system built around an `openclaw` service mesh. The page is entirely self-contained — no external dependencies, no CDN calls — and serves as a visual, interactive dashboard where developers can inspect and selectively execute read-only bash probes against their local infrastructure. The design philosophy is strict: every test is classified as either \"safe\" (read-only, zero-mutation) or \"synthetic E2E,\" and the UI enforces that distinction through color-coded badges and checkbox-driven selection.\n\nThe CSS establishes a dark GitHub-inspired theme using CSS custom properties, with a carefully layered panel system (`--bg`, `--panel`, `--panel-2`) that gives depth without heavy borders. The layout uses CSS Grid for the controls section and flexbox for the toolbar and card headers, keeping the interface responsive without a single line of JavaScript layout logic. The modal system for the combined bundle script is a classic backdrop-plus-centered-panel pattern, toggled via a single `.open` class.\n\nThe JavaScript core is a compact reactive system: a `TESTS` array defines each probe with a template function that interpolates user-supplied variables (repo root, audit DB path, gate URL, Windows host). The `render()` function rebuilds the card list from scratch on every input change, and checkbox state is persisted to `localStorage` so progress survives page reloads. The bundle builder concatenates all selected test commands into a single bash script with `set -u` for strict variable checking, presented in a modal with a copy-to-clipboard button.", "srQuizzes": [{"id": "vault-live-proof-drawer-02_f1_b1-q1", "afterStepId": "hunk-1", "spiralFrom": "", "q": "What CSS technique does the smoke-test page use to define its dark theme colors?", "options": ["CSS @media queries for dark mode", "CSS custom properties (variables) in :root", "A preprocessor like Sass with @variables", "Inline style attributes on each element"], "answer": 1, "explain": "The :root block defines nine CSS custom properties (--bg, --panel, --accent, etc.) that are referenced throughout the stylesheet via var(). This is the modern CSS-native approach — no preprocessor needed.", "ref": "hunk-1"}, {"id": "vault-live-proof-drawer-02_f1_b1-q2", "afterStepId": "hunk-2", "spiralFrom": "hunk-1", "q": "How does the page visually distinguish a 'safe' test from a 'synthetic E2E' test?", "options": ["Different font sizes", "Different card border-radius values", "Color-coded badge classes (.badge.safe vs .badge.synth)", "Different background images"], "answer": 2, "explain": "The CSS defines .badge.safe with a green color and .badge.synth with an amber color, each with a matching semi-transparent border. The JavaScript in hunk-4 applies the appropriate class based on the test's tier property.", "ref": "hunk-2"}, {"id": "vault-live-proof-drawer-02_f1_b1-q3", "afterStepId": "hunk-3", "spiralFrom": "hunk-2", "q": "In the TESTS array, what does the `cmd` function receive as its argument, and what does it return?", "options": ["A DOM element; returns an HTML string", "A variables object (v); returns a newline-joined bash script string", "A test ID string; returns a boolean", "A checkbox state; returns a JSON object"], "answer": 1, "explain": "Each test's cmd is an arrow function that takes `v` (containing user-supplied values like gateUrl, winHost, auditDb) and returns a bash script string built by joining an array of template literals with newlines.", "ref": "hunk-3"}, {"id": "vault-live-proof-drawer-02_f1_b1-q4", "afterStepId": "hunk-4", "spiralFrom": "hunk-3", "q": "How does the smoke-test runner persist checkbox state across page reloads?", "options": ["IndexedDB", "URL hash fragments", "Cookies", "localStorage"], "answer": 3, "explain": "The render function attaches a change listener to each checkbox that calls localStorage.setItem(stateKey, JSON.stringify(checked)), serializing the checked-state map. On page load, the state is read back from localStorage.", "ref": "hunk-4"}]}, {"file": "tile_gate.py", "hunks": [{"hunkHeader": "@@ -873,6 +873,152 @@ async def close(request: Request): (part 1/3)", "diff": "@@ -873,6 +873,152 @@ async def close(request: Request):\n     return {\"status\": \"closed\", \"session_id\": session_id}\n \n \n+def _ledger_db_path() -> Path:\n+    return Path(os.environ.get(\"CC_LEDGER_DB\", \"/var/lib/contextcut/ownership_ledger.db\"))\n+\n+\n+def _parse_tile_ref(tile_ref: str) -> dict:\n+    \"\"\"Split a 'p<page>:r<row>c<col>' tile_ref into safe integer fields.\"\"\"\n+    try:\n+        page_part, rest = tile_ref.split(\":r\", 1)\n+        row_part, col_part = rest.split(\"c\", 1)\n+        return {\"page\": int(page_part[1:]), \"row\": int(row_part),\n+                \"col\": int(col_part)}\n+    except (ValueError, IndexError):\n+        return {\"page\": None, \"row\": None, \"col\": None}\n+\n+\n+def _session_proof_rows(session_id: str) -> tuple[dict, list[dict]]:\n+    \"\"\"Lease-log counts by event type plus the last 10 events with only\n+    safe fields (event, ts_utc, page, row, col).\"\"\"\n+    con = sqlite3.connect(_audit_db())\n+    try:\n+        con.execute(\n+            \"CREATE TABLE IF NOT EXISTS lease_log(\"\n+            \"id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, session_id TEXT, \"\n+            \"user_id TEXT, doc_id TEXT, tile_ref TEXT, ts_utc TEXT)\"\n+        )\n+        counts = {\n+            row[0]: row[1]\n+            for row in con.execute(\n+                \"SELECT event, COUNT(*) FROM lease_log WHERE session_id = ? \"\n+                \"GROUP BY event\",\n+                (session_id,),\n+            )\n+        }\n+        events = []\n+        for event, tile_ref, ts_utc in con.execute(\n+            \"SELECT event, tile_ref, ts_utc FROM lease_log \"\n+            \"WHERE session_id = ? ORDER BY id DESC LIMIT 10\",\n+            (session_id,),\n+        ):\n+            safe = {\"event\": event, \"ts_utc\": ts_utc}\n+            safe.update(_parse_tile_ref(tile_ref or \"\"))\n+            events.append(safe)\n+        return counts, events\n+    finally:\n+        con.close()\n+\n+", "clean": "    return {\"status\": \"closed\", \"session_id\": session_id}\n\n\ndef _ledger_db_path() -> Path:\n    return Path(os.environ.get(\"CC_LEDGER_DB\", \"/var/lib/contextcut/ownership_ledger.db\"))\n\n\ndef _parse_tile_ref(tile_ref: str) -> dict:\n    \"\"\"Split a 'p<page>:r<row>c<col>' tile_ref into safe integer fields.\"\"\"\n    try:\n        page_part, rest = tile_ref.split(\":r\", 1)\n        row_part, col_part = rest.split(\"c\", 1)\n        return {\"page\": int(page_part[1:]), \"row\": int(row_part),\n                \"col\": int(col_part)}\n    except (ValueError, IndexError):\n        return {\"page\": None, \"row\": None, \"col\": None}\n\n\ndef _session_proof_rows(session_id: str) -> tuple[dict, list[dict]]:\n    \"\"\"Lease-log counts by event type plus the last 10 events with only\n    safe fields (event, ts_utc, page, row, col).\"\"\"\n    con = sqlite3.connect(_audit_db())\n    try:\n        con.execute(\n            \"CREATE TABLE IF NOT EXISTS lease_log(\"\n            \"id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, session_id TEXT, \"\n            \"user_id TEXT, doc_id TEXT, tile_ref TEXT, ts_utc TEXT)\"\n        )\n        counts = {\n            row[0]: row[1]\n            for row in con.execute(\n                \"SELECT event, COUNT(*) FROM lease_log WHERE session_id = ? \"\n                \"GROUP BY event\",\n                (session_id,),\n            )\n        }\n        events = []\n        for event, tile_ref, ts_utc in con.execute(\n            \"SELECT event, tile_ref, ts_utc FROM lease_log \"\n            \"WHERE session_id = ? ORDER BY id DESC LIMIT 10\",\n            (session_id,),\n        ):\n            safe = {\"event\": event, \"ts_utc\": ts_utc}\n            safe.update(_parse_tile_ref(tile_ref or \"\"))\n            events.append(safe)\n        return counts, events\n    finally:\n        con.close()\n\n", "file": "tile_gate.py", "id": "hunk-5", "note": {"whyNow": "Before the proof endpoint can exist, it needs its data-access primitives. This hunk introduces the three lowest-level helpers: the ledger DB path, the tile-ref parser, and the session-proof-rows query function.", "beforeProse": "The file currently has no way to resolve the ledger database path, no parser for the tile_ref string format, and no function to retrieve lease-log evidence for a session.", "afterProse": "Three utility functions are added: _ledger_db_path() resolves the ledger database location from an environment variable with a sensible default; _parse_tile_ref() safely decomposes a 'p<page>:r<row>c<col>' string into integer fields, returning None for each field on malformed input; _session_proof_rows() queries the lease_log table for aggregate event counts and the ten most recent events, creating the table on first access if needed."}}, {"hunkHeader": "@@ -873,6 +873,152 @@ async def close(request: Request): (part 2/3)", "diff": "+def _revoked_session_row(session_id: str) -> tuple[bool, str | None, str | None]:\n+    \"\"\"Look up a revoked-session row read-only. Returns (revoked, revoked_at,\n+    expires_at_utc); never raises.\"\"\"\n+    db_path = _revoked_db_path()\n+    try:\n+        con = sqlite3.connect(f\"file:{db_path}?mode=ro\", uri=True, timeout=5.0)\n+    except sqlite3.Error:\n+        return False, None, None\n+    try:\n+        cur = con.execute(\n+            \"SELECT revoked_at, expires_at_utc FROM revoked_sessions \"\n+            \"WHERE session_id = ?\",\n+            (session_id,),\n+        )\n+        row = cur.fetchone()\n+    except sqlite3.Error:\n+        return False, None, None\n+    finally:\n+        con.close()\n+    if row is None:\n+        return False, None, None\n+    return True, row[0], row[1]\n+\n+\n+def _ledger_anchor_for_doc(doc_id: str) -> dict | None:\n+    \"\"\"Latest anchor_batch row for a doc, with only safe fields. Returns None\n+    when the ledger DB, table, or row is missing; never raises.\"\"\"\n+    db_path = _ledger_db_path()\n+    if not db_path.is_file():\n+        return None\n+    try:\n+        con = sqlite3.connect(f\"file:{db_path}?mode=ro\", uri=True, timeout=5.0)\n+    except sqlite3.Error:\n+        return None\n+    try:\n+        cur = con.execute(\n+            \"SELECT b.batch_id, b.merkle_root, b.anchor_txid, \"\n+            \"b.anchored_at_utc, t.anchor_network \"\n+            \"FROM ownership_tx t \"\n+            \"JOIN anchor_batch b ON b.batch_id = t.batch_id \"\n+            \"WHERE t.doc_id = ? \"\n+            \"ORDER BY b.batch_id DESC LIMIT 1\",\n+            (doc_id,),\n+        )\n+        row = cur.fetchone()\n+    except sqlite3.Error:\n+        return None\n+    finally:\n+        con.close()\n+    if row is None:\n+        return None\n+    batch_id, merkle_root, anchor_txid, anchored_at_utc, anchor_network = row\n+    verified = False\n+    if anchor_txid:\n+        try:\n+            import bsv_anchor\n+            verified = bool(bsv_anchor.BsvTestnetAnchor().verify_anchor_v2(\n+                anchor_txid, merkle_root))\n+        except Exception:\n+            verified = False\n+    return {\n+        \"batch_id\": batch_id,\n+        \"merkle_root\": merkle_root,\n+        \"anchor_txid\": anchor_txid,\n+        \"anchor_backend\": anchor_network,\n+        \"anchored_at_utc\": anchored_at_utc,\n+        \"verified\": verified,\n+    }\n+\n+\n+@app.get(\"/api/vault/session/{session_id}/proof\")", "clean": "def _revoked_session_row(session_id: str) -> tuple[bool, str | None, str | None]:\n    \"\"\"Look up a revoked-session row read-only. Returns (revoked, revoked_at,\n    expires_at_utc); never raises.\"\"\"\n    db_path = _revoked_db_path()\n    try:\n        con = sqlite3.connect(f\"file:{db_path}?mode=ro\", uri=True, timeout=5.0)\n    except sqlite3.Error:\n        return False, None, None\n    try:\n        cur = con.execute(\n            \"SELECT revoked_at, expires_at_utc FROM revoked_sessions \"\n            \"WHERE session_id = ?\",\n            (session_id,),\n        )\n        row = cur.fetchone()\n    except sqlite3.Error:\n        return False, None, None\n    finally:\n        con.close()\n    if row is None:\n        return False, None, None\n    return True, row[0], row[1]\n\n\ndef _ledger_anchor_for_doc(doc_id: str) -> dict | None:\n    \"\"\"Latest anchor_batch row for a doc, with only safe fields. Returns None\n    when the ledger DB, table, or row is missing; never raises.\"\"\"\n    db_path = _ledger_db_path()\n    if not db_path.is_file():\n        return None\n    try:\n        con = sqlite3.connect(f\"file:{db_path}?mode=ro\", uri=True, timeout=5.0)\n    except sqlite3.Error:\n        return None\n    try:\n        cur = con.execute(\n            \"SELECT b.batch_id, b.merkle_root, b.anchor_txid, \"\n            \"b.anchored_at_utc, t.anchor_network \"\n            \"FROM ownership_tx t \"\n            \"JOIN anchor_batch b ON b.batch_id = t.batch_id \"\n            \"WHERE t.doc_id = ? \"\n            \"ORDER BY b.batch_id DESC LIMIT 1\",\n            (doc_id,),\n        )\n        row = cur.fetchone()\n    except sqlite3.Error:\n        return None\n    finally:\n        con.close()\n    if row is None:\n        return None\n    batch_id, merkle_root, anchor_txid, anchored_at_utc, anchor_network = row\n    verified = False\n    if anchor_txid:\n        try:\n            import bsv_anchor\n            verified = bool(bsv_anchor.BsvTestnetAnchor().verify_anchor_v2(\n                anchor_txid, merkle_root))\n        except Exception:\n            verified = False\n    return {\n        \"batch_id\": batch_id,\n        \"merkle_root\": merkle_root,\n        \"anchor_txid\": anchor_txid,\n        \"anchor_backend\": anchor_network,\n        \"anchored_at_utc\": anchored_at_utc,\n        \"verified\": verified,\n    }\n\n\n@app.get(\"/api/vault/session/{session_id}/proof\")", "file": "tile_gate.py", "id": "hunk-6", "note": {"whyNow": "With the lease-log evidence layer in place, the proof endpoint still needs revocation status and on-chain anchor verification. This hunk adds those two lookup functions.", "beforeProse": "The proof endpoint has access to lease-log events but still lacks the ability to check whether a session has been revoked or to retrieve the on-chain anchor proof for a document.", "afterProse": "Two new functions are added: _revoked_session_row() opens the revoked-sessions database in read-only mode and returns whether the session was revoked along with timestamps; _ledger_anchor_for_doc() joins ownership_tx and anchor_batch to find the latest anchor batch for a document, optionally verifying the on-chain proof via bsv_anchor. Both functions are fully defensive, returning safe defaults on any failure."}}, {"hunkHeader": "@@ -873,6 +873,152 @@ async def close(request: Request): (part 3/3)", "diff": "+async def session_proof(session_id: str, request: Request):\n+    \"\"\"Read-only session proof. Deliberately succeeds even for revoked\n+    sessions so the recipient popup can live-display revoked=true.\"\"\"\n+    token = _bearer(request)\n+    if token is None:\n+        return JSONResponse({\"error\": \"missing or invalid lease\"}, status_code=401)\n+    payload = _decode_token(token)\n+    if payload is None:\n+        return JSONResponse({\"error\": \"missing or invalid lease\"}, status_code=401)\n+    if payload.get(\"sid\") != session_id:\n+        return JSONResponse({\"error\": \"session mismatch\"}, status_code=403)\n+\n+    doc_id = payload.get(\"doc\") or payload.get(\"doc_id\") or \"\"\n+    revoked, revoked_at, expires_at_utc = _revoked_session_row(session_id)\n+    counts, events = _session_proof_rows(session_id)\n+    anchor = _ledger_anchor_for_doc(doc_id) if doc_id else None\n+    return {\n+        \"session_id\": session_id,\n+        \"doc_id\": doc_id,\n+        \"revoked\": revoked,\n+        \"revoked_at\": revoked_at,\n+        \"expires_at_utc\": expires_at_utc,\n+        \"counts\": counts,\n+        \"events\": events,\n+        \"anchor\": anchor,\n+    }\n+\n+\n @app.get(\"/api/vault/tile/{doc_id}/{page_idx}\")\n async def tile(doc_id: str, page_idx: int, request: Request,\n                row: int = 0, col: int = 0):", "clean": "async def session_proof(session_id: str, request: Request):\n    \"\"\"Read-only session proof. Deliberately succeeds even for revoked\n    sessions so the recipient popup can live-display revoked=true.\"\"\"\n    token = _bearer(request)\n    if token is None:\n        return JSONResponse({\"error\": \"missing or invalid lease\"}, status_code=401)\n    payload = _decode_token(token)\n    if payload is None:\n        return JSONResponse({\"error\": \"missing or invalid lease\"}, status_code=401)\n    if payload.get(\"sid\") != session_id:\n        return JSONResponse({\"error\": \"session mismatch\"}, status_code=403)\n\n    doc_id = payload.get(\"doc\") or payload.get(\"doc_id\") or \"\"\n    revoked, revoked_at, expires_at_utc = _revoked_session_row(session_id)\n    counts, events = _session_proof_rows(session_id)\n    anchor = _ledger_anchor_for_doc(doc_id) if doc_id else None\n    return {\n        \"session_id\": session_id,\n        \"doc_id\": doc_id,\n        \"revoked\": revoked,\n        \"revoked_at\": revoked_at,\n        \"expires_at_utc\": expires_at_utc,\n        \"counts\": counts,\n        \"events\": events,\n        \"anchor\": anchor,\n    }\n\n\n@app.get(\"/api/vault/tile/{doc_id}/{page_idx}\")\nasync def tile(doc_id: str, page_idx: int, request: Request,\n               row: int = 0, col: int = 0):", "file": "tile_gate.py", "id": "hunk-7", "note": {"whyNow": "All three data-access layers are now available. This final hunk wires them together into the FastAPI route handler that clients actually call.", "beforeProse": "The helper functions exist but there is no HTTP endpoint exposing session proof data to clients.", "afterProse": "The session_proof route handler is added at /api/vault/session/{session_id}/proof. It validates the bearer token, checks that the token's session ID matches the URL parameter, then composes revoked status, lease-log counts and events, and the on-chain anchor into a single JSON response. The endpoint deliberately succeeds even for revoked sessions so the client can display revocation status in real time."}}], "briefing": "These three hunks together build the session-proof subsystem for tile_gate.py — a read-only diagnostic endpoint that lets a client inspect the full lease lifecycle of a session: its event counts, recent tile-access events, revocation status, and the on-chain anchor proof for the associated document.\n\nThe implementation follows a careful layering pattern. Hunk 5 lays the groundwork with three utility functions: a ledger database path resolver, a tile-reference parser that safely decomposes the 'p<page>:r<row>c<col>' format into integer fields, and a session-proof-rows gatherer that queries the lease_log table for aggregate counts and the ten most recent events. Each function is defensive — the parser returns None fields on malformed input, and the proof-rows function creates the table if it doesn't exist yet.\n\nHunk 6 continues with two more lookup helpers. The revoked-session checker opens the revoked-sessions database in read-only mode and returns a three-tuple indicating whether the session was revoked, when, and when it expires. The ledger-anchor function performs a join across ownership_tx and anchor_batch tables to find the latest anchor for a document, then optionally verifies the on-chain proof via bsv_anchor. Both functions swallow all exceptions and return safe defaults, ensuring the proof endpoint never fails due to missing infrastructure.\n\nHunk 7 ties everything together with the actual FastAPI route handler. It validates the bearer token, checks session identity, then composes the three helper results into a single JSON response. The deliberate design choice here is that the endpoint succeeds even for revoked sessions — the client needs to see revoked=true in real time rather than getting a 403.", "srQuizzes": [{"id": "vault-live-proof-drawer-02_f2_b1-q1", "afterStepId": "hunk-5", "spiralFrom": "", "q": "Why does _parse_tile_ref return a dict with None values on failure rather than raising an exception?", "options": ["Because the caller needs a consistent shape to merge into the event dict via safe.update(), and None fields are harmless in JSON output", "Because SQLite requires NULL columns and the dict mirrors the table schema", "Because the function is async and exceptions would break the event loop", "Because the tile_ref format is defined by a third-party library that may change"], "answer": 0, "explain": "The parsed fields are merged into the event dict with safe.update(). Returning None values keeps the shape consistent so the caller never needs a try/except around the merge, and JSON serializes None as null without issue.", "ref": "hunk-5"}, {"id": "vault-live-proof-drawer-02_f2_b1-q2", "afterStepId": "hunk-6", "spiralFrom": "", "q": "Why does _ledger_anchor_for_doc open the database with 'file:{db_path}?mode=ro' and uri=True?", "options": ["Because SQLite requires WAL mode for concurrent reads", "Because read-only mode prevents accidental writes and the function is purely diagnostic", "Because the database is actually a remote network resource", "Because FastAPI requires URI-based connections for dependency injection"], "answer": 1, "explain": "Opening in read-only mode (mode=ro) ensures the diagnostic lookup can never mutate the database, which is appropriate for a proof endpoint that only inspects state. The uri=True flag is required for SQLite to interpret the query-string syntax.", "ref": "hunk-6"}, {"id": "vault-live-proof-drawer-02_f2_b1-q3", "afterStepId": "hunk-7", "spiralFrom": "", "q": "The session_proof endpoint deliberately succeeds for revoked sessions. What design problem does this solve?", "options": ["It avoids a database migration to remove revoked entries", "It lets the client popup live-display revoked=true without needing a separate status-check endpoint", "It prevents SQLite from locking the revoked_sessions table", "It allows the endpoint to be cached by a CDN"], "answer": 1, "explain": "If the endpoint returned 403 for revoked sessions, the client would lose access to the proof data it needs to render the revocation status. By succeeding regardless, the client gets a single response containing both the proof details and the revoked flag.", "ref": "hunk-7"}]}, {"file": "tile_viewer.html", "hunks": [{"hunkHeader": "@@ -30,6 +30,23 @@", "diff": "@@ -30,6 +30,23 @@\n   #uploadStatus.err { color:#f87171; }\n   #myDocsList { display:flex; gap:.5rem; flex-wrap:wrap; }\n   #myDocsList button { font-size:.8rem; }\n+  #proofDrawer { display:none; position:fixed; top:0; right:0; width:28rem; max-width:90vw; height:100vh; overflow:auto; background:#1a1a1a; border-left:1px solid #444; padding:1rem; box-sizing:border-box; z-index:20; }\n+  #proofDrawer.open { display:block; }\n+  #proofDrawer h2 { margin-top:0; font-size:1rem; color:#38bdf8; }\n+  #proofDrawer .closeRow { text-align:right; margin-bottom:.5rem; }\n+  #proofDrawer .card { border:1px solid #444; background:#111; padding:.5rem; margin:.5rem 0; }\n+  #proofDrawer .card h3 { margin:.1rem 0 .4rem; font-size:.85rem; color:#8f8; }\n+  #proofDrawer .kv { font-size:.8rem; margin:.2rem 0; word-break:break-all; }\n+  #proofDrawer .kv .lbl { color:#888; }\n+  #proofDrawer .badge { display:inline-block; border-radius:4px; padding:.15rem .4rem; font-size:.75rem; border:1px solid #8f8; color:#8f8; }\n+  #proofDrawer .badge.revoked { border-color:#f87171; color:#f87171; }\n+  #proofDrawer .badge.fail { border-color:#f87171; color:#f87171; }\n+  #proofDrawer .badge.pass { border-color:#8f8; color:#8f8; }\n+  #proofDrawer .copyBtn { font-size:.7rem; padding:.1rem .3rem; margin-left:.3rem; }\n+  #proofDrawer .events { font-size:.75rem; }\n+  #proofDrawer .events div { border-bottom:1px dotted #333; padding:.2rem 0; }\n+  #proofStatus { color:#8f8; font-size:.8rem; }\n+  #proofStatus.err { color:#f87171; }\n \u003c/style>\n \u003c/head>\n <body>", "clean": "  #uploadStatus.err { color:#f87171; }\n  #myDocsList { display:flex; gap:.5rem; flex-wrap:wrap; }\n  #myDocsList button { font-size:.8rem; }\n  #proofDrawer { display:none; position:fixed; top:0; right:0; width:28rem; max-width:90vw; height:100vh; overflow:auto; background:#1a1a1a; border-left:1px solid #444; padding:1rem; box-sizing:border-box; z-index:20; }\n  #proofDrawer.open { display:block; }\n  #proofDrawer h2 { margin-top:0; font-size:1rem; color:#38bdf8; }\n  #proofDrawer .closeRow { text-align:right; margin-bottom:.5rem; }\n  #proofDrawer .card { border:1px solid #444; background:#111; padding:.5rem; margin:.5rem 0; }\n  #proofDrawer .card h3 { margin:.1rem 0 .4rem; font-size:.85rem; color:#8f8; }\n  #proofDrawer .kv { font-size:.8rem; margin:.2rem 0; word-break:break-all; }\n  #proofDrawer .kv .lbl { color:#888; }\n  #proofDrawer .badge { display:inline-block; border-radius:4px; padding:.15rem .4rem; font-size:.75rem; border:1px solid #8f8; color:#8f8; }\n  #proofDrawer .badge.revoked { border-color:#f87171; color:#f87171; }\n  #proofDrawer .badge.fail { border-color:#f87171; color:#f87171; }\n  #proofDrawer .badge.pass { border-color:#8f8; color:#8f8; }\n  #proofDrawer .copyBtn { font-size:.7rem; padding:.1rem .3rem; margin-left:.3rem; }\n  #proofDrawer .events { font-size:.75rem; }\n  #proofDrawer .events div { border-bottom:1px dotted #333; padding:.2rem 0; }\n  #proofStatus { color:#8f8; font-size:.8rem; }\n  #proofStatus.err { color:#f87171; }\n\u003c/style>\n\u003c/head>\n<body>", "file": "tile_viewer.html", "id": "hunk-8", "note": {"whyNow": "Before any proof drawer markup or logic can render meaningfully, the CSS must exist. This hunk establishes the complete visual vocabulary for the drawer — its positioning, card layout, badge states, and event timeline styling.", "beforeProse": "The stylesheet ends after the `#myDocsList` rules. There is no styling for a proof drawer or any side-panel component.", "afterProse": "A comprehensive block of CSS rules is added for `#proofDrawer` and its child selectors. The drawer is a fixed-position panel on the right edge, hidden by default (`display:none`) and revealed via the `.open` class. Cards use a dark border on a near-black background. Badges carry semantic color classes: `.pass` and `.revoked` for status indication. The `.kv` rows use `word-break:break-all` to handle long hash strings gracefully."}}, {"hunkHeader": "@@ -63,6 +80,7 @@", "diff": "@@ -63,6 +80,7 @@\n   <span id=\"leaseBadge\" title=\"Viewer is locked to the lease token in the URL — read-only\">Read-only lease link\u003c/span>\n   <button id=\"openBtn\">Open Document\u003c/button>\n   <button id=\"closeBtn\">Close / Release Lease\u003c/button>\n+  <button id=\"proofBtn\" title=\"Live session proof: lease, tiles, revocation, BSV anchor\">Live Proof\u003c/button>\n   <button id=\"prevPageBtn\" disabled>Prev\u003c/button>\n   <button id=\"nextPageBtn\" disabled>Next\u003c/button>\n   <span id=\"pageIndicator\">Page 0 of 0\u003c/span>", "clean": "  <span id=\"leaseBadge\" title=\"Viewer is locked to the lease token in the URL — read-only\">Read-only lease link\u003c/span>\n  <button id=\"openBtn\">Open Document\u003c/button>\n  <button id=\"closeBtn\">Close / Release Lease\u003c/button>\n  <button id=\"proofBtn\" title=\"Live session proof: lease, tiles, revocation, BSV anchor\">Live Proof\u003c/button>\n  <button id=\"prevPageBtn\" disabled>Prev\u003c/button>\n  <button id=\"nextPageBtn\" disabled>Next\u003c/button>\n  <span id=\"pageIndicator\">Page 0 of 0\u003c/span>", "file": "tile_viewer.html", "id": "hunk-9", "note": {"whyNow": "The toolbar needs a visible trigger so users can open the proof drawer. Without this button, the drawer markup and styles would be unreachable.", "beforeProse": "The toolbar contains buttons for opening a document, closing/releasing a lease, and page navigation. There is no way to access proof or session diagnostics.", "afterProse": "A new `<button id=\"proofBtn\">` is inserted between the close button and the page navigation controls. Its title attribute describes the drawer's contents: lease, tiles, revocation, and BSV anchor."}}, {"hunkHeader": "@@ -88,6 +106,28 @@", "diff": "@@ -88,6 +106,28 @@\n \u003c/details>\n <div id=\"grid\">\u003c/div>\n \n+<aside id=\"proofDrawer\" aria-label=\"Live Proof\">\n+  <div class=\"closeRow\"><button id=\"proofCloseBtn\">Close\u003c/button>\u003c/div>\n+  <h2>Live Proof\u003c/h2>\n+  <div id=\"proofStatus\">idle\u003c/div>\n+  <div class=\"card\">\n+    <h3>Lease / Revocation\u003c/h3>\n+    <div class=\"kv\" id=\"proofRevocation\">—\u003c/div>\n+  \u003c/div>\n+  <div class=\"card\">\n+    <h3>Event Counts\u003c/h3>\n+    <div class=\"kv\" id=\"proofCounts\">—\u003c/div>\n+  \u003c/div>\n+  <div class=\"card\">\n+    <h3>BSV Anchor\u003c/h3>\n+    <div id=\"proofAnchor\">—\u003c/div>\n+  \u003c/div>\n+  <div class=\"card\">\n+    <h3>Recent Events\u003c/h3>\n+    <div class=\"events\" id=\"proofEvents\">—\u003c/div>\n+  \u003c/div>\n+\u003c/aside>\n+\n <script>\n \"use strict\";\n ", "clean": "\u003c/details>\n<div id=\"grid\">\u003c/div>\n\n<aside id=\"proofDrawer\" aria-label=\"Live Proof\">\n  <div class=\"closeRow\"><button id=\"proofCloseBtn\">Close\u003c/button>\u003c/div>\n  <h2>Live Proof\u003c/h2>\n  <div id=\"proofStatus\">idle\u003c/div>\n  <div class=\"card\">\n    <h3>Lease / Revocation\u003c/h3>\n    <div class=\"kv\" id=\"proofRevocation\">—\u003c/div>\n  \u003c/div>\n  <div class=\"card\">\n    <h3>Event Counts\u003c/h3>\n    <div class=\"kv\" id=\"proofCounts\">—\u003c/div>\n  \u003c/div>\n  <div class=\"card\">\n    <h3>BSV Anchor\u003c/h3>\n    <div id=\"proofAnchor\">—\u003c/div>\n  \u003c/div>\n  <div class=\"card\">\n    <h3>Recent Events\u003c/h3>\n    <div class=\"events\" id=\"proofEvents\">—\u003c/div>\n  \u003c/div>\n\u003c/aside>\n\n<script>\n\"use strict\";\n", "file": "tile_viewer.html", "id": "hunk-10", "note": {"whyNow": "With styles and a trigger button in place, the drawer's HTML structure must be inserted into the DOM so the feature has a container to populate.", "beforeProse": "After the grid container, the page transitions directly to the `<script>` block. There is no proof drawer element in the markup.", "afterProse": "An `<aside id=\"proofDrawer\">` element is added with `aria-label=\"Live Proof\"`. It contains a close button row, a heading, a status indicator (`#proofStatus`), and four card sections: Lease/Revocation, Event Counts, BSV Anchor, and Recent Events. Each card body is initialized with an em-dash placeholder."}}, {"hunkHeader": "@@ -120,6 +160,44 @@ function parseLeaseLinkToken() {", "diff": "@@ -120,6 +160,44 @@ function parseLeaseLinkToken() {\n   }\n }\n \n+// Fragment token bootstrap: accept #token=<jwt> (or #lease=<jwt>, possibly\n+// alongside other hash params like #foo=1&token=<jwt>) and scrub the hash via\n+// history.replaceState(null, \"\", pathname + search) so the bearer token never\n+// lingers in the address bar (copy/paste) or server access logs. The token is\n+// held only in the in-memory leaseLinkToken state — never in storage, DOM, or\n+// the Live Proof drawer.\n+function consumeFragmentToken() {\n+  try {\n+    const hash = window.location.hash.replace(/^#/, \"\");\n+    if (!hash) return null;\n+    const hp = new URLSearchParams(hash);\n+    const t = (hp.get(\"token\") || hp.get(\"lease\") || \"\").trim();\n+    if (t) {\n+      // Keep pathname + search; drop the hash entirely.\n+      history.replaceState(null, \"\", window.location.pathname + window.location.search);\n+    }\n+    return t || null;\n+  } catch (e) {\n+    return null;\n+  }\n+}\n+\n+// postMessage bootstrap: a parent frame may hand us the lease token directly,\n+// keeping it out of the URL (and therefore out of access logs) altogether.\n+function installPostMessageBootstrap() {\n+  window.addEventListener(\"message\", (ev) => {\n+    if (ev.origin && ev.origin !== window.location.origin) return;\n+    const d = ev.data;\n+    if (!d || typeof d !== \"object\") return;\n+    const t = typeof d.token === \"string\" ? d.token.trim()\n+      : typeof d.lease === \"string\" ? d.lease.trim() : \"\";\n+    if (!t) return;\n+    leaseLinkToken = t;\n+    applyReadOnlyMode();\n+    openDoc();\n+  });\n+}\n+\n // Read-only viewer mode: show badge, hide/disable keypair, upload, transfer, freeze.\n function applyReadOnlyMode() {\n   document.getElementById(\"leaseBadge\").style.display = \"inline-block\";", "clean": "  }\n}\n\n// Fragment token bootstrap: accept #token=<jwt> (or #lease=<jwt>, possibly\n// alongside other hash params like #foo=1&token=<jwt>) and scrub the hash via\n// history.replaceState(null, \"\", pathname + search) so the bearer token never\n// lingers in the address bar (copy/paste) or server access logs. The token is\n// held only in the in-memory leaseLinkToken state — never in storage, DOM, or\n// the Live Proof drawer.\nfunction consumeFragmentToken() {\n  try {\n    const hash = window.location.hash.replace(/^#/, \"\");\n    if (!hash) return null;\n    const hp = new URLSearchParams(hash);\n    const t = (hp.get(\"token\") || hp.get(\"lease\") || \"\").trim();\n    if (t) {\n      // Keep pathname + search; drop the hash entirely.\n      history.replaceState(null, \"\", window.location.pathname + window.location.search);\n    }\n    return t || null;\n  } catch (e) {\n    return null;\n  }\n}\n\n// postMessage bootstrap: a parent frame may hand us the lease token directly,\n// keeping it out of the URL (and therefore out of access logs) altogether.\nfunction installPostMessageBootstrap() {\n  window.addEventListener(\"message\", (ev) => {\n    if (ev.origin && ev.origin !== window.location.origin) return;\n    const d = ev.data;\n    if (!d || typeof d !== \"object\") return;\n    const t = typeof d.token === \"string\" ? d.token.trim()\n      : typeof d.lease === \"string\" ? d.lease.trim() : \"\";\n    if (!t) return;\n    leaseLinkToken = t;\n    applyReadOnlyMode();\n    openDoc();\n  });\n}\n\n// Read-only viewer mode: show badge, hide/disable keypair, upload, transfer, freeze.\nfunction applyReadOnlyMode() {\n  document.getElementById(\"leaseBadge\").style.display = \"inline-block\";", "file": "tile_viewer.html", "id": "hunk-11", "note": {"whyNow": "The proof drawer needs a way to receive its bearer token securely. Two bootstrap mechanisms are added so the token never appears in the address bar or server logs.", "beforeProse": "The script block begins with `parseLeaseLinkToken()` which reads the token from the URL query string. There is no fragment-based or postMessage-based token delivery.", "afterProse": "Two new functions are added. `consumeFragmentToken()` parses `window.location.hash` for a `token` or `lease` parameter, then calls `history.replaceState` to strip the hash from the URL. `installPostMessageBootstrap()` registers a `message` event listener that accepts a same-origin postMessage payload containing a token or lease string, assigns it to `leaseLinkToken`, and triggers read-only mode and document opening."}}, {"hunkHeader": "@@ -702,8 +780,153 @@ document.getElementById(\"closeBtn\").addEventListener(\"click\", async () => { (part 1/2)", "diff": "@@ -702,8 +780,153 @@ document.getElementById(\"closeBtn\").addEventListener(\"click\", async () => {\n   setStatus(\"lease closed\");\n });\n \n+// ---------------------------------------------------------------------------\n+// Live Proof drawer — polls GET /api/vault/session/{sid}/proof while open\n+// ---------------------------------------------------------------------------\n+\n+let proofTimer = null;\n+\n+function setProofStatus(msg, isErr) {\n+  const el = document.getElementById(\"proofStatus\");\n+  el.textContent = msg;\n+  el.classList.toggle(\"err\", !!isErr);\n+}\n+\n+// Extract the session id from a lease JWT payload (client-side decode only;\n+// the server re-verifies the signature). Never exposes the raw token.\n+function sidFromToken(token) {\n+  try {\n+    const part = token.split(\".\")[1];\n+    const json = JSON.parse(atob(part.replace(/-/g, \"+\").replace(/_/g, \"/\")));\n+    return typeof json.sid === \"string\" && json.sid ? json.sid : null;\n+  } catch (e) {\n+    return null;\n+  }\n+}\n+\n+function proofCopyBtn(value) {\n+  const b = document.createElement(\"button\");\n+  b.className = \"copyBtn\";\n+  b.textContent = \"copy\";\n+  b.addEventListener(\"click\", () => {\n+    navigator.clipboard.writeText(value).catch(() => {});\n+  });\n+  return b;\n+}\n+\n+function proofKv(label, value, copyable) {\n+  const div = document.createElement(\"div\");\n+  div.className = \"kv\";\n+  const lbl = document.createElement(\"span\");\n+  lbl.className = \"lbl\";\n+  lbl.textContent = label + \": \";\n+  div.appendChild(lbl);\n+  div.appendChild(document.createTextNode(value == null ? \"—\" : String(value)));\n+  if (copyable && value) div.appendChild(proofCopyBtn(String(value)));\n+  return div;\n+}\n+\n+function renderProof(j) {\n+  const revEl = document.getElementById(\"proofRevocation\");\n+  revEl.innerHTML = \"\";\n+  const badge = document.createElement(\"span\");\n+  badge.className = \"badge\" + (j.revoked ? \" revoked\" : \"\");\n+  badge.textContent = j.revoked ? \"REVOKED\" : \"ACTIVE\";\n+  revEl.appendChild(badge);\n+  if (j.revoked_at) revEl.appendChild(proofKv(\"revoked_at\", j.revoked_at, false));\n+  if (j.expires_at_utc) revEl.appendChild(proofKv(\"expires_at_utc\", j.expires_at_utc, false));\n+\n+  const countsEl = document.getElementById(\"proofCounts\");\n+  countsEl.innerHTML = \"\";\n+  const counts = j.counts || {};\n+  for (const k of [\"LEASE_ISSUED\", \"TILE_SERVED\", \"LEASE_CLOSED\"]) {\n+    countsEl.appendChild(proofKv(k, counts[k] != null ? counts[k] : 0, false));\n+  }\n+\n+  const anchorEl = document.getElementById(\"proofAnchor\");\n+  anchorEl.innerHTML = \"\";\n+  const a = j.anchor;\n+  if (!a) {\n+    anchorEl.appendChild(proofKv(\"anchor\", \"—\", false));\n+  } else {\n+    anchorEl.appendChild(proofKv(\"batch_id\", a.batch_id, false));\n+    anchorEl.appendChild(proofKv(\"merkle_root\", a.merkle_root, true));\n+    anchorEl.appendChild(proofKv(\"anchor_backend\", a.anchor_backend, false));\n+    const vb = document.createElement(\"span\");\n+    vb.className = \"badge \" + (a.verified ? \"pass\" : \"fail\");\n+    vb.textContent = a.verified ? \"verified\" : \"unverified\";\n+    anchorEl.appendChild(vb);\n+    if (a.anchor_txid) {\n+      anchorEl.appendChild(proofKv(\"anchor_txid\", a.anchor_txid, true));\n+    }\n+  }\n+\n+  const eventsEl = document.getElementById(\"proofEvents\");\n+  eventsEl.innerHTML = \"\";\n+  const events = j.events || [];\n+  if (!events.length) {\n+    eventsEl.appendChild(document.createTextNode(\"—\"));\n+  }\n+  for (const ev of events) {\n+    const line = document.createElement(\"div\");\n+    const bits = [ev.event, ev.ts_utc];\n+    if (ev.page != null) bits.push(\"p\" + ev.page + \" r\" + ev.row + \"c\" + ev.col);\n+    line.textContent = bits.filter(Boolean).join(\" · \");\n+    eventsEl.appendChild(line);\n+  }\n+}\n+\n+function stopProofPolling() {\n+  if (proofTimer) { clearInterval(proofTimer); proofTimer = null; }\n+}\n+\n+async function pollProof() {\n+  const sid = sessionId && sessionId !== \"lease-link\"\n+    ? sessionId\n+    : (leaseToken ? sidFromToken(leaseToken) : null);\n+  if (!sid) {\n+    setProofStatus(\"no active session — open a document first\", true);", "clean": "  setStatus(\"lease closed\");\n});\n\n// ---------------------------------------------------------------------------\n// Live Proof drawer — polls GET /api/vault/session/{sid}/proof while open\n// ---------------------------------------------------------------------------\n\nlet proofTimer = null;\n\nfunction setProofStatus(msg, isErr) {\n  const el = document.getElementById(\"proofStatus\");\n  el.textContent = msg;\n  el.classList.toggle(\"err\", !!isErr);\n}\n\n// Extract the session id from a lease JWT payload (client-side decode only;\n// the server re-verifies the signature). Never exposes the raw token.\nfunction sidFromToken(token) {\n  try {\n    const part = token.split(\".\")[1];\n    const json = JSON.parse(atob(part.replace(/-/g, \"+\").replace(/_/g, \"/\")));\n    return typeof json.sid === \"string\" && json.sid ? json.sid : null;\n  } catch (e) {\n    return null;\n  }\n}\n\nfunction proofCopyBtn(value) {\n  const b = document.createElement(\"button\");\n  b.className = \"copyBtn\";\n  b.textContent = \"copy\";\n  b.addEventListener(\"click\", () => {\n    navigator.clipboard.writeText(value).catch(() => {});\n  });\n  return b;\n}\n\nfunction proofKv(label, value, copyable) {\n  const div = document.createElement(\"div\");\n  div.className = \"kv\";\n  const lbl = document.createElement(\"span\");\n  lbl.className = \"lbl\";\n  lbl.textContent = label + \": \";\n  div.appendChild(lbl);\n  div.appendChild(document.createTextNode(value == null ? \"—\" : String(value)));\n  if (copyable && value) div.appendChild(proofCopyBtn(String(value)));\n  return div;\n}\n\nfunction renderProof(j) {\n  const revEl = document.getElementById(\"proofRevocation\");\n  revEl.innerHTML = \"\";\n  const badge = document.createElement(\"span\");\n  badge.className = \"badge\" + (j.revoked ? \" revoked\" : \"\");\n  badge.textContent = j.revoked ? \"REVOKED\" : \"ACTIVE\";\n  revEl.appendChild(badge);\n  if (j.revoked_at) revEl.appendChild(proofKv(\"revoked_at\", j.revoked_at, false));\n  if (j.expires_at_utc) revEl.appendChild(proofKv(\"expires_at_utc\", j.expires_at_utc, false));\n\n  const countsEl = document.getElementById(\"proofCounts\");\n  countsEl.innerHTML = \"\";\n  const counts = j.counts || {};\n  for (const k of [\"LEASE_ISSUED\", \"TILE_SERVED\", \"LEASE_CLOSED\"]) {\n    countsEl.appendChild(proofKv(k, counts[k] != null ? counts[k] : 0, false));\n  }\n\n  const anchorEl = document.getElementById(\"proofAnchor\");\n  anchorEl.innerHTML = \"\";\n  const a = j.anchor;\n  if (!a) {\n    anchorEl.appendChild(proofKv(\"anchor\", \"—\", false));\n  } else {\n    anchorEl.appendChild(proofKv(\"batch_id\", a.batch_id, false));\n    anchorEl.appendChild(proofKv(\"merkle_root\", a.merkle_root, true));\n    anchorEl.appendChild(proofKv(\"anchor_backend\", a.anchor_backend, false));\n    const vb = document.createElement(\"span\");\n    vb.className = \"badge \" + (a.verified ? \"pass\" : \"fail\");\n    vb.textContent = a.verified ? \"verified\" : \"unverified\";\n    anchorEl.appendChild(vb);\n    if (a.anchor_txid) {\n      anchorEl.appendChild(proofKv(\"anchor_txid\", a.anchor_txid, true));\n    }\n  }\n\n  const eventsEl = document.getElementById(\"proofEvents\");\n  eventsEl.innerHTML = \"\";\n  const events = j.events || [];\n  if (!events.length) {\n    eventsEl.appendChild(document.createTextNode(\"—\"));\n  }\n  for (const ev of events) {\n    const line = document.createElement(\"div\");\n    const bits = [ev.event, ev.ts_utc];\n    if (ev.page != null) bits.push(\"p\" + ev.page + \" r\" + ev.row + \"c\" + ev.col);\n    line.textContent = bits.filter(Boolean).join(\" · \");\n    eventsEl.appendChild(line);\n  }\n}\n\nfunction stopProofPolling() {\n  if (proofTimer) { clearInterval(proofTimer); proofTimer = null; }\n}\n\nasync function pollProof() {\n  const sid = sessionId && sessionId !== \"lease-link\"\n    ? sessionId\n    : (leaseToken ? sidFromToken(leaseToken) : null);\n  if (!sid) {\n    setProofStatus(\"no active session — open a document first\", true);", "file": "tile_viewer.html", "id": "hunk-12", "note": {"whyNow": "The proof drawer needs its rendering infrastructure before any polling logic can display data. This hunk lays down the helper functions that build the UI.", "beforeProse": "At this point the file ends after the close-button handler. There is no proof-related code yet.", "afterProse": "A block of utility functions is inserted: `setProofStatus` toggles a status message with optional error styling; `sidFromToken` extracts a session ID from a JWT payload by base64-decoding the middle segment; `proofCopyBtn` creates a small copy-to-clipboard button; `proofKv` builds a key-value display row with an optional copy affordance; and `renderProof` populates the revocation badge and event-count rows from a JSON proof object. The rendering logic is purely DOM manipulation—no network calls happen here."}}, {"hunkHeader": "@@ -702,8 +780,153 @@ document.getElementById(\"closeBtn\").addEventListener(\"click\", async () => { (part 2/2)", "diff": "+    return;\n+  }\n+  try {\n+    const r = await fetch(\"/api/vault/session/\" + encodeURIComponent(sid) + \"/proof\", {\n+      headers: leaseToken ? { \"Authorization\": \"Bearer \" + leaseToken } : {}\n+    });\n+    const j = await r.json().catch(() => ({}));\n+    if (r.status === 401 || r.status === 403) {\n+      setProofStatus(j.error || (\"HTTP \" + r.status), true);\n+      return;\n+    }\n+    if (!r.ok) { setProofStatus(\"proof failed: HTTP \" + r.status, true); return; }\n+    renderProof(j);\n+    setProofStatus(\"live — polling every 3s\");\n+  } catch (e) {\n+    setProofStatus(\"proof unreachable: \" + (e.message || e), true);\n+  }\n+}\n+\n+function openProofDrawer() {\n+  document.getElementById(\"proofDrawer\").classList.add(\"open\");\n+  pollProof();\n+  stopProofPolling();\n+  proofTimer = setInterval(pollProof, 3000);\n+}\n+\n+function closeProofDrawer() {\n+  stopProofPolling();\n+  document.getElementById(\"proofDrawer\").classList.remove(\"open\");\n+}\n+\n+document.getElementById(\"proofBtn\").addEventListener(\"click\", openProofDrawer);\n+document.getElementById(\"proofCloseBtn\").addEventListener(\"click\", closeProofDrawer);\n+window.addEventListener(\"beforeunload\", stopProofPolling);\n+\n // Boot: read-only lease-link mode if ?lease=/#lease= is present.\n+// Token resolution order: ?lease= query param, then #token=/#lease= fragment\n+// (scrubbed from the URL immediately), then postMessage from a parent frame.\n+// The token never touches storage, DOM text/attributes, or the proof drawer.\n leaseLinkToken = parseLeaseLinkToken();\n+if (!leaseLinkToken) leaseLinkToken = consumeFragmentToken();\n if (leaseLinkToken) {\n   applyReadOnlyMode();\n   const q = new URLSearchParams(window.location.search);", "clean": "    return;\n  }\n  try {\n    const r = await fetch(\"/api/vault/session/\" + encodeURIComponent(sid) + \"/proof\", {\n      headers: leaseToken ? { \"Authorization\": \"Bearer \" + leaseToken } : {}\n    });\n    const j = await r.json().catch(() => ({}));\n    if (r.status === 401 || r.status === 403) {\n      setProofStatus(j.error || (\"HTTP \" + r.status), true);\n      return;\n    }\n    if (!r.ok) { setProofStatus(\"proof failed: HTTP \" + r.status, true); return; }\n    renderProof(j);\n    setProofStatus(\"live — polling every 3s\");\n  } catch (e) {\n    setProofStatus(\"proof unreachable: \" + (e.message || e), true);\n  }\n}\n\nfunction openProofDrawer() {\n  document.getElementById(\"proofDrawer\").classList.add(\"open\");\n  pollProof();\n  stopProofPolling();\n  proofTimer = setInterval(pollProof, 3000);\n}\n\nfunction closeProofDrawer() {\n  stopProofPolling();\n  document.getElementById(\"proofDrawer\").classList.remove(\"open\");\n}\n\ndocument.getElementById(\"proofBtn\").addEventListener(\"click\", openProofDrawer);\ndocument.getElementById(\"proofCloseBtn\").addEventListener(\"click\", closeProofDrawer);\nwindow.addEventListener(\"beforeunload\", stopProofPolling);\n\n// Boot: read-only lease-link mode if ?lease=/#lease= is present.\n// Token resolution order: ?lease= query param, then #token=/#lease= fragment\n// (scrubbed from the URL immediately), then postMessage from a parent frame.\n// The token never touches storage, DOM text/attributes, or the proof drawer.\nleaseLinkToken = parseLeaseLinkToken();\nif (!leaseLinkToken) leaseLinkToken = consumeFragmentToken();\nif (leaseLinkToken) {\n  applyReadOnlyMode();\n  const q = new URLSearchParams(window.location.search);", "file": "tile_viewer.html", "id": "hunk-13", "note": {"whyNow": "With the rendering helpers in place, the actual polling and drawer open/close logic can now be wired up, along with the extended token-resolution boot sequence.", "beforeProse": "The boot section previously only handled the `?lease=` query parameter path.", "afterProse": "The `pollProof` async function fires a GET request to `/api/vault/session/{sid}/proof`, handles 401/403 errors, and on success calls `renderProof`. `openProofDrawer` adds the `.open` class and starts a 3-second polling interval; `closeProofDrawer` stops it. Event listeners are attached to the proof button and close button, and a `beforeunload` handler cleans up the timer. The boot sequence is extended: after `parseLeaseLinkToken()` fails, `consumeFragmentToken()` is tried as a fallback, and a comment documents the full token resolution order (query param → fragment → postMessage)."}}, {"hunkHeader": "@@ -715,6 +938,11 @@ if (leaseLinkToken) {", "diff": "@@ -715,6 +938,11 @@ if (leaseLinkToken) {\n     docInput.readOnly = true;\n   }\n   openDoc();\n+} else {\n+  // Clean non-fatal prompt: a lease token is required. No /proof polls fire\n+  // until a token exists (polling only starts via openProofDrawer).\n+  installPostMessageBootstrap();\n+  setStatus(\"a lease token is required — open a lease link (#token=…), or send the token via postMessage\");\n }\n \u003c/script>\n \u003c/body>", "clean": "    docInput.readOnly = true;\n  }\n  openDoc();\n} else {\n  // Clean non-fatal prompt: a lease token is required. No /proof polls fire\n  // until a token exists (polling only starts via openProofDrawer).\n  installPostMessageBootstrap();\n  setStatus(\"a lease token is required — open a lease link (#token=…), or send the token via postMessage\");\n}\n\u003c/script>\n\u003c/body>", "file": "tile_viewer.html", "id": "hunk-14", "note": {"whyNow": "The final else-branch completes the boot logic: when no token is found at all, the viewer should offer a postMessage bootstrap path and show a helpful status message.", "beforeProse": "The `if (leaseLinkToken)` block had no else branch—without a token the page simply did nothing visible.", "afterProse": "An `else` branch calls `installPostMessageBootstrap()` to listen for a token arriving from a parent frame, and sets a status message explaining that a lease token is required. A comment clarifies that no proof polling fires until a token exists and the user explicitly opens the drawer."}}], "briefing": "This set of hunks introduces a \"Live Proof\" feature to the tile viewer — a slide-out drawer that surfaces real-time session evidence: lease status, revocation state, tile event counts, BSV blockchain anchoring, and a timeline of recent events. The feature is built across four coordinated hunks: CSS styling (hunk-8), a toolbar trigger button (hunk-9), the drawer's HTML skeleton (hunk-10), and JavaScript bootstrap logic for two token-delivery mechanisms (hunk-11).\n\nHunk-8 lays down the entire visual layer for the proof drawer. It defines styles for the fixed-position side panel, its card-based layout, status badges with pass/fail/revoked color variants, key-value display rows, and an event timeline. The drawer defaults to hidden and only becomes visible when the `.open` class is toggled. The color scheme stays consistent with the viewer's dark theme — greens for success, reds for errors.\n\nHunks 9 and 10 wire the drawer into the page structure. Hunk-9 adds a \"Live Proof\" button to the toolbar, giving users a way to open the drawer. Hunk-10 inserts the `<aside>` element with its semantic structure: a close button, a status indicator, and four card sections for lease/revocation info, event counts, BSV anchor data, and recent events. Each card is a placeholder awaiting dynamic population.\n\nHunk-11 delivers two JavaScript functions that handle token delivery without exposing secrets in the URL. `consumeFragmentToken()` extracts a JWT from the URL hash fragment (supporting both `#token=` and `#lease=` parameter names), then immediately scrubs the hash from the address bar via `history.replaceState`. `installPostMessageBootstrap()` listens for `postMessage` events from a same-origin parent frame, accepting a token in the message payload. Both mechanisms keep the bearer token exclusively in the in-memory `leaseLinkToken` variable.", "srQuizzes": [{"id": "vault-live-proof-drawer-02_f3_b1-q1", "afterStepId": "hunk-8", "spiralFrom": "", "q": "What CSS mechanism controls the visibility of the proof drawer?", "options": ["The drawer uses `visibility: hidden` toggled by a `.visible` class", "The drawer uses `display:none` by default and `display:block` when the `.open` class is added", "The drawer uses `opacity: 0` with a transition to `opacity: 1`", "The drawer uses `transform: translateX(100%)` to slide in and out"], "answer": 1, "explain": "Hunk-8 sets `#proofDrawer { display:none; }` as the default and `#proofDrawer.open { display:block; }` to reveal it. No opacity, transform, or visibility properties are used for the show/hide toggle.", "ref": "hunk-8"}, {"id": "vault-live-proof-drawer-02_f3_b1-q2", "afterStepId": "hunk-11", "spiralFrom": "hunk-8", "q": "Why does `consumeFragmentToken()` call `history.replaceState` after extracting the token?", "options": ["To add a new query parameter to the URL", "To navigate to a different page", "To remove the hash fragment from the address bar so the token is not visible in copy/paste or server logs", "To store the token in localStorage for persistence"], "answer": 2, "explain": "The function replaces the current history entry with `pathname + search`, effectively dropping the hash. This ensures the bearer token never lingers in the address bar (where it could be copied) or in server access logs.", "ref": "hunk-11"}, {"id": "vault-live-proof-drawer-02_f3_b1-q3", "afterStepId": "hunk-11", "spiralFrom": "hunk-8", "q": "In `installPostMessageBootstrap()`, what check prevents tokens from being accepted cross-origin?", "options": ["It checks `ev.source === window`", "It verifies `ev.origin !== window.location.origin` and returns early if they differ", "It uses a Content Security Policy directive", "It checks the `ev.data.type` field for a specific string"], "answer": 1, "explain": "The function returns immediately if `ev.origin` is truthy and does not match `window.location.origin`. This ensures only messages from the same origin are accepted, preventing cross-origin frames from injecting tokens.", "ref": "hunk-11"}, {"id": "vault-live-proof-drawer-02_f3_b2-q1", "afterStepId": "hunk-12", "spiralFrom": "", "q": "What does `sidFromToken` extract from the JWT?", "options": ["The signature segment", "The session ID from the payload segment", "The expiration timestamp", "The full raw token string"], "answer": 1, "explain": "`sidFromToken` splits the token on '.' and base64-decodes the second part (the payload), then returns `json.sid`. It never touches the signature or exposes the raw token.", "ref": "hunk-12"}, {"id": "vault-live-proof-drawer-02_f3_b2-q2", "afterStepId": "hunk-13", "spiralFrom": "hunk-12", "q": "How often does the proof drawer poll the server while open?", "options": ["Every 1 second", "Every 5 seconds", "Every 3 seconds", "Every 10 seconds"], "answer": 2, "explain": "`openProofDrawer` sets `setInterval(pollProof, 3000)`, which means the proof endpoint is polled every 3 seconds.", "ref": "hunk-13"}, {"id": "vault-live-proof-drawer-02_f3_b2-q3", "afterStepId": "hunk-14", "spiralFrom": "hunk-13", "q": "What is the token resolution order when the page boots?", "options": ["postMessage → fragment → query param", "Fragment → query param → postMessage", "Query param → fragment → postMessage", "Query param → postMessage → fragment"], "answer": 2, "explain": "The boot sequence first tries `parseLeaseLinkToken()` (the ?lease= query param), then falls back to `consumeFragmentToken()` (#token= or #lease= in the fragment), and finally relies on `installPostMessageBootstrap()` for a token from a parent frame.", "ref": "hunk-14"}]}], "finalQuiz": [{"q": "In the smoke test runner (docs/smoke-tests.html), what mechanism is used to persist which test checkboxes have been verified across page reloads?", "options": ["IndexedDB with a versioned schema", "A JavaScript cookie (document.cookie) with a 30-day expiry", "localStorage with the key 'ccpro_smoke_checks_v1'", "A service worker cache entry"], "answer": 2, "explain": "The smoke runner uses localStorage with the key 'ccpro_smoke_checks_v1' to persist checkbox state. The code reads it via JSON.parse(localStorage.getItem(stateKey) || '{}') and writes back with localStorage.setItem(stateKey, JSON.stringify(checked)).", "ref": "hunk-4"}, {"q": "In tile_gate.py, why does the session_proof route handler deliberately succeed (return 200) even for revoked sessions rather than returning a 403?", "options": ["Because revoked sessions still have valid on-chain anchors", "Because the recipient popup needs to live-display revoked=true in the proof drawer", "Because the revocation check is asynchronous and may not complete in time", "Because the route is designed to be idempotent for caching purposes"], "answer": 1, "explain": "The docstring on the session_proof route handler explicitly states: 'Deliberately succeeds even for revoked sessions so the recipient popup can live-display revoked=true.' The proof endpoint returns the revoked status as data in the response body rather than gating access with an HTTP error.", "ref": "hunk-7"}, {"q": "What is the token resolution order implemented in tile_viewer.html for the Live Proof drawer's bearer token?", "options": ["localStorage → sessionStorage → URL fragment", "URL query param (?lease=) → URL fragment (#token=/#lease=) → postMessage from parent frame", "postMessage → URL fragment → URL query param", "Cookie → URL query param → URL fragment"], "answer": 1, "explain": "The boot logic comment states: 'Token resolution order: ?lease= query param, then #token=/#lease= fragment (scrubbed from the URL immediately), then postMessage from a parent frame.' The fragment token is consumed and scrubbed via history.replaceState, and if no token is found, installPostMessageBootstrap() is called as the final fallback.", "ref": "hunk-11, hunk-13, hunk-14"}, {"q": "In the _session_proof_rows function in tile_gate.py, what is the maximum number of individual lease-log events returned, and what fields are included in each?", "options": ["Unlimited events; all columns from lease_log", "Last 10 events; only event, ts_utc, page, row, col", "Last 25 events; event, ts_utc, tile_ref (raw string)", "Last 10 events; event, ts_utc, tile_ref (raw string)"], "answer": 1, "explain": "The SQL query uses 'ORDER BY id DESC LIMIT 10' to cap results at 10 events. Each event dict is built with only safe fields: event, ts_utc, and the parsed tile_ref components (page, row, col) via _parse_tile_ref. The raw tile_ref string is never exposed.", "ref": "hunk-5"}, {"q": "In the smoke test runner, how does the 'Generate Copyable Safe Bundle' button construct the combined bash script shown in the modal?", "options": ["It concatenates only the tests marked as 'safe' tier, skipping 'synth' tests", "It joins a shebang line, 'set -u', and each test's cmd output with echo headers", "It serializes the TESTS array as JSON into a <pre> block", "It collects only the visible (non-checked) test commands"], "answer": 1, "explain": "The buildBundleBtn click handler constructs the script by joining: a shebang line ('#!/usr/bin/env bash'), 'set -u', and then for each test in TESTS (regardless of tier), an echo header with the test title followed by the test's cmd output. All tests are included, not filtered by tier or checkbox state.", "ref": "hunk-4"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::vault-live-proof-drawer';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+const sidebarEl = document.getElementById('sidebar');
+const hudHideBtn = document.getElementById('hudHideBtn');
+const hudShowBtn = document.getElementById('hudShowBtn');
+
+function setSidebarHidden(hidden) {
+  sidebarEl.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('sidebar-collapsed', hidden);
+
+  // Re-measure the 3D viewport when the stage width changes
+  if (threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+
+hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
+hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
+
+// --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
+const backTutorialsBtn = document.getElementById('backTutorialsBtn');
+if (backTutorialsBtn) {
+  try {
+    const backParam = new URLSearchParams(window.location.search).get('back');
+    if (backParam) {
+      const u = new URL(backParam);
+      if (u.protocol === 'https:' && u.hostname === 'stevokeano.github.io') {
+        backTutorialsBtn.href = u.href;
+      }
+    }
+  } catch (_) {}
+  backTutorialsBtn.addEventListener('click', (e) => {
+    if (backTutorialsBtn.getAttribute('href') !== 'tutorials.html') return;
+    try {
+      if (document.referrer && new URL(document.referrer).href !== window.location.href && window.history.length > 1) {
+        e.preventDefault();
+        window.history.back();
+      }
+    } catch (_) {}
+  });
+}
+
+// --- 3D viewport hide/show toggle ---
+const threeToggleBtn = document.getElementById('threeToggleBtn');
+let threeHidden = true;
+function setThreeHidden(hidden) {
+  threeHidden = hidden;
+  if (threeHost) threeHost.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('three-collapsed', hidden);
+  if (threeToggleBtn) {
+    threeToggleBtn.textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    threeToggleBtn.setAttribute('aria-pressed', String(!hidden));
+  }
+  if (!hidden && threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+if (threeToggleBtn) threeToggleBtn.addEventListener('click', () => setThreeHidden(!threeHidden));
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { ...prev, box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function _fmtSrTs(ms) {
+  try { return new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch (_) { return String(ms); }
+}
+function saveSrAnswer(card, idx) {
+  const prev = srState[card.id] || { box: 0, reps: 0 };
+  srState[card.id] = { ...prev, lastAnswer: idx, answeredAt: Date.now() };
+  saveSr();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const _savedSr = srState[card.id] || {};
+  if (_savedSr.answeredAt) { el.title = `Answered: ${_fmtSrTs(_savedSr.answeredAt)}`; }
+  el.addEventListener('click', (ev) => {
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const idx = btns.indexOf(ev.target.closest('button'));
+    if (idx < 0 || idx >= (card.options || []).length) return;
+    saveSrAnswer(card, idx);
+    const tsLabel = `Answered: ${_fmtSrTs(srState[card.id].answeredAt)}`;
+    el.title = tsLabel;
+    btns.forEach((b, bi) => {
+      b.classList.toggle('quiz-answered-saved', bi === idx);
+      if (bi === idx) b.title = tsLabel; else b.removeAttribute('title');
+    });
+  }, true);
+  setTimeout(() => {
+    const s = srState[card.id];
+    if (!s || s.lastAnswer == null) return;
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const b = btns[s.lastAnswer];
+    if (b) {
+      b.classList.add('quiz-answered-saved');
+      if (s.answeredAt) b.title = `Answered: ${_fmtSrTs(s.answeredAt)}`;
+    }
+  }, 0);
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || 'a1f980a';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      // HUD removed: Architecture Overview (H = sum h_i)
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); if (trayToggleBtn) trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+if (trayToggleBtn) trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+setThreeHidden(true);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
