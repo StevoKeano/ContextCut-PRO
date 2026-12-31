@@ -9,6 +9,11 @@
   input, button { background:#222; color:#eee; border:1px solid #444; padding:.4rem .6rem; }
   button { cursor:pointer; }
   #status { color:#8f8; }
+  .pageNav { display:inline-flex; align-items:center; gap:.25rem; border:1px solid #444; background:#222; padding:.2rem .4rem; }
+  .pageNav button { border:none; background:transparent; padding:.2rem .5rem; min-width:3rem; font-size:.85rem; }
+  .pageNav button:disabled { color:#666; cursor:default; }
+  .pageNav #pageIndicator { min-width:8rem; text-align:center; font-size:.85rem; }
+  #proofBtn { border:1px solid #38bdf8; color:#38bdf8; border-radius:999px; padding:.3rem .9rem; font-size:.85rem; }
   #ownerBadge { display:none; background:#0f172a; color:#38bdf8; border:1px solid #38bdf8; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; cursor:pointer; }
   #leaseBadge { display:none; background:#1a1a1a; color:#fbbf24; border:1px solid #fbbf24; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; }
   #ownerBadge.invalid { color:#f87171; border-color:#f87171; }
@@ -72,35 +77,37 @@
   <div class="row"><div id="myDocsList"></div></div>
 </details>
 <div id="controls">
-  <label>doc_id <input id="docId" type="text" value="sample.pdf"></label>
-  <label>user_id <input id="userId" type="text" value="demo-user"></label>
-  <label>Owner pubkey (optional) <input id="ownerPubkey" type="text" placeholder="base64 Ed25519 pubkey"></label>
+  <label title="Document identifier served by the vault tile API (/api/vault/tile/<doc_id>/...)">doc_id <input id="docId" type="text" value="sample.pdf" title="Document identifier served by the vault tile API (/api/vault/tile/<doc_id>/...)"></label>
+  <button id="proofBtn" title="Live session proof: lease, tiles, revocation, BSV anchor">Live Proof</button>
+  <label title="Identity used to request a lease from POST /api/vault/lease; 'demo-user' is rejected for gated docs">user_id <input id="userId" type="text" value="demo-user" title="Identity used to request a lease from POST /api/vault/lease; 'demo-user' is rejected for gated docs"></label>
+  <label title="Optional base64 Ed25519 public key of the document owner; used as the lease identity when set">Owner pubkey (optional) <input id="ownerPubkey" type="text" placeholder="base64 Ed25519 pubkey" title="Optional base64 Ed25519 public key of the document owner; used as the lease identity when set"></label>
   <button id="genKeyBtn" title="Generate an Ed25519 keypair in-browser (private key kept in memory only, never persisted)">Gen Keypair</button>
   <span id="ownerBadge" title=""></span>
   <span id="leaseBadge" title="Viewer is locked to the lease token in the URL — read-only">Read-only lease link</span>
-  <button id="openBtn">Open Document</button>
-  <button id="closeBtn">Close / Release Lease</button>
-  <button id="proofBtn" title="Live session proof: lease, tiles, revocation, BSV anchor">Live Proof</button>
-  <button id="prevPageBtn" disabled>Prev</button>
-  <button id="nextPageBtn" disabled>Next</button>
-  <span id="pageIndicator">Page 0 of 0</span>
-  <span id="status">idle</span>
+  <button id="openBtn" title="Fetch tiles for the doc_id via the vault tile API using the current lease/identity">Open Document</button>
+  <button id="closeBtn" title="Release the current lease server-side and clear the canvas">Close / Release Lease</button>
+  <span class="pageNav" role="group" aria-label="Page navigation">
+    <button id="prevPageBtn" disabled title="Previous page of the document (re-fetches tiles for pageIdx-1)">Prev</button>
+    <span id="pageIndicator" title="Current page index out of total pages, from the server's page count">Page 0 of 0</span>
+    <button id="nextPageBtn" disabled title="Next page of the document (re-fetches tiles for pageIdx+1)">Next</button>
+  </span>
+  <span id="status" title="Status line: lease acquisition, tile fetch errors, and revocation state">idle</span>
 </div>
 <details id="ownPanel">
   <summary>Transfer Ownership (Ed25519)</summary>
   <div class="row">
-    <label>doc_id <input id="ownDocId" type="text" placeholder="defaults to loaded document"></label>
+    <label title="Document identifier to freeze/transfer; defaults to the loaded document">doc_id <input id="ownDocId" type="text" placeholder="defaults to loaded document" title="Document identifier to freeze/transfer; defaults to the loaded document"></label>
   </div>
   <div class="row">
-    <label>Seller private key (base64) <input id="ownPrivKey" type="text" placeholder="base64 Ed25519 private key (32 bytes)"></label>
+    <label title="Seller's base64 Ed25519 private key (32 bytes) signing the transfer; kept in memory only">Seller private key (base64) <input id="ownPrivKey" type="text" placeholder="base64 Ed25519 private key (32 bytes)" title="Seller's base64 Ed25519 private key (32 bytes) signing the transfer; kept in memory only"></label>
   </div>
   <div class="row">
-    <label>Buyer public key (base64) <input id="ownBuyerPub" type="text" placeholder="base64 Ed25519 pubkey"></label>
+    <label title="Buyer's base64 Ed25519 public key — new owner identity for the document">Buyer public key (base64) <input id="ownBuyerPub" type="text" placeholder="base64 Ed25519 pubkey" title="Buyer's base64 Ed25519 public key — new owner identity for the document"></label>
   </div>
   <div class="row">
-    <button id="freezeBtn">1. Freeze Document</button>
-    <button id="transferBtn">2. Transfer to Buyer</button>
-    <button id="freezeTransferBtn">Transfer (Freeze + Transfer)</button>
+    <button id="freezeBtn" title="Freeze the document so no new leases can be issued (step 1 of transfer)">1. Freeze Document</button>
+    <button id="transferBtn" title="Transfer ownership to the buyer's public key (step 2 of transfer)">2. Transfer to Buyer</button>
+    <button id="freezeTransferBtn" title="Freeze and transfer ownership in a single request">Transfer (Freeze + Transfer)</button>
   </div>
   <div class="row"><span id="ownStatus"></span></div>
 </details>
@@ -494,6 +501,30 @@ function clearAll() {
   }
 }
 
+// Full teardown on revocation/close: stop both timers, drop cached state, and
+// flip the Live Proof badge to REVOKED (if the drawer is open).
+function teardownLease() {
+  stopRenewal();
+  stopProofPolling();
+  leaseToken = null;
+  clearAll();
+  tiles = [];
+  pageIdx = 0;
+  pageCount = 0;
+  updatePageNav();
+  setProofBadge(true);
+}
+
+function setProofBadge(revoked) {
+  const el = document.getElementById("proofRevocation");
+  if (!el) return;
+  el.innerHTML = "";
+  const badge = document.createElement("span");
+  badge.className = "badge" + (revoked ? " revoked" : "");
+  badge.textContent = revoked ? "REVOKED" : "ACTIVE";
+  el.appendChild(badge);
+}
+
 function stopRenewal() {
   if (renewTimer) { clearInterval(renewTimer); renewTimer = null; }
 }
@@ -507,14 +538,17 @@ function startRenewal() {
         method: "POST",
         headers: { "Authorization": "Bearer " + leaseToken }
       });
-      if (r.status === 401) {
-        leaseToken = null;
-        stopRenewal();
-        clearAll();
+      if (r.status === 401 || r.status === 403 || r.status === 410) {
+        teardownLease();
         setStatus("lease expired/revoked — canvas cleared");
         return;
       }
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (j.revoked) {
+        teardownLease();
+        setStatus("lease revoked — canvas cleared");
+        return;
+      }
       leaseToken = j.lease_token;
       setStatus("lease renewed (session " + sessionId.slice(0, 6) + ")");
     } catch (e) {
@@ -564,7 +598,11 @@ async function openDoc() {
   } else if (userId && userId !== "demo-user") {
     userIdentity = userId;
   } else {
-    setStatus("enter an owner pubkey (or a real user_id) — 'demo-user' is not accepted for gated docs");
+    if (userId === "demo-user" && hasDocFromUrl()) {
+      setStatus("missing #token= fragment — the lease token was likely stripped during an auth redirect; reopen the lease link (#token=…)");
+    } else {
+      setStatus("enter an owner pubkey (or a real user_id) — 'demo-user' is not accepted for gated docs");
+    }
     return;
   }
 
@@ -595,7 +633,7 @@ async function probeLeasePageCount() {
       { headers: { "Authorization": "Bearer " + leaseToken } }
     );
     if (r.status === 404) continue;
-    if (r.status === 401) { leaseToken = null; stopRenewal(); clearAll(); return 0; }
+    if (r.status === 401 || r.status === 403 || r.status === 410) { teardownLease(); return 0; }
     if (r.ok) return idx + 1;
     return 1;
   }
@@ -643,10 +681,8 @@ async function drawTile(canvas, row, col) {
     "?row=" + row + "&col=" + col,
     { headers: { "Authorization": "Bearer " + leaseToken } }
   );
-  if (r.status === 401) {
-    leaseToken = null;
-    stopRenewal();
-    clearAll();
+  if (r.status === 401 || r.status === 403 || r.status === 410) {
+    teardownLease();
     setStatus("401 — lease invalid, canvas cleared");
     return;
   }
@@ -766,18 +802,32 @@ ownerBadgeEl.addEventListener("click", () => {
 });
 document.getElementById("closeBtn").addEventListener("click", async () => {
   stopRenewal();
+  stopProofPolling();
   clearAll();
-  if (leaseToken && !leaseLinkToken) {
-    await fetch("/api/vault/lease/close", {
-      method: "POST",
-      headers: { "Authorization": "Bearer " + leaseToken }
-    });
-  }
-  leaseToken = null;
+  tiles = [];
   pageIdx = 0;
   pageCount = 0;
   updatePageNav();
-  setStatus("lease closed");
+  let closed = false;
+  if (leaseToken && !leaseLinkToken) {
+    try {
+      const r = await fetch("/api/vault/lease/close", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + leaseToken }
+      });
+      closed = r.ok;
+      if (r.status === 401 || r.status === 403 || r.status === 410) {
+        // Already revoked/expired server-side — treat close as a revocation.
+        teardownLease();
+        setProofBadge(true);
+        setStatus("lease closed (server reported revoked/expired)");
+        return;
+      }
+    } catch (e) { /* network failure — still tear down locally */ }
+  }
+  leaseToken = null;
+  setProofBadge(true);
+  setStatus(closed ? "lease closed" : "lease closed locally");
 });
 
 // ---------------------------------------------------------------------------
@@ -814,50 +864,56 @@ function proofCopyBtn(value) {
   return b;
 }
 
-function proofKv(label, value, copyable) {
+function proofKv(label, value, copyable, tip) {
   const div = document.createElement("div");
   div.className = "kv";
+  if (tip) div.title = tip;
   const lbl = document.createElement("span");
   lbl.className = "lbl";
   lbl.textContent = label + ": ";
   div.appendChild(lbl);
-  div.appendChild(document.createTextNode(value == null ? "—" : String(value)));
+  // The value lives in its own span so the copy button (a sibling, never a
+  // child of this span) can't be swept into a selection of the value text.
+  const val = document.createElement("span");
+  val.className = "val";
+  val.textContent = value == null ? "—" : String(value);
+  div.appendChild(val);
   if (copyable && value) div.appendChild(proofCopyBtn(String(value)));
   return div;
 }
 
 function renderProof(j) {
-  const revEl = document.getElementById("proofRevocation");
-  revEl.innerHTML = "";
-  const badge = document.createElement("span");
-  badge.className = "badge" + (j.revoked ? " revoked" : "");
-  badge.textContent = j.revoked ? "REVOKED" : "ACTIVE";
-  revEl.appendChild(badge);
-  if (j.revoked_at) revEl.appendChild(proofKv("revoked_at", j.revoked_at, false));
-  if (j.expires_at_utc) revEl.appendChild(proofKv("expires_at_utc", j.expires_at_utc, false));
+  setProofBadge(!!j.revoked);
+  if (j.revoked_at) revEl.appendChild(proofKv("revoked_at", j.revoked_at, false, "UTC timestamp when the lease was revoked server-side"));
+  if (j.expires_at_utc) revEl.appendChild(proofKv("expires_at_utc", j.expires_at_utc, false, "UTC timestamp when the lease TTL expires"));
 
   const countsEl = document.getElementById("proofCounts");
   countsEl.innerHTML = "";
   const counts = j.counts || {};
+  const countTips = {
+    LEASE_ISSUED: "Number of leases issued for this session/document",
+    TILE_SERVED: "Number of tile requests served from the vault",
+    LEASE_CLOSED: "Number of leases closed/released"
+  };
   for (const k of ["LEASE_ISSUED", "TILE_SERVED", "LEASE_CLOSED"]) {
-    countsEl.appendChild(proofKv(k, counts[k] != null ? counts[k] : 0, false));
+    countsEl.appendChild(proofKv(k, counts[k] != null ? counts[k] : 0, false, countTips[k]));
   }
 
   const anchorEl = document.getElementById("proofAnchor");
   anchorEl.innerHTML = "";
   const a = j.anchor;
   if (!a) {
-    anchorEl.appendChild(proofKv("anchor", "—", false));
+    anchorEl.appendChild(proofKv("anchor", "—", false, "No BSV anchor recorded yet for this session"));
   } else {
-    anchorEl.appendChild(proofKv("batch_id", a.batch_id, false));
-    anchorEl.appendChild(proofKv("merkle_root", a.merkle_root, true));
-    anchorEl.appendChild(proofKv("anchor_backend", a.anchor_backend, false));
+    anchorEl.appendChild(proofKv("batch_id", a.batch_id, false, "Identifier of the anchor batch grouping this document's tiles"));
+    anchorEl.appendChild(proofKv("merkle_root", a.merkle_root, true, "Merkle root committing to the document's tiles; NULL/unpopulated rows show —"));
+    anchorEl.appendChild(proofKv("anchor_backend", a.anchor_backend, false, "Backend service that produced the anchor (e.g., BSV anchor service)"));
     const vb = document.createElement("span");
     vb.className = "badge " + (a.verified ? "pass" : "fail");
     vb.textContent = a.verified ? "verified" : "unverified";
     anchorEl.appendChild(vb);
     if (a.anchor_txid) {
-      anchorEl.appendChild(proofKv("anchor_txid", a.anchor_txid, true));
+      anchorEl.appendChild(proofKv("anchor_txid", a.anchor_txid, true, "On-chain transaction id of the anchor, verifiable on a BSV explorer"));
     }
   }
 
@@ -872,6 +928,7 @@ function renderProof(j) {
     const bits = [ev.event, ev.ts_utc];
     if (ev.page != null) bits.push("p" + ev.page + " r" + ev.row + "c" + ev.col);
     line.textContent = bits.filter(Boolean).join(" · ");
+    line.title = "Event: " + ev.event + (ev.ts_utc ? " at " + ev.ts_utc : "") + (ev.page != null ? " (page " + ev.page + ", row " + ev.row + ", col " + ev.col + ")" : "");
     eventsEl.appendChild(line);
   }
 }
@@ -893,8 +950,14 @@ async function pollProof() {
       headers: leaseToken ? { "Authorization": "Bearer " + leaseToken } : {}
     });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401 || r.status === 403) {
-      setProofStatus(j.error || ("HTTP " + r.status), true);
+    if (r.status === 401 || r.status === 403 || r.status === 410 || j.revoked) {
+      // Lease is dead server-side: stop polling and renewal immediately so no
+      // stale ACTIVE badge or LEASE_RENEWED ticks linger.
+      stopProofPolling();
+      stopRenewal();
+      leaseToken = null;
+      setProofBadge(true);
+      setProofStatus(j.error || (r.status === 410 ? "lease revoked/expired" : "HTTP " + r.status), true);
       return;
     }
     if (!r.ok) { setProofStatus("proof failed: HTTP " + r.status, true); return; }
@@ -921,22 +984,39 @@ document.getElementById("proofBtn").addEventListener("click", openProofDrawer);
 document.getElementById("proofCloseBtn").addEventListener("click", closeProofDrawer);
 window.addEventListener("beforeunload", stopProofPolling);
 
+// On load, ?doc= (or ?doc_id=) populates the #docId field before opening.
+function hasDocFromUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const h = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    return Boolean((q.get("doc") || q.get("doc_id") || h.get("doc") || h.get("doc_id") || "").trim());
+  } catch (e) {
+    return false;
+  }
+}
+
+function applyDocFromUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const h = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const docFromUrl = (q.get("doc") || q.get("doc_id") || h.get("doc") || h.get("doc_id") || "").trim();
+    if (docFromUrl) {
+      const docInput = document.getElementById("docId");
+      docInput.value = docFromUrl;
+      docInput.readOnly = true;
+    }
+  } catch (e) { /* best-effort */ }
+}
+
 // Boot: read-only lease-link mode if ?lease=/#lease= is present.
 // Token resolution order: ?lease= query param, then #token=/#lease= fragment
 // (scrubbed from the URL immediately), then postMessage from a parent frame.
 // The token never touches storage, DOM text/attributes, or the proof drawer.
+applyDocFromUrl();
 leaseLinkToken = parseLeaseLinkToken();
 if (!leaseLinkToken) leaseLinkToken = consumeFragmentToken();
 if (leaseLinkToken) {
   applyReadOnlyMode();
-  const q = new URLSearchParams(window.location.search);
-  const h = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-  const docFromUrl = (q.get("doc") || q.get("doc_id") || h.get("doc") || h.get("doc_id") || "").trim();
-  if (docFromUrl) {
-    const docInput = document.getElementById("docId");
-    docInput.value = docFromUrl;
-    docInput.readOnly = true;
-  }
   openDoc();
 } else {
   // Clean non-fatal prompt: a lease token is required. No /proof polls fire
