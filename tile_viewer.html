@@ -52,6 +52,12 @@
   #proofDrawer .events div { border-bottom:1px dotted #333; padding:.2rem 0; }
   #proofStatus { color:#8f8; font-size:.8rem; }
   #proofStatus.err { color:#f87171; }
+
+#ccVerifyRow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+#ccVerifyMerkleBtn { padding:4px 10px; font:600 12px/1.2 system-ui,sans-serif; cursor:pointer; }
+#ccWocLink { font-size:12px; text-decoration:underline; }
+#ccVerifyStatus { font-size:12px; opacity:.9; }
+
 </style>
 </head>
 <body>
@@ -128,6 +134,7 @@
   <div class="card">
     <h3>BSV Anchor</h3>
     <div id="proofAnchor">—</div>
+    <div id="ccVerifyRow"><button id="ccVerifyMerkleBtn" type="button">Verify Proof</button><a id="ccWocLink" href="#" target="_blank" rel="noopener noreferrer" style="display:none">WhatsOnChain</a><span id="ccVerifyStatus">idle</span></div>
   </div>
   <div class="card">
     <h3>Recent Events</h3>
@@ -882,8 +889,77 @@ function proofKv(label, value, copyable, tip) {
   return div;
 }
 
+
+let latestProofPayload = null;
+function cleanHex64(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(s) ? s : "";
+}
+async function sha256HexFromConcatHex(hexPair) {
+  const clean = hexPair.toLowerCase();
+  if (!/^[0-9a-f]+$/.test(clean) || clean.length % 2 !== 0) throw new Error("invalid_hex_pair");
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < clean.length; i += 2) bytes[i / 2] = parseInt(clean.slice(i, i + 2), 16);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function verifyMerkleProofClient(proof) {
+  const anchor = proof?.anchor || {};
+  const root = cleanHex64(anchor.merkle_root);
+  const txid = cleanHex64(anchor.anchor_txid);
+  if (!root || !txid) return { status: "UNVERIFIED", detail: "missing or malformed merkle_root / anchor_txid" };
+  const steps = Array.isArray(proof.merkle_proof) ? proof.merkle_proof : [];
+  let acc = cleanHex64(proof.leaf_hash || proof.tx_hash || (steps.length === 0 ? root : ""));
+  if (!acc) return { status: "UNVERIFIED", detail: "missing leaf_hash/tx_hash for multi-leaf proof" };
+  for (const step of steps) {
+    const sib = cleanHex64(step?.hash);
+    if (!sib) return { status: "MISMATCH", detail: "invalid sibling hash in merkle_proof" };
+    acc = await sha256HexFromConcatHex(step?.position === "left" ? sib + acc : acc + sib);
+  }
+  if (acc !== root) return { status: "MISMATCH", detail: "merkle_root_mismatch" };
+  const backend = String(anchor.anchor_backend || "bsv_testnet").toLowerCase();
+  const base = (backend === "bsv_mainnet" || backend === "mainnet")
+    ? "https://api.whatsonchain.com/v1/bsv/main/tx/hash/"
+    : "https://api.whatsonchain.com/v1/bsv/test/tx/hash/";
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const resp = await fetch(base + encodeURIComponent(txid), { signal: ctrl.signal, headers: { Accept: "application/json" } });
+    if (!resp.ok) return { status: "UNVERIFIED", detail: "lookup_blocked_" + resp.status };
+    const txJson = await resp.json();
+    const ok = String(txJson?.txid || "").toLowerCase() === txid && JSON.stringify(txJson).toLowerCase().includes(root);
+    return ok
+      ? { status: "VALID", detail: "client-side integrity check only (not server auth / Ed25519)" }
+      : { status: "MISMATCH", detail: "root_not_in_tx_payload" };
+  } catch (err) {
+    return { status: "UNVERIFIED", detail: err?.name === "AbortError" ? "lookup_timeout" : "lookup_blocked" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function setVerifyUi(state, detail) {
+  const badge = document.getElementById("proofVerifyStatus");
+  if (!badge) return;
+  badge.className = "badge " + (state === "VALID" ? "pass" : state === "MISMATCH" ? "fail" : "warn");
+  badge.textContent = state + ": " + detail;
+}
+function bindProofVerifyButton() {
+  const btn = document.getElementById("proofVerifyBtn");
+  if (!btn || btn.dataset.bound === "1") return;
+  btn.dataset.bound = "1";
+  btn.addEventListener("click", async () => {
+    if (!latestProofPayload) { setVerifyUi("UNVERIFIED", "no in-memory proof loaded yet"); return; }
+    btn.disabled = true;
+    setVerifyUi("CHECKING", "hashing & querying WhatsOnChain...");
+    try { const r = await verifyMerkleProofClient(latestProofPayload); setVerifyUi(r.status, r.detail); }
+    finally { btn.disabled = false; }
+  });
+}
+
 function renderProof(j) {
   setProofBadge(!!j.revoked);
+  latestProofPayload = j;
+  bindProofVerifyButton();
   if (j.revoked_at) revEl.appendChild(proofKv("revoked_at", j.revoked_at, false, "UTC timestamp when the lease was revoked server-side"));
   if (j.expires_at_utc) revEl.appendChild(proofKv("expires_at_utc", j.expires_at_utc, false, "UTC timestamp when the lease TTL expires"));
 
@@ -1040,5 +1116,93 @@ if (leaseLinkToken) {
   setStatus("a lease token is required — open a lease link (#token=…), or send the token via postMessage");
 }
 </script>
+
+<script>
+(() => {
+  const cleanHex = (v) => {
+    const s = String(v || "").trim().toLowerCase().replace(/copy$/i, "");
+    return /^[0-9a-f]{64}$/.test(s) ? s : "";
+  };
+  async function sha256Hex(hexConcat) {
+    const bytes = new Uint8Array(hexConcat.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hexConcat.slice(i * 2, i * 2 + 2), 16);
+    const buf = await crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  function readAnchorFromDom() {
+    const txt = document.body.innerText || "";
+    const rootM = txt.match(/merkle_root[:\s]+([0-9a-f]{64}(?:copy)?)/i);
+    const txM = txt.match(/anchor_txid[:\s]+([0-9a-f]{64}(?:copy)?)/i);
+    const netM = txt.match(/anchor_backend[:\s]+(bsv_(?:testnet|mainnet))/i);
+    return {
+      root: cleanHex(rootM && rootM[1]),
+      txid: cleanHex(txM && txM[1]),
+      net: (netM && netM[1].toLowerCase()) || "bsv_testnet",
+    };
+  }
+  async function verifyCurrentProof() {
+    const statusEl = document.getElementById("ccVerifyStatus");
+    const linkEl = document.getElementById("ccWocLink");
+    const proof = window.__latestProofPayload || {};
+    const dom = readAnchorFromDom();
+    const root = cleanHex(proof?.anchor?.merkle_root) || dom.root;
+    const txid = cleanHex(proof?.anchor?.anchor_txid) || dom.txid;
+    const net = (proof?.anchor?.anchor_backend || dom.net || "bsv_testnet").toLowerCase();
+    if (!root || !txid) {
+      if (statusEl) statusEl.textContent = "UNVERIFIED: missing 64-hex root/txid";
+      return;
+    }
+    const baseWeb = net.includes("main") ? "https://whatsonchain.com/tx/" : "https://test.whatsonchain.com/tx/";
+    const baseApi = net.includes("main")
+      ? "https://api.whatsonchain.com/v1/bsv/main/tx/hash/"
+      : "https://api.whatsonchain.com/v1/bsv/test/tx/hash/";
+    if (linkEl) { linkEl.href = baseWeb + encodeURIComponent(txid); linkEl.style.display = "inline"; }
+
+    const steps = Array.isArray(proof.merkle_proof) ? proof.merkle_proof : [];
+    let acc = cleanHex(proof.leaf_hash || proof.tx_hash || (steps.length === 0 ? root : ""));
+    if (!acc) {
+      if (statusEl) statusEl.textContent = "UNVERIFIED: no leaf hash for multi-leaf proof";
+      return;
+    }
+    for (const s of steps) {
+      const sib = cleanHex(s && s.hash);
+      if (!sib) { if (statusEl) statusEl.textContent = "MISMATCH: bad sibling hash"; return; }
+      acc = await sha256Hex((s && s.position === "left") ? (sib + acc) : (acc + sib));
+    }
+    if (acc !== root) {
+      if (statusEl) statusEl.textContent = "MISMATCH: computed root != merkle_root";
+      return;
+    }
+    if (statusEl) statusEl.textContent = "CHECKING WhatsOnChain...";
+    try {
+      const r = await fetch(baseApi + encodeURIComponent(txid), { cache: "no-store" });
+      if (!r.ok) { statusEl.textContent = "UNVERIFIED: API HTTP " + r.status; return; }
+      const j = await r.json();
+      const hit = String(j?.txid || "").toLowerCase() === txid && JSON.stringify(j).toLowerCase().includes(root);
+      statusEl.textContent = hit
+        ? "VALID (Merkle + explorer match; client-side only)"
+        : "MISMATCH: root not found in tx payload";
+    } catch {
+      statusEl.textContent = "UNVERIFIED: network/CORS blocked";
+    }
+  }
+  const hook = () => {
+    const btn = document.getElementById("ccVerifyMerkleBtn");
+    if (btn && !btn.dataset.wired) {
+      btn.dataset.wired = "1";
+      btn.addEventListener("click", verifyCurrentProof);
+    }
+    const { txid, net } = readAnchorFromDom();
+    const linkEl = document.getElementById("ccWocLink");
+    if (txid && linkEl) {
+      linkEl.href = (net.includes("main") ? "https://whatsonchain.com/tx/" : "https://test.whatsonchain.com/tx/") + encodeURIComponent(txid);
+      linkEl.style.display = "inline";
+    }
+  };
+  document.addEventListener("DOMContentLoaded", hook);
+  new MutationObserver(hook).observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
+
 </body>
 </html>
