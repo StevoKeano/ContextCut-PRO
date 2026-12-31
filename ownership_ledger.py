@@ -738,7 +738,8 @@ def _batch_interval_due(con: sqlite3.Connection) -> bool:
 
 
 def finalize_batch(batch_id: int, anchor_txid: str | None,
-                   anchor_status: str, anchor_error: str | None = None) -> None:
+                   anchor_status: str, anchor_error: str | None = None,
+                   merkle_root: str | None = None) -> None:
     """Record the outcome of a batch anchor attempt (D5: retry_count up to
     max_retries; on exhaustion the items stay FAILED and are not reclaimed)."""
     con = _connect()
@@ -746,10 +747,11 @@ def finalize_batch(batch_id: int, anchor_txid: str | None,
         if anchor_status == "ANCHORED":
             con.execute(
                 "UPDATE anchor_batch SET anchor_txid = ?, anchor_status = ?, "
-                "anchor_error = NULL, anchored_at_utc = ?, lease_expires_at = NULL "
+                "anchor_error = NULL, anchored_at_utc = ?, lease_expires_at = NULL, "
+                "merkle_root = COALESCE(?, merkle_root) "
                 "WHERE batch_id = ?",
                 (anchor_txid, anchor_status,
-                 datetime.now(timezone.utc).isoformat(), batch_id),
+                 datetime.now(timezone.utc).isoformat(), merkle_root, batch_id),
             )
             con.execute(
                 "UPDATE ownership_tx SET anchor_txid = ?, anchor_network = ?, "

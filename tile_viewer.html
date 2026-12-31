@@ -913,7 +913,22 @@ function renderProof(j) {
     vb.textContent = a.verified ? "verified" : "unverified";
     anchorEl.appendChild(vb);
     if (a.anchor_txid) {
-      anchorEl.appendChild(proofKv("anchor_txid", a.anchor_txid, true, "On-chain transaction id of the anchor, verifiable on a BSV explorer"));
+      const kv = proofKv("anchor_txid", a.anchor_txid, true, "On-chain transaction id of the anchor, verifiable on a BSV explorer");
+      const backend = String(a.anchor_backend || "").toLowerCase();
+      const txid = String(a.anchor_txid);
+      if (/^[0-9a-f]{64}$/i.test(txid) && (backend === "bsv_testnet" || backend === "testnet")) {
+        // Link lives strictly inside the .val span (a sibling of proofCopyBtn),
+        // so copying the TXID never pulls "copy" into the clipboard/selection.
+        const val = kv.querySelector(".val");
+        const link = document.createElement("a");
+        link.href = "https://test.whatsonchain.com/tx/" + encodeURIComponent(txid);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = txid;
+        val.textContent = "";
+        val.appendChild(link);
+      }
+      anchorEl.appendChild(kv);
     }
   }
 

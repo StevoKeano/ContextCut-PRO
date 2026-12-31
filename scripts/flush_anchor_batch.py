@@ -49,7 +49,7 @@ def main() -> int:
         txid = res.get("txid") if isinstance(res, dict) else str(res)
         if not txid:
             raise RuntimeError(f"anchor_merkle_root returned empty txid: {res!r}")
-        ol.finalize_batch(batch_id, txid, "ANCHORED", None)
+        ol.finalize_batch(batch_id, txid, "ANCHORED", None, merkle_root)
         print(f"[anchor-flush] ANCHORED batch_id={batch_id} txid={txid}")
         return 0
     except Exception as exc:
