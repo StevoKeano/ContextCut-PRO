@@ -882,6 +882,72 @@ class DashboardHandler(_legacy._SuppressBrokenPipe, BaseHTTPRequestHandler):
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)[:200]}, 500)
             return
+        if path == "/api/endpoints/discover":
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+                import urllib.request as _urlreq
+
+                _candidates = [
+                    ("llm", "ollama", "http://127.0.0.1:11434/api/tags"),
+                    ("llm", "ollama", "http://192.168.137.1:11434/api/tags"),
+                    ("diffusion", "diffusion", "http://127.0.0.1:8189/health"),
+                    ("diffusion", "diffusion", "http://192.168.137.1:8189/health"),
+                    ("diffusion", "diffusion", "http://127.0.0.1:8189/"),
+                    ("diffusion", "diffusion", "http://192.168.137.1:8189/"),
+                    ("tts", "tts", "http://127.0.0.1:8000/v1/models"),
+                    ("tts", "tts", "http://192.168.137.1:8000/v1/models"),
+                    ("tts", "tts", "http://127.0.0.1:8001/v1/models"),
+                    ("tts", "tts", "http://192.168.137.1:8001/v1/models"),
+                    ("jepa", "jepa", "http://127.0.0.1:8190/health"),
+                    ("jepa", "jepa", "http://192.168.137.1:8190/health"),
+                    ("llm", "llamacpp", "http://127.0.0.1:9931/v1/models"),
+                    ("llm", "llamacpp", "http://192.168.137.1:9931/v1/models"),
+                    ("llm", "openai-compat", "http://127.0.0.1:8080/v1/models"),
+                    ("llm", "openai-compat", "http://192.168.137.1:8080/v1/models"),
+                    ("comfyui", "comfyui", "http://127.0.0.1:8188/system_stats"),
+                    ("comfyui", "comfyui", "http://192.168.137.1:8188/system_stats"),
+                ]
+
+                def _probe(item):
+                    role, name, url = item
+                    try:
+                        req = _urlreq.Request(url, method="GET")
+                        with _urlreq.urlopen(req, timeout=0.35) as resp:
+                            status = resp.status
+                    except _urlreq.HTTPError as e:
+                        status = e.code
+                    except Exception:
+                        return None
+                    if status >= 500:
+                        return None
+                    base_url = url
+                    if url.endswith("/api/tags"):
+                        base_url = url[:-len("/api/tags")]
+                    elif url.endswith("/v1/models"):
+                        base_url = url[:-len("/models")]
+                    elif url.endswith("/system_stats"):
+                        base_url = url[:-len("/system_stats")]
+                    elif url.endswith("/health"):
+                        base_url = url[:-len("/health")]
+                    elif url.endswith("/"):
+                        base_url = url[:-1]
+                    return {"role": role, "name": name, "url": base_url, "status": status}
+
+                seen = set()
+                endpoints = []
+                with ThreadPoolExecutor(max_workers=8) as ex:
+                    for result in ex.map(_probe, _candidates):
+                        if result is None:
+                            continue
+                        key = (result["role"], result["url"])
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        endpoints.append(result)
+                self._send_json({"ok": True, "endpoints": endpoints})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)[:200]}, 500)
+            return
         if path == "/api/preferences":
             try:
                 from context_mode_store import ContextModeStore

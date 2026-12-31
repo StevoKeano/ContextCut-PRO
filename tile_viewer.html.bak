@@ -1,0 +1,1207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230f172a'/><rect x='4' y='7' width='8' height='6' rx='1' fill='%2338bdf8'/><path d='M6 7V5a2 2 0 1 1 4 0v2' fill='none' stroke='%2338bdf8' stroke-width='1.5'/></svg>"><title>ContextCut Tile Viewer</title>
+<style>
+  body { background:#111; color:#eee; font-family:monospace; margin:1rem; }
+  #controls { margin-bottom:1rem; display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+  input, button { background:#222; color:#eee; border:1px solid #444; padding:.4rem .6rem; }
+  button { cursor:pointer; }
+  #status { color:#8f8; }
+  .pageNav { display:inline-flex; align-items:center; gap:.25rem; border:1px solid #444; background:#222; padding:.2rem .4rem; }
+  .pageNav button { border:none; background:transparent; padding:.2rem .5rem; min-width:3rem; font-size:.85rem; }
+  .pageNav button:disabled { color:#666; cursor:default; }
+  .pageNav #pageIndicator { min-width:8rem; text-align:center; font-size:.85rem; }
+  #proofBtn { border:1px solid #38bdf8; color:#38bdf8; border-radius:999px; padding:.3rem .9rem; font-size:.85rem; }
+  #ownerBadge { display:none; background:#0f172a; color:#38bdf8; border:1px solid #38bdf8; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; cursor:pointer; }
+  #leaseBadge { display:none; background:#1a1a1a; color:#fbbf24; border:1px solid #fbbf24; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; }
+  #ownerBadge.invalid { color:#f87171; border-color:#f87171; }
+  canvas { border:1px solid #333; background:#000; }
+  #grid { display:grid; grid-template-columns:repeat(4, 512px); gap:2px; }
+  canvas.tile { display:block; }
+  #ownPanel { margin:1rem 0; border:1px solid #444; background:#1a1a1a; padding:.5rem; }
+  #ownPanel summary { cursor:pointer; color:#38bdf8; }
+  #ownPanel .row { margin:.4rem 0; display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+  #ownPanel input { flex:1; min-width:16rem; }
+  #ownStatus { color:#8f8; white-space:pre-wrap; }
+  #ownStatus.err { color:#f87171; }
+  #ownStatus a { color:#38bdf8; }
+  #uploadPanel { margin:1rem 0; border:1px solid #444; background:#1a1a1a; padding:.5rem; }
+  #uploadPanel summary { cursor:pointer; color:#38bdf8; }
+  #uploadPanel .row { margin:.4rem 0; display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+  #uploadPanel input[type=text] { flex:1; min-width:16rem; }
+  #uploadStatus { color:#8f8; white-space:pre-wrap; }
+  #uploadStatus.err { color:#f87171; }
+  #myDocsList { display:flex; gap:.5rem; flex-wrap:wrap; }
+  #myDocsList button { font-size:.8rem; }
+  #proofDrawer { display:none; position:fixed; top:0; right:0; width:28rem; max-width:90vw; height:100vh; overflow:auto; background:#1a1a1a; border-left:1px solid #444; padding:1rem; box-sizing:border-box; z-index:20; }
+  #proofDrawer.open { display:block; }
+  #proofDrawer h2 { margin-top:0; font-size:1rem; color:#38bdf8; }
+  #proofDrawer .closeRow { text-align:right; margin-bottom:.5rem; }
+  #proofDrawer .card { border:1px solid #444; background:#111; padding:.5rem; margin:.5rem 0; }
+  #proofDrawer .card h3 { margin:.1rem 0 .4rem; font-size:.85rem; color:#8f8; }
+  #proofDrawer .kv { font-size:.8rem; margin:.2rem 0; word-break:break-all; }
+  #proofDrawer .kv .lbl { color:#888; }
+  #proofDrawer .badge { display:inline-block; border-radius:4px; padding:.15rem .4rem; font-size:.75rem; border:1px solid #8f8; color:#8f8; }
+  #proofDrawer .badge.revoked { border-color:#f87171; color:#f87171; }
+  #proofDrawer .badge.fail { border-color:#f87171; color:#f87171; }
+  #proofDrawer .badge.pass { border-color:#8f8; color:#8f8; }
+  #proofDrawer .copyBtn { font-size:.7rem; padding:.1rem .3rem; margin-left:.3rem; }
+  #proofDrawer .events { font-size:.75rem; }
+  #proofDrawer .events div { border-bottom:1px dotted #333; padding:.2rem 0; }
+  #proofStatus { color:#8f8; font-size:.8rem; }
+  #proofStatus.err { color:#f87171; }
+
+#ccVerifyRow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+#ccVerifyMerkleBtn { padding:4px 10px; font:600 12px/1.2 system-ui,sans-serif; cursor:pointer; }
+#ccWocLink { font-size:12px; text-decoration:underline; }
+#ccVerifyStatus { font-size:12px; opacity:.9; }
+
+</style>
+</head>
+<body>
+<h1>ContextCut — Forensic Tile Viewer</h1>
+<details id="uploadPanel" open>
+  <summary>Step 1: Vault Check-In (Upload)</summary>
+  <div class="row">
+    <label>PDF file <input id="upFile" type="file" accept="application/pdf,.pdf"></label>
+    <button id="upHashBtn" title="Compute SHA-256 of the selected file so you can sign it">Compute SHA-256</button>
+    <input id="upSha" type="text" readonly placeholder="sha256 hex digest of selected file">
+  </div>
+  <div class="row">
+    <label>owner_pubkey (hex Ed25519) <input id="upPubkey" type="text" placeholder="hex Ed25519 public key"></label>
+  </div>
+  <div class="row">
+    <label>signature (hex, over sha256 hex digest) <input id="upSig" type="text" placeholder="hex Ed25519 signature"></label>
+  </div>
+  <div class="row">
+    <button id="upSubmitBtn">Check In &amp; Open</button>
+    <button id="upRefreshBtn" title="List documents owned by the pubkey above">My Docs</button>
+    <span id="uploadStatus"></span>
+  </div>
+  <div class="row"><div id="myDocsList"></div></div>
+</details>
+<div id="controls">
+  <label title="Document identifier served by the vault tile API (/api/vault/tile/<doc_id>/...)">doc_id <input id="docId" type="text" value="sample.pdf" title="Document identifier served by the vault tile API (/api/vault/tile/<doc_id>/...)"></label>
+  <button id="proofBtn" title="Live session proof: lease, tiles, revocation, BSV anchor">Live Proof</button>
+  <label title="Identity used to request a lease from POST /api/vault/lease; 'demo-user' is rejected for gated docs">user_id <input id="userId" type="text" value="demo-user" title="Identity used to request a lease from POST /api/vault/lease; 'demo-user' is rejected for gated docs"></label>
+  <label title="Optional base64 Ed25519 public key of the document owner; used as the lease identity when set">Owner pubkey (optional) <input id="ownerPubkey" type="text" placeholder="base64 Ed25519 pubkey" title="Optional base64 Ed25519 public key of the document owner; used as the lease identity when set"></label>
+  <button id="genKeyBtn" title="Generate an Ed25519 keypair in-browser (private key kept in memory only, never persisted)">Gen Keypair</button>
+  <span id="ownerBadge" title=""></span>
+  <span id="leaseBadge" title="Viewer is locked to the lease token in the URL — read-only">Read-only lease link</span>
+  <button id="openBtn" title="Fetch tiles for the doc_id via the vault tile API using the current lease/identity">Open Document</button>
+  <button id="closeBtn" title="Release the current lease server-side and clear the canvas">Close / Release Lease</button>
+  <span class="pageNav" role="group" aria-label="Page navigation">
+    <button id="prevPageBtn" disabled title="Previous page of the document (re-fetches tiles for pageIdx-1)">Prev</button>
+    <span id="pageIndicator" title="Current page index out of total pages, from the server's page count">Page 0 of 0</span>
+    <button id="nextPageBtn" disabled title="Next page of the document (re-fetches tiles for pageIdx+1)">Next</button>
+  </span>
+  <span id="status" title="Status line: lease acquisition, tile fetch errors, and revocation state">idle</span>
+</div>
+<details id="ownPanel">
+  <summary>Transfer Ownership (Ed25519)</summary>
+  <div class="row">
+    <label title="Document identifier to freeze/transfer; defaults to the loaded document">doc_id <input id="ownDocId" type="text" placeholder="defaults to loaded document" title="Document identifier to freeze/transfer; defaults to the loaded document"></label>
+  </div>
+  <div class="row">
+    <label title="Seller's base64 Ed25519 private key (32 bytes) signing the transfer; kept in memory only">Seller private key (base64) <input id="ownPrivKey" type="text" placeholder="base64 Ed25519 private key (32 bytes)" title="Seller's base64 Ed25519 private key (32 bytes) signing the transfer; kept in memory only"></label>
+  </div>
+  <div class="row">
+    <label title="Buyer's base64 Ed25519 public key — new owner identity for the document">Buyer public key (base64) <input id="ownBuyerPub" type="text" placeholder="base64 Ed25519 pubkey" title="Buyer's base64 Ed25519 public key — new owner identity for the document"></label>
+  </div>
+  <div class="row">
+    <button id="freezeBtn" title="Freeze the document so no new leases can be issued (step 1 of transfer)">1. Freeze Document</button>
+    <button id="transferBtn" title="Transfer ownership to the buyer's public key (step 2 of transfer)">2. Transfer to Buyer</button>
+    <button id="freezeTransferBtn" title="Freeze and transfer ownership in a single request">Transfer (Freeze + Transfer)</button>
+  </div>
+  <div class="row"><span id="ownStatus"></span></div>
+</details>
+<div id="grid"></div>
+
+<aside id="proofDrawer" aria-label="Live Proof">
+  <div class="closeRow"><button id="proofCloseBtn">Close</button></div>
+  <h2>Live Proof</h2>
+  <div id="proofStatus">idle</div>
+  <div class="card">
+    <h3>Lease / Revocation</h3>
+    <div class="kv" id="proofRevocation">—</div>
+  </div>
+  <div class="card">
+    <h3>Event Counts</h3>
+    <div class="kv" id="proofCounts">—</div>
+  </div>
+  <div class="card">
+    <h3>BSV Anchor</h3>
+    <div id="proofAnchor">—</div>
+  </div>
+  <div class="card">
+    <h3>Recent Events</h3>
+    <div class="events" id="proofEvents">—</div>
+  </div>
+</aside>
+
+<script>
+"use strict";
+
+const TILE_PX = 512;
+const RENEW_MS = 10000; // renew before the 15s TTL expires
+
+let leaseToken = null;
+let sessionId = null;
+let docId = null;
+let pageIdx = 0;
+let pageCount = 0;
+let renewTimer = null;
+let tiles = [];
+let sessionPrivKeyB64 = null; // Ed25519 private key (base64), memory only
+let leaseLinkToken = null; // read-only lease token from ?lease=/#lease= (never persisted)
+
+// Parse an optional ?lease= (or #lease=) token. Never written to localStorage.
+function parseLeaseLinkToken() {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    let t = q.get("lease");
+    if (!t) {
+      const hp = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      t = hp.get("lease");
+    }
+    t = (t || "").trim();
+    return t || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Fragment token bootstrap: accept #token=<jwt> (or #lease=<jwt>, possibly
+// alongside other hash params like #foo=1&token=<jwt>) and scrub the hash via
+// history.replaceState(null, "", pathname + search) so the bearer token never
+// lingers in the address bar (copy/paste) or server access logs. The token is
+// held only in the in-memory leaseLinkToken state — never in storage, DOM, or
+// the Live Proof drawer.
+function consumeFragmentToken() {
+  try {
+    const hash = window.location.hash.replace(/^#/, "");
+    if (!hash) return null;
+    const hp = new URLSearchParams(hash);
+    const t = (hp.get("token") || hp.get("lease") || "").trim();
+    if (t) {
+      // Keep pathname + search; drop the hash entirely.
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    return t || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// postMessage bootstrap: a parent frame may hand us the lease token directly,
+// keeping it out of the URL (and therefore out of access logs) altogether.
+function installPostMessageBootstrap() {
+  window.addEventListener("message", (ev) => {
+    if (ev.origin && ev.origin !== window.location.origin) return;
+    const d = ev.data;
+    if (!d || typeof d !== "object") return;
+    const t = typeof d.token === "string" ? d.token.trim()
+      : typeof d.lease === "string" ? d.lease.trim() : "";
+    if (!t) return;
+    leaseLinkToken = t;
+    applyReadOnlyMode();
+    openDoc();
+  });
+}
+
+// Read-only viewer mode: show badge, hide/disable keypair, upload, transfer, freeze.
+function applyReadOnlyMode() {
+  document.getElementById("leaseBadge").style.display = "inline-block";
+  document.getElementById("genKeyBtn").style.display = "none";
+  document.getElementById("uploadPanel").style.display = "none";
+  document.getElementById("ownPanel").style.display = "none";
+}
+
+const statusEl = document.getElementById("status");
+const gridEl = document.getElementById("grid");
+const ownerBadgeEl = document.getElementById("ownerBadge");
+
+function setStatus(msg) { statusEl.textContent = msg; }
+
+function updatePageNav() {
+  document.getElementById("prevPageBtn").disabled = pageIdx <= 0;
+  document.getElementById("nextPageBtn").disabled = pageIdx >= pageCount - 1;
+  document.getElementById("pageIndicator").textContent =
+    pageCount > 0 ? "Page " + (pageIdx + 1) + " of " + pageCount : "Page 0 of 0";
+}
+
+function showOwnershipBadge(j) {
+  const txid = j.anchor_txid || "";
+  const parts = [j.status, j.anchor_status, j.anchor_network];
+  if (txid) parts.push(txid.slice(0, 10) + "…");
+  if (j.chain_valid === false) parts.push("chain INVALID");
+  ownerBadgeEl.textContent = parts.join(" · ");
+  ownerBadgeEl.title = "anchor_txid: " + txid + "\nlatest_tx_hash: " + (j.latest_tx_hash || "");
+  ownerBadgeEl.style.display = "inline-block";
+  ownerBadgeEl.classList.toggle("invalid", j.chain_valid === false);
+}
+
+function hideOwnershipBadge() {
+  ownerBadgeEl.textContent = "";
+  ownerBadgeEl.title = "";
+  ownerBadgeEl.style.display = "none";
+  ownerBadgeEl.classList.remove("invalid");
+}
+
+async function checkOwnership(id) {
+  hideOwnershipBadge();
+  try {
+    const r = await fetch("/api/vault/ownership/" + encodeURIComponent(id));
+    if (r.status === 404) return;
+    if (!r.ok) return;
+    showOwnershipBadge(await r.json());
+  } catch (e) { /* ownership check is best-effort */ }
+}
+
+async function genKeypair() {
+  try {
+    const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const raw = await crypto.subtle.exportKey("raw", kp.publicKey);
+    const pub = parseEd25519Pubkey32(bytesToB64(new Uint8Array(raw)));
+    document.getElementById("ownerPubkey").value = pub.hex;
+    try {
+      const pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
+      const pkcs8Bytes = new Uint8Array(pkcs8);
+      // Ed25519 PKCS8 prefix is 16 bytes; the raw 32-byte seed is the tail.
+      sessionPrivKeyB64 = btoa(String.fromCharCode(...pkcs8Bytes.slice(-32)));
+      document.getElementById("ownPrivKey").value = sessionPrivKeyB64;
+      setStatus("Ed25519 keypair generated — private key kept in memory (copyable, never persisted)");
+    } catch (e2) {
+      setStatus("public key generated; private key export unsupported: " + e2);
+    }
+  } catch (e) {
+    setStatus("WebCrypto Ed25519 not supported in this browser: " + e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ownership transfer panel — canonical JSON signing (matches ownership_ledger.py)
+// ---------------------------------------------------------------------------
+
+function b64ToBytes(b64) {
+  // Normalize: strip whitespace/newlines, convert URL-safe alphabet, pad.
+  let s = String(b64).replace(/\s+/g, "")
+    .replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4 !== 0) s += "=";
+  try {
+    return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  } catch (e) {
+    throw new Error("invalid base64 private key: " + e);
+  }
+}
+
+function bytesToB64(bytes) {
+  return btoa(String.fromCharCode(...bytes));
+}
+
+// Shared normalizer: accepts 64-char hex or standard/URL-safe base64 (with or
+// without '=' padding) and returns { bytes: Uint8Array(32), hex, base64 }.
+function parseEd25519Pubkey32(rawInput) {
+  if (typeof rawInput !== "string") {
+    throw new Error("Ed25519 public key must be a non-empty string");
+  }
+  const s = rawInput.trim();
+  if (!s) throw new Error("Ed25519 public key required");
+  if (/^[0-9a-fA-F]{64}$/.test(s)) {
+    const bytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) bytes[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16);
+    return { bytes: bytes, hex: s.toLowerCase(), base64: bytesToB64(bytes) };
+  }
+  let b64 = s.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4 !== 0) b64 += "=";
+  let bytes;
+  try {
+    bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  } catch (e) {
+    throw new Error("invalid Ed25519 public key (expected 64-char hex or base64): " + e);
+  }
+  if (bytes.length !== 32) {
+    throw new Error("Ed25519 public key must be exactly 32 bytes — got " +
+                    bytes.length + " (PKCS8/wrong-length input rejected)");
+  }
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return { bytes: bytes, hex: hex, base64: bytesToB64(bytes) };
+}
+
+// Mirrors Python json.dumps(payload, sort_keys=True, separators=(",", ":"),
+// ensure_ascii=True) — non-ASCII chars are escaped as \uXXXX like Python.
+function canonicalJson(obj) {
+  if (obj === null || typeof obj !== "object") return JSON.stringify(obj);
+  if (Array.isArray(obj)) return "[" + obj.map(canonicalJson).join(",") + "]";
+  return "{" + Object.keys(obj).sort()
+    .map(k => JSON.stringify(k) + ":" + canonicalJson(obj[k])).join(",") + "}";
+}
+
+async function importEd25519Private(b64) {
+  const raw = b64ToBytes(b64);
+  if (raw.length === 32) {
+    // Web Crypto Ed25519 expects PKCS8; wrap the raw 32-byte seed.
+    const prefix = new Uint8Array([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
+      0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]);
+    const pkcs8 = new Uint8Array(prefix.length + raw.length);
+    pkcs8.set(prefix, 0);
+    pkcs8.set(raw, prefix.length);
+    return crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"]);
+  }
+  if (raw.length === 48 || raw.length === 64) {
+    // Full PKCS8 DER (48 bytes) or raw+prefix variants — try direct import.
+    return crypto.subtle.importKey("pkcs8", raw, { name: "Ed25519" }, false, ["sign"]);
+  }
+  throw new Error("Ed25519 private key must be 32 bytes (raw seed) or valid PKCS8 — got " +
+                  raw.length + " bytes");
+}
+
+async function signCanonical(privKeyB64, payloadObj) {
+  const key = await importEd25519Private(privKeyB64);
+  const data = new TextEncoder().encode(canonicalJson(payloadObj));
+  const sig = await crypto.subtle.sign({ name: "Ed25519" }, key, data);
+  return bytesToB64(new Uint8Array(sig));
+}
+
+function setOwnStatus(msg, isErr) {
+  const el = document.getElementById("ownStatus");
+  el.textContent = msg;
+  el.classList.toggle("err", !!isErr);
+}
+
+function anchorLink(txid) {
+  if (!txid) return "";
+  return ' <a href="https://test.whatsonchain.com/tx/' + txid +
+         '" target="_blank" rel="noopener">' + txid.slice(0, 16) + "…</a>";
+}
+
+async function fetchLedgerState(id) {
+  const r = await fetch("/api/vault/ownership/" + encodeURIComponent(id));
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw new Error("GET /api/vault/ownership/" + id + " → HTTP " + r.status +
+                    (j.error ? " — " + j.error : ""));
+  }
+  return j;
+}
+
+async function postOwnership(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw new Error("POST " + path + " → HTTP " + r.status +
+                    (j.error ? " — " + j.error : ""));
+  }
+  return j;
+}
+
+async function doFreeze() {
+  const id = document.getElementById("ownDocId").value.trim() || docId;
+  if (!id) throw new Error("no doc_id — enter one or open a document first");
+  const priv = document.getElementById("ownPrivKey").value.trim();
+  if (!priv) throw new Error("seller private key required");
+  const state = await fetchLedgerState(id);
+  const ownerPub = parseEd25519Pubkey32(state.owner_pubkey);
+  const payload = {
+    action: "FREEZE",
+    doc_id: id,
+    doc_sha256: state.doc_sha256,
+    from_pubkey: ownerPub.hex,
+    to_pubkey: null,
+    prev_tx_hash: state.latest_tx_hash || ""
+  };
+  const signature = await signCanonical(priv, payload);
+  return postOwnership("/api/vault/ownership/freeze", {
+    doc_id: id,
+    doc_sha256: state.doc_sha256,
+    owner_pubkey: ownerPub.hex,
+    signature: signature
+  });
+}
+
+async function doTransfer() {
+  const id = document.getElementById("ownDocId").value.trim() || docId;
+  if (!id) throw new Error("no doc_id — enter one or open a document first");
+  const priv = document.getElementById("ownPrivKey").value.trim();
+  const buyer = parseEd25519Pubkey32(document.getElementById("ownBuyerPub").value).hex;
+  if (!priv) throw new Error("seller private key required");
+  if (!buyer) throw new Error("buyer public key required");
+  const state = await fetchLedgerState(id);
+  const ownerPub = parseEd25519Pubkey32(state.owner_pubkey);
+  const payload = {
+    action: "TRANSFER",
+    doc_id: id,
+    doc_sha256: state.doc_sha256,
+    from_pubkey: ownerPub.hex,
+    to_pubkey: buyer,
+    prev_tx_hash: state.latest_tx_hash || ""
+  };
+  const signature = await signCanonical(priv, payload);
+  return postOwnership("/api/vault/ownership/transfer", {
+    doc_id: id,
+    from_pubkey: ownerPub.hex,
+    to_pubkey: buyer,
+    signature: signature
+  });
+}
+
+function renderTxResult(j, label) {
+  const tx = j.tx || {};
+  setOwnStatus(label + " ok — tx_hash " + (tx.tx_hash || "?").slice(0, 16) + "… · " +
+    "status=" + (tx.status || "?") + " · anchor_status=" + (tx.anchor_status || "NONE") +
+    anchorLink(tx.anchor_txid));
+}
+
+document.getElementById("freezeBtn").addEventListener("click", async () => {
+  setOwnStatus("Freezing...");
+  try {
+    renderTxResult(await doFreeze(), "freeze");
+    await checkOwnership(document.getElementById("ownDocId").value.trim() || docId);
+  } catch (e) { setOwnStatus(String(e.message || e), true); }
+});
+
+document.getElementById("transferBtn").addEventListener("click", async () => {
+  setOwnStatus("Transferring...");
+  try {
+    const j = await doTransfer();
+    const tx = j.tx || {};
+    setOwnStatus("transfer ok — new owner: " + (tx.to_pubkey || "?").slice(0, 16) +
+      "… · chain_valid=" + (tx.chain_valid !== undefined ? tx.chain_valid : "?") +
+      anchorLink(tx.anchor_txid));
+    leaseToken = null;
+    stopRenewal();
+    clearAll();
+    setStatus("ownership transferred — lease cleared");
+    await checkOwnership(document.getElementById("ownDocId").value.trim() || docId);
+  } catch (e) { setOwnStatus(String(e.message || e), true); }
+});
+
+document.getElementById("freezeTransferBtn").addEventListener("click", async () => {
+  setOwnStatus("Freezing...");
+  try {
+    await doFreeze();
+    setOwnStatus("Transferring...");
+    const j = await doTransfer();
+    const tx = j.tx || {};
+    setOwnStatus("Done — transfer ok — new owner: " + (tx.to_pubkey || "?").slice(0, 16) +
+      "… · chain_valid=" + (tx.chain_valid !== undefined ? tx.chain_valid : "?") +
+      anchorLink(tx.anchor_txid));
+    leaseToken = null;
+    stopRenewal();
+    clearAll();
+    setStatus("ownership transferred — lease cleared");
+    await checkOwnership(document.getElementById("ownDocId").value.trim() || docId);
+  } catch (e) { setOwnStatus(String(e.message || e), true); }
+});
+
+function clearAll() {
+  for (const c of tiles) {
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+  }
+}
+
+// Full teardown on revocation/close: stop both timers, drop cached state, and
+// flip the Live Proof badge to REVOKED (if the drawer is open).
+function teardownLease() {
+  stopRenewal();
+  stopProofPolling();
+  leaseToken = null;
+  clearAll();
+  tiles = [];
+  pageIdx = 0;
+  pageCount = 0;
+  updatePageNav();
+  setProofBadge(true);
+}
+
+function setProofBadge(revoked) {
+  const el = document.getElementById("proofRevocation");
+  if (!el) return;
+  el.innerHTML = "";
+  const badge = document.createElement("span");
+  badge.className = "badge" + (revoked ? " revoked" : "");
+  badge.textContent = revoked ? "REVOKED" : "ACTIVE";
+  el.appendChild(badge);
+}
+
+function stopRenewal() {
+  if (renewTimer) { clearInterval(renewTimer); renewTimer = null; }
+}
+
+function startRenewal() {
+  stopRenewal();
+  renewTimer = setInterval(async () => {
+    if (!leaseToken) return;
+    try {
+      const r = await fetch("/api/vault/lease/renew", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + leaseToken }
+      });
+      if (r.status === 401 || r.status === 403 || r.status === 410) {
+        teardownLease();
+        setStatus("lease expired/revoked — canvas cleared");
+        return;
+      }
+      const j = await r.json().catch(() => ({}));
+      if (j.revoked) {
+        teardownLease();
+        setStatus("lease revoked — canvas cleared");
+        return;
+      }
+      leaseToken = j.lease_token;
+      setStatus("lease renewed (session " + sessionId.slice(0, 6) + ")");
+    } catch (e) {
+      setStatus("renew failed: " + e);
+    }
+  }, RENEW_MS);
+}
+
+async function openDoc() {
+  docId = document.getElementById("docId").value.trim();
+  document.getElementById("ownDocId").value = docId;
+  gridEl.innerHTML = "";
+  tiles = [];
+  pageIdx = 0;
+  pageCount = 0;
+  updatePageNav();
+
+  await checkOwnership(docId);
+
+  if (leaseLinkToken) {
+    // Read-only lease-link mode: attach the URL token, skip lease acquisition.
+    leaseToken = leaseLinkToken;
+    sessionId = "lease-link";
+    setStatus("read-only lease link — loading");
+    const probe = await fetch(
+      "/api/vault/tile/" + encodeURIComponent(docId) + "/0?row=0&col=0",
+      { headers: { "Authorization": "Bearer " + leaseToken } }
+    );
+    if (probe.status === 401) {
+      leaseToken = null;
+      clearAll();
+      setStatus("401 — lease link invalid or expired");
+      return;
+    }
+    if (!probe.ok) { setStatus("lease link probe failed: HTTP " + probe.status); return; }
+    const pageCount = await probeLeasePageCount();
+    await loadPage(0, pageCount);
+    startRenewal();
+    return;
+  }
+
+  const ownerPubkey = document.getElementById("ownerPubkey").value.trim();
+  const userId = document.getElementById("userId").value.trim();
+  let userIdentity;
+  if (ownerPubkey) {
+    userIdentity = parseEd25519Pubkey32(ownerPubkey).hex;
+  } else if (userId && userId !== "demo-user") {
+    userIdentity = userId;
+  } else {
+    if (userId === "demo-user" && hasDocFromUrl()) {
+      setStatus("missing #token= fragment — the lease token was likely stripped during an auth redirect; reopen the lease link (#token=…)");
+    } else {
+      setStatus("enter an owner pubkey (or a real user_id) — 'demo-user' is not accepted for gated docs");
+    }
+    return;
+  }
+
+  const r = await fetch("/api/vault/lease", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userIdentity, doc_id: docId })
+  });
+  if (r.status === 403) {
+    setStatus("403 — ownership gate blocked access (enter active owner pubkey)");
+    return;
+  }
+  if (!r.ok) { setStatus("lease failed: HTTP " + r.status); return; }
+  const j = await r.json();
+  leaseToken = j.lease_token;
+  sessionId = j.session_id;
+  setStatus("lease acquired — " + j.page_count + " pages");
+  startRenewal();
+  await loadPage(0, j.page_count);
+}
+
+async function probeLeasePageCount() {
+  // Probe the last page index to derive page_count (best-effort).
+  for (let idx = 64; idx >= 0; idx--) {
+    const r = await fetch(
+      "/api/vault/tile/" + encodeURIComponent(docId) + "/" + idx +
+      "?row=0&col=0",
+      { headers: { "Authorization": "Bearer " + leaseToken } }
+    );
+    if (r.status === 404) continue;
+    if (r.status === 401 || r.status === 403 || r.status === 410) { teardownLease(); return 0; }
+    if (r.ok) return idx + 1;
+    return 1;
+  }
+  return 0;
+}
+
+async function gotoPage(idx) {
+  if (idx < 0 || idx >= pageCount) return;
+  pageIdx = idx;
+  updatePageNav();
+  clearAll();
+  gridEl.innerHTML = "";
+  tiles = [];
+  await loadPageTiles();
+}
+
+async function loadPage(idx, count) {
+  pageCount = count;
+  updatePageNav();
+  await loadPageTiles();
+}
+
+async function loadPageTiles() {
+  const cols = Math.min(Math.ceil(window.innerWidth / TILE_PX), 3);
+  gridEl.style.display = "grid";
+  gridEl.style.gridTemplateColumns = `repeat(${cols}, ${TILE_PX}px)`;
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < cols; col++) {
+      const c = document.createElement("canvas");
+      c.className = "tile";
+      c.width = TILE_PX;
+      c.height = TILE_PX;
+      c.addEventListener("contextmenu", e => e.preventDefault());
+      const ok = await drawTile(c, row, col);
+      if (!ok) break;
+      gridEl.appendChild(c);
+      tiles.push(c);
+    }
+  }
+}
+
+async function drawTile(canvas, row, col) {
+  const r = await fetch(
+    "/api/vault/tile/" + encodeURIComponent(docId) + "/" + pageIdx +
+    "?row=" + row + "&col=" + col,
+    { headers: { "Authorization": "Bearer " + leaseToken } }
+  );
+  if (r.status === 401 || r.status === 403 || r.status === 410) {
+    teardownLease();
+    setStatus("401 — lease invalid, canvas cleared");
+    return;
+  }
+  if (r.status === 404) return false;
+  if (!r.ok) return;
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.onload = () => {
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Step 1: Vault Check-In (upload) + My Docs
+// ---------------------------------------------------------------------------
+
+function setUploadStatus(msg, isErr) {
+  const el = document.getElementById("uploadStatus");
+  el.textContent = msg;
+  el.classList.toggle("err", !!isErr);
+}
+
+async function computeFileSha256(file) {
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+document.getElementById("upHashBtn").addEventListener("click", async () => {
+  const file = document.getElementById("upFile").files[0];
+  if (!file) { setUploadStatus("select a PDF file first", true); return; }
+  try {
+    setUploadStatus("computing SHA-256...");
+    const hex = await computeFileSha256(file);
+    document.getElementById("upSha").value = hex;
+    setUploadStatus("sha256 computed — sign this digest with your Ed25519 private key, then paste the hex signature");
+  } catch (e) { setUploadStatus(String(e.message || e), true); }
+});
+
+async function doUpload() {
+  const file = document.getElementById("upFile").files[0];
+  if (!file) throw new Error("select a PDF file first");
+  const pubkey = parseEd25519Pubkey32(document.getElementById("upPubkey").value).hex;
+  const sig = document.getElementById("upSig").value.trim();
+  if (!sig) throw new Error("signature required");
+  const fd = new FormData();
+  fd.append("file", file, file.name);
+  fd.append("owner_pubkey", pubkey);
+  fd.append("signature", sig);
+  const r = await fetch("/api/vault/upload", { method: "POST", body: fd });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 401 || r.status === 403) {
+      throw new Error("signature rejected (401/403) — verify the hex Ed25519 signature over the file's SHA-256 hex digest");
+    }
+    throw new Error("upload failed: HTTP " + r.status + (j.error ? " — " + j.error : ""));
+  }
+  return j;
+}
+
+document.getElementById("upSubmitBtn").addEventListener("click", async () => {
+  setUploadStatus("checking in...");
+  try {
+    const j = await doUpload();
+    document.getElementById("docId").value = j.doc_id;
+    document.getElementById("ownDocId").value = j.doc_id;
+    document.getElementById("ownerPubkey").value =
+      j.owner_pubkey ? parseEd25519Pubkey32(j.owner_pubkey).hex : pubkey;
+    setUploadStatus("uploaded: " + j.original_name + " · sha256 " + j.sha256.slice(0, 16) +
+                    "… · " + j.page_count + " pages");
+    await openDoc();
+  } catch (e) { setUploadStatus(String(e.message || e), true); }
+});
+
+document.getElementById("upRefreshBtn").addEventListener("click", async () => {
+  const pubkey = document.getElementById("upPubkey").value.trim();
+  const listEl = document.getElementById("myDocsList");
+  listEl.innerHTML = "";
+  if (!pubkey) { setUploadStatus("enter owner_pubkey first", true); return; }
+  try {
+    setUploadStatus("loading my docs...");
+    const r = await fetch("/api/vault/docs?owner_pubkey=" +
+                          encodeURIComponent(parseEd25519Pubkey32(pubkey).hex));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error("HTTP " + r.status + (j.error ? " — " + j.error : ""));
+    const docs = j.docs || [];
+    if (!docs.length) { setUploadStatus("no documents for this owner_pubkey"); return; }
+    for (const d of docs) {
+      const b = document.createElement("button");
+      b.textContent = d.original_name + " (" + (d.sha256 || "").slice(0, 8) + "…)";
+      b.title = d.doc_id;
+      b.addEventListener("click", () => {
+        document.getElementById("docId").value = d.doc_id;
+        document.getElementById("ownDocId").value = d.doc_id;
+        document.getElementById("ownerPubkey").value =
+          d.owner_pubkey ? parseEd25519Pubkey32(d.owner_pubkey).hex : pubkey;
+        setUploadStatus("loaded " + d.original_name + " — opening");
+        openDoc();
+      });
+      listEl.appendChild(b);
+    }
+    setUploadStatus(docs.length + " document(s)");
+  } catch (e) { setUploadStatus(String(e.message || e), true); }
+});
+
+document.getElementById("openBtn").addEventListener("click", openDoc);
+document.getElementById("prevPageBtn").addEventListener("click", () => gotoPage(pageIdx - 1));
+document.getElementById("nextPageBtn").addEventListener("click", () => gotoPage(pageIdx + 1));
+document.getElementById("genKeyBtn").addEventListener("click", genKeypair);
+ownerBadgeEl.addEventListener("click", () => {
+  const t = ownerBadgeEl.title;
+  if (t) navigator.clipboard.writeText(t).catch(() => {});
+});
+document.getElementById("closeBtn").addEventListener("click", async () => {
+  stopRenewal();
+  stopProofPolling();
+  clearAll();
+  tiles = [];
+  pageIdx = 0;
+  pageCount = 0;
+  updatePageNav();
+  let closed = false;
+  if (leaseToken && !leaseLinkToken) {
+    try {
+      const r = await fetch("/api/vault/lease/close", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + leaseToken }
+      });
+      closed = r.ok;
+      if (r.status === 401 || r.status === 403 || r.status === 410) {
+        // Already revoked/expired server-side — treat close as a revocation.
+        teardownLease();
+        setProofBadge(true);
+        setStatus("lease closed (server reported revoked/expired)");
+        return;
+      }
+    } catch (e) { /* network failure — still tear down locally */ }
+  }
+  leaseToken = null;
+  setProofBadge(true);
+  setStatus(closed ? "lease closed" : "lease closed locally");
+});
+
+// ---------------------------------------------------------------------------
+// Live Proof drawer — polls GET /api/vault/session/{sid}/proof while open
+// ---------------------------------------------------------------------------
+
+let proofTimer = null;
+
+function setProofStatus(msg, isErr) {
+  const el = document.getElementById("proofStatus");
+  el.textContent = msg;
+  el.classList.toggle("err", !!isErr);
+}
+
+// Extract the session id from a lease JWT payload (client-side decode only;
+// the server re-verifies the signature). Never exposes the raw token.
+function sidFromToken(token) {
+  try {
+    const part = token.split(".")[1];
+    const json = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof json.sid === "string" && json.sid ? json.sid : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function proofCopyBtn(value) {
+  const b = document.createElement("button");
+  b.className = "copyBtn";
+  b.textContent = "copy";
+  b.addEventListener("click", () => {
+    navigator.clipboard.writeText(value).catch(() => {});
+  });
+  return b;
+}
+
+function proofKv(label, value, copyable, tip) {
+  const div = document.createElement("div");
+  div.className = "kv";
+  if (tip) div.title = tip;
+  const lbl = document.createElement("span");
+  lbl.className = "lbl";
+  lbl.textContent = label + ": ";
+  div.appendChild(lbl);
+  // The value lives in its own span so the copy button (a sibling, never a
+  // child of this span) can't be swept into a selection of the value text.
+  const val = document.createElement("span");
+  val.className = "val";
+  val.textContent = value == null ? "—" : String(value);
+  div.appendChild(val);
+  if (copyable && value) div.appendChild(proofCopyBtn(String(value)));
+  return div;
+}
+
+
+let latestProofPayload = null;
+function cleanHex64(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(s) ? s : "";
+}
+async function sha256HexFromConcatHex(hexPair) {
+  const clean = hexPair.toLowerCase();
+  if (!/^[0-9a-f]+$/.test(clean) || clean.length % 2 !== 0) throw new Error("invalid_hex_pair");
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < clean.length; i += 2) bytes[i / 2] = parseInt(clean.slice(i, i + 2), 16);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function verifyMerkleProofClient(proof) {
+  const anchor = proof?.anchor || {};
+  const root = cleanHex64(anchor.merkle_root);
+  const txid = cleanHex64(anchor.anchor_txid);
+  if (!root || !txid) return { status: "UNVERIFIED", detail: "missing or malformed merkle_root / anchor_txid" };
+  const steps = Array.isArray(proof.merkle_proof) ? proof.merkle_proof : [];
+  let acc = cleanHex64(proof.leaf_hash || proof.tx_hash || (steps.length === 0 ? root : ""));
+  if (!acc) return { status: "UNVERIFIED", detail: "missing leaf_hash/tx_hash for multi-leaf proof" };
+  for (const step of steps) {
+    const sib = cleanHex64(step?.hash);
+    if (!sib) return { status: "MISMATCH", detail: "invalid sibling hash in merkle_proof" };
+    acc = await sha256HexFromConcatHex(step?.position === "left" ? sib + acc : acc + sib);
+  }
+  if (acc !== root) return { status: "MISMATCH", detail: "merkle_root_mismatch" };
+  const backend = String(anchor.anchor_backend || "bsv_testnet").toLowerCase();
+  const base = (backend === "bsv_mainnet" || backend === "mainnet")
+    ? "https://api.whatsonchain.com/v1/bsv/main/tx/hash/"
+    : "https://api.whatsonchain.com/v1/bsv/test/tx/hash/";
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const resp = await fetch(base + encodeURIComponent(txid), { signal: ctrl.signal, headers: { Accept: "application/json" } });
+    if (!resp.ok) return { status: "UNVERIFIED", detail: "lookup_blocked_" + resp.status };
+    const txJson = await resp.json();
+    const ok = String(txJson?.txid || "").toLowerCase() === txid && JSON.stringify(txJson).toLowerCase().includes(root);
+    return ok
+      ? { status: "VALID", detail: "client-side integrity check only (not server auth / Ed25519)" }
+      : { status: "MISMATCH", detail: "root_not_in_tx_payload" };
+  } catch (err) {
+    return { status: "UNVERIFIED", detail: err?.name === "AbortError" ? "lookup_timeout" : "lookup_blocked" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function setVerifyUi(state, detail) {
+  const badge = document.getElementById("proofVerifyStatus");
+  if (!badge) return;
+  badge.className = "badge " + (state === "VALID" ? "pass" : state === "MISMATCH" ? "fail" : "warn");
+  badge.textContent = state + ": " + detail;
+}
+function bindProofVerifyButton() {
+  const btn = document.getElementById("proofVerifyBtn");
+  if (!btn || btn.dataset.bound === "1") return;
+  btn.dataset.bound = "1";
+  btn.addEventListener("click", async () => {
+    if (!latestProofPayload) { setVerifyUi("UNVERIFIED", "no in-memory proof loaded yet"); return; }
+    btn.disabled = true;
+    setVerifyUi("CHECKING", "hashing & querying WhatsOnChain...");
+    try { const r = await verifyMerkleProofClient(latestProofPayload); setVerifyUi(r.status, r.detail); }
+    finally { btn.disabled = false; }
+  });
+}
+
+function renderProof(j) {
+  setProofBadge(!!j.revoked);
+  latestProofPayload = j;
+  bindProofVerifyButton();
+  if (j.revoked_at) revEl.appendChild(proofKv("revoked_at", j.revoked_at, false, "UTC timestamp when the lease was revoked server-side"));
+  if (j.expires_at_utc) revEl.appendChild(proofKv("expires_at_utc", j.expires_at_utc, false, "UTC timestamp when the lease TTL expires"));
+
+  const countsEl = document.getElementById("proofCounts");
+  countsEl.innerHTML = "";
+  const counts = j.counts || {};
+  const countTips = {
+    LEASE_ISSUED: "Number of leases issued for this session/document",
+    TILE_SERVED: "Number of tile requests served from the vault",
+    LEASE_CLOSED: "Number of leases closed/released"
+  };
+  for (const k of ["LEASE_ISSUED", "TILE_SERVED", "LEASE_CLOSED"]) {
+    countsEl.appendChild(proofKv(k, counts[k] != null ? counts[k] : 0, false, countTips[k]));
+  }
+
+  const anchorEl = document.getElementById("proofAnchor");
+  anchorEl.innerHTML = "";
+  const a = j.anchor;
+  if (!a) {
+    anchorEl.appendChild(proofKv("anchor", "—", false, "No BSV anchor recorded yet for this session"));
+  } else {
+    anchorEl.appendChild(proofKv("batch_id", a.batch_id, false, "Identifier of the anchor batch grouping this document's tiles"));
+    anchorEl.appendChild(proofKv("merkle_root", a.merkle_root, true, "Merkle root committing to the document's tiles; NULL/unpopulated rows show —"));
+    anchorEl.appendChild(proofKv("anchor_backend", a.anchor_backend, false, "Backend service that produced the anchor (e.g., BSV anchor service)"));
+    const vb = document.createElement("span");
+    vb.className = "badge " + (a.verified ? "pass" : "fail");
+    vb.textContent = a.verified ? "verified" : "unverified";
+    anchorEl.appendChild(vb);
+    if (a.anchor_txid) {
+      const kv = proofKv("anchor_txid", a.anchor_txid, true, "On-chain transaction id of the anchor, verifiable on a BSV explorer");
+      const backend = String(a.anchor_backend || "").toLowerCase();
+      const txid = String(a.anchor_txid);
+      if (/^[0-9a-f]{64}$/i.test(txid) && (backend === "bsv_testnet" || backend === "testnet")) {
+        // Link lives strictly inside the .val span (a sibling of proofCopyBtn),
+        // so copying the TXID never pulls "copy" into the clipboard/selection.
+        const val = kv.querySelector(".val");
+        const link = document.createElement("a");
+        link.href = "https://test.whatsonchain.com/tx/" + encodeURIComponent(txid);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = txid;
+        val.textContent = "";
+        val.appendChild(link);
+      }
+      anchorEl.appendChild(kv);
+    }
+  }
+
+  const eventsEl = document.getElementById("proofEvents");
+  eventsEl.innerHTML = "";
+  const events = j.events || [];
+  if (!events.length) {
+    eventsEl.appendChild(document.createTextNode("—"));
+  }
+  for (const ev of events) {
+    const line = document.createElement("div");
+    const bits = [ev.event, ev.ts_utc];
+    if (ev.page != null) bits.push("p" + ev.page + " r" + ev.row + "c" + ev.col);
+    line.textContent = bits.filter(Boolean).join(" · ");
+    line.title = "Event: " + ev.event + (ev.ts_utc ? " at " + ev.ts_utc : "") + (ev.page != null ? " (page " + ev.page + ", row " + ev.row + ", col " + ev.col + ")" : "");
+    eventsEl.appendChild(line);
+  }
+}
+
+function stopProofPolling() {
+  if (proofTimer) { clearInterval(proofTimer); proofTimer = null; }
+}
+
+async function pollProof() {
+  const sid = sessionId && sessionId !== "lease-link"
+    ? sessionId
+    : (leaseToken ? sidFromToken(leaseToken) : null);
+  if (!sid) {
+    setProofStatus("no active session — open a document first", true);
+    return;
+  }
+  try {
+    const r = await fetch("/api/vault/session/" + encodeURIComponent(sid) + "/proof", {
+      headers: leaseToken ? { "Authorization": "Bearer " + leaseToken } : {}
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 || r.status === 403 || r.status === 410 || j.revoked) {
+      // Lease is dead server-side: stop polling and renewal immediately so no
+      // stale ACTIVE badge or LEASE_RENEWED ticks linger.
+      stopProofPolling();
+      stopRenewal();
+      leaseToken = null;
+      setProofBadge(true);
+      setProofStatus(j.error || (r.status === 410 ? "lease revoked/expired" : "HTTP " + r.status), true);
+      return;
+    }
+    if (!r.ok) { setProofStatus("proof failed: HTTP " + r.status, true); return; }
+    renderProof(j);
+    setProofStatus("live — polling every 3s");
+  } catch (e) {
+    setProofStatus("proof unreachable: " + (e.message || e), true);
+  }
+}
+
+function openProofDrawer() {
+  document.getElementById("proofDrawer").classList.add("open");
+  pollProof();
+  stopProofPolling();
+  proofTimer = setInterval(pollProof, 3000);
+}
+
+function closeProofDrawer() {
+  stopProofPolling();
+  document.getElementById("proofDrawer").classList.remove("open");
+}
+
+document.getElementById("proofBtn").addEventListener("click", openProofDrawer);
+document.getElementById("proofCloseBtn").addEventListener("click", closeProofDrawer);
+window.addEventListener("beforeunload", stopProofPolling);
+
+// On load, ?doc= (or ?doc_id=) populates the #docId field before opening.
+function hasDocFromUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const h = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    return Boolean((q.get("doc") || q.get("doc_id") || h.get("doc") || h.get("doc_id") || "").trim());
+  } catch (e) {
+    return false;
+  }
+}
+
+function applyDocFromUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const h = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const docFromUrl = (q.get("doc") || q.get("doc_id") || h.get("doc") || h.get("doc_id") || "").trim();
+    if (docFromUrl) {
+      const docInput = document.getElementById("docId");
+      docInput.value = docFromUrl;
+      docInput.readOnly = true;
+    }
+  } catch (e) { /* best-effort */ }
+}
+
+// Boot: read-only lease-link mode if ?lease=/#lease= is present.
+// Token resolution order: ?lease= query param, then #token=/#lease= fragment
+// (scrubbed from the URL immediately), then postMessage from a parent frame.
+// The token never touches storage, DOM text/attributes, or the proof drawer.
+applyDocFromUrl();
+leaseLinkToken = parseLeaseLinkToken();
+if (!leaseLinkToken) leaseLinkToken = consumeFragmentToken();
+if (leaseLinkToken) {
+  applyReadOnlyMode();
+  openDoc();
+} else {
+  // Clean non-fatal prompt: a lease token is required. No /proof polls fire
+  // until a token exists (polling only starts via openProofDrawer).
+  installPostMessageBootstrap();
+  setStatus("a lease token is required — open a lease link (#token=…), or send the token via postMessage");
+}
+</script>
+
+<script>
+(() => {
+  const cleanHex = (v) => {
+    const s = String(v || "").trim().toLowerCase().replace(/copy$/i, "");
+    return /^[0-9a-f]{64}$/.test(s) ? s : "";
+  };
+  async function sha256Hex(hexConcat) {
+    const bytes = new Uint8Array(hexConcat.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hexConcat.slice(i * 2, i * 2 + 2), 16);
+    const buf = await crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  function readAnchorFromDom() {
+    const txt = document.body.innerText || "";
+    const rootM = txt.match(/merkle_root[:\s]+([0-9a-f]{64}(?:copy)?)/i);
+    const txM = txt.match(/anchor_txid[:\s]+([0-9a-f]{64}(?:copy)?)/i);
+    const netM = txt.match(/anchor_backend[:\s]+(bsv_(?:testnet|mainnet))/i);
+    return {
+      root: cleanHex(rootM && rootM[1]),
+      txid: cleanHex(txM && txM[1]),
+      net: (netM && netM[1].toLowerCase()) || "bsv_testnet",
+    };
+  }
+  async function verifyCurrentProof() {
+    const statusEl = document.getElementById("ccVerifyStatus");
+    const linkEl = document.getElementById("ccWocLink");
+    const proof = window.__latestProofPayload || {};
+    const dom = readAnchorFromDom();
+    const root = cleanHex(proof?.anchor?.merkle_root) || dom.root;
+    const txid = cleanHex(proof?.anchor?.anchor_txid) || dom.txid;
+    const net = (proof?.anchor?.anchor_backend || dom.net || "bsv_testnet").toLowerCase();
+    if (!root || !txid) {
+      if (statusEl) statusEl.textContent = "UNVERIFIED: missing 64-hex root/txid";
+      return;
+    }
+    const baseWeb = net.includes("main") ? "https://whatsonchain.com/tx/" : "https://test.whatsonchain.com/tx/";
+    const baseApi = net.includes("main")
+      ? "https://api.whatsonchain.com/v1/bsv/main/tx/hash/"
+      : "https://api.whatsonchain.com/v1/bsv/test/tx/hash/";
+    if (linkEl) { linkEl.href = baseWeb + encodeURIComponent(txid); linkEl.style.display = "inline"; }
+
+    const steps = Array.isArray(proof.merkle_proof) ? proof.merkle_proof : [];
+    let acc = cleanHex(proof.leaf_hash || proof.tx_hash || (steps.length === 0 ? root : ""));
+    if (!acc) {
+      if (statusEl) statusEl.textContent = "UNVERIFIED: no leaf hash for multi-leaf proof";
+      return;
+    }
+    for (const s of steps) {
+      const sib = cleanHex(s && s.hash);
+      if (!sib) { if (statusEl) statusEl.textContent = "MISMATCH: bad sibling hash"; return; }
+      acc = await sha256Hex((s && s.position === "left") ? (sib + acc) : (acc + sib));
+    }
+    if (acc !== root) {
+      if (statusEl) statusEl.textContent = "MISMATCH: computed root != merkle_root";
+      return;
+    }
+    if (statusEl) statusEl.textContent = "CHECKING WhatsOnChain...";
+    try {
+      const r = await fetch(baseApi + encodeURIComponent(txid), { cache: "no-store" });
+      if (!r.ok) { statusEl.textContent = "UNVERIFIED: API HTTP " + r.status; return; }
+      const j = await r.json();
+      const hit = String(j?.txid || "").toLowerCase() === txid && JSON.stringify(j).toLowerCase().includes(root);
+      statusEl.textContent = hit
+        ? "VALID (Merkle + explorer match; client-side only)"
+        : "MISMATCH: root not found in tx payload";
+    } catch {
+      statusEl.textContent = "UNVERIFIED: network/CORS blocked";
+    }
+  }
+  const hook = () => {
+    const btn = document.getElementById("ccVerifyMerkleBtn");
+    if (btn && !btn.dataset.wired) {
+      btn.dataset.wired = "1";
+      btn.addEventListener("click", verifyCurrentProof);
+    }
+    const { txid, net } = readAnchorFromDom();
+    const linkEl = document.getElementById("ccWocLink");
+    if (txid && linkEl) {
+      linkEl.href = (net.includes("main") ? "https://whatsonchain.com/tx/" : "https://test.whatsonchain.com/tx/") + encodeURIComponent(txid);
+      linkEl.style.display = "inline";
+    }
+  };
+  document.addEventListener("DOMContentLoaded", hook);
+  new MutationObserver(hook).observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
+
+</body>
+</html>

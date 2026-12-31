@@ -124,12 +124,20 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp
 
     <div class="form-group hidden" id="ollamaUrlGroup">
       <label>Ollama URL</label>
-      <input type="text" id="ollamaUrl" value="{ollama_input_url}" placeholder="http://localhost:11434">
+      <input type="text" id="ollamaUrl" list="llmEndpointList" value="{ollama_input_url}" placeholder="http://localhost:11434">
     </div>
 
     <div class="form-group hidden" id="customUrlGroup">
       <label>Base URL</label>
-      <input type="text" id="customUrl" value="{html.escape(custom_url_value)}" placeholder="http://localhost:8080">
+      <input type="text" id="customUrl" list="llmEndpointList" value="{html.escape(custom_url_value)}" placeholder="http://localhost:8080">
+    </div>
+
+    <datalist id="llmEndpointList"></datalist>
+    <datalist id="diffusionEndpointList"></datalist>
+    <datalist id="ttsEndpointList"></datalist>
+    <div class="btn-row" style="margin-bottom:12px">
+      <button type="button" class="btn btn-secondary" id="scanPortsBtn" onclick="scanLocalEndpoints()">🔍 Scan Local Ports</button>
+      <span class="status" id="scanPortsStatus"></span>
     </div>
 
     <div class="form-group">
@@ -169,7 +177,7 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp
 
     <div class="form-group">
       <label>Diffusion Worker URL</label>
-      <input type="text" id="diffusionWorkerUrl" value="{diffusion_input_url}" placeholder="http://127.0.0.1:8189">
+      <input type="text" id="diffusionWorkerUrl" list="diffusionEndpointList" value="{diffusion_input_url}" placeholder="http://127.0.0.1:8189">
       <label style="cursor:pointer;display:flex;align-items:center;gap:8px;margin-top:8px">
         <input type="checkbox" id="diffusionEnabled" style="width:auto;accent-color:var(--accent)"{diffusion_checked}>
         Enable local image generation / editing
@@ -183,7 +191,7 @@ body{{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monosp
 
     <div class="form-group">
       <label>Text-to-Speech (BlueTTS)</label>
-      <input type="text" id="ttsBaseUrl" value="{tts_input_url}" placeholder="http://localhost:8000/v1">
+      <input type="text" id="ttsBaseUrl" list="ttsEndpointList" value="{tts_input_url}" placeholder="http://localhost:8000/v1">
       <div class="btn-row" style="margin-top:6px">
         <select id="ttsVoice" style="width:48%" title="Default voice">{tts_voice_options}</select>
         <select id="ttsFormat" style="width:48%" title="Audio format">{tts_format_options}</select>
@@ -272,6 +280,35 @@ function updateEndpointWarning() {{
     w.style.display = localLan ? 'none' : 'block';
     n.style.display = localLan ? 'block' : 'none';
   }}
+}}
+
+function scanLocalEndpoints() {{
+  const status = document.getElementById('scanPortsStatus');
+  if (status) {{ status.textContent = 'Scanning...'; status.className = 'status'; }}
+  fetch('/api/endpoints/discover')
+    .then(r => r.json())
+    .then(data => {{
+      const eps = data.endpoints || [];
+      const fill = (listId, role) => {{
+        const dl = document.getElementById(listId);
+        if (!dl) return;
+        const urls = [...new Set(eps.filter(e => e.role === role).map(e => e.url.replace(/(\\/api\\/tags|\\/health|\\/v1\\/models|\\/system_stats|\\/)\\/?$/, '').replace(/\\/$/, '')))];
+        dl.innerHTML = urls.map(u => '<option value="' + u + '">').join('');
+      }};
+      fill('llmEndpointList', 'llm');
+      fill('diffusionEndpointList', 'diffusion');
+      fill('ttsEndpointList', 'tts');
+      const ollama = document.getElementById('ollamaUrl');
+      const custom = document.getElementById('customUrl');
+      if (ollama && !ollama.value) {{
+        const first = eps.find(e => e.role === 'llm');
+        if (first) ollama.value = first.url.replace(/\\/api\\/tags$/, '');
+      }}
+      if (status) status.textContent = eps.length ? eps.length + ' live endpoint(s)' : 'None found';
+    }})
+    .catch(e => {{
+      if (status) {{ status.textContent = 'Scan failed: ' + e.message; status.className = 'status err'; }}
+    }});
 }}
 
 function onProviderChange() {{
@@ -466,6 +503,7 @@ function togTheme(){{
 document.getElementById('ollamaUrl').addEventListener('input', updateEndpointWarning);
 document.getElementById('customUrl').addEventListener('input', updateEndpointWarning);
 onProviderChange();
+scanLocalEndpoints();
 selectedModelName = savedModelFromServer || selectedModelName;
 renderSelectedModel();
 document.getElementById('togBtn').addEventListener('click',togTheme);

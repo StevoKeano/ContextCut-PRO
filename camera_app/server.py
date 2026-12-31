@@ -4,6 +4,7 @@
 Standalone, no external deps beyond fastapi/uvicorn (already installed).
 Binds 0.0.0.0:8787. Frontend served at /, API at /api/*.
 """
+import asyncio
 import base64
 import io
 import os
@@ -193,7 +194,9 @@ async def interpret(request: Request):
     if upload is None:
         return JSONResponse({"error": "no photo uploaded"}, status_code=400)
 
+    t0 = time.perf_counter()
     data = await upload.read()
+    t_body = time.perf_counter()
     if len(data) > MAX_UPLOAD_BYTES:
         return JSONResponse({"error": "photo too large (max 12 MB)"}, status_code=413)
     if not data:
@@ -206,6 +209,7 @@ async def interpret(request: Request):
         "Focus on what is most notable. Be direct."
     )
 
+    t_vlm0 = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=120) as client:
             r = await client.post(
@@ -221,40 +225,47 @@ async def interpret(request: Request):
             text = r.json().get("response", "").strip()
     except Exception as exc:
         return JSONResponse({"error": f"vision failed: {exc}"}, status_code=502)
+    t_vlm1 = time.perf_counter()
 
     if not text:
         return JSONResponse({"error": "vision returned empty response"}, status_code=502)
     print(f"[INTERPRET] ({len(data) // 1024} KB) {text}", flush=True)
 
-    audio_url = ""
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(2.5, read=20.0)) as client:
-            r = await client.post(
-                TTS_URL + "/audio/speech",
-                json={
-                    "model": "bluev3",
-                    "input": text,
-                    "voice": TTS_VOICE,
-                    "response_format": "wav",
-                    "speed": 1.0,
-                },
-            )
-            if r.status_code == 200 and r.content:
-                audio_id = uuid.uuid4().hex
-                AUDIO_CACHE[audio_id] = r.content
-                AUDIO_CACHE_ORDER.append(audio_id)
-                while len(AUDIO_CACHE_ORDER) > 8:
-                    AUDIO_CACHE.pop(AUDIO_CACHE_ORDER.pop(0), None)
-                audio_url = f"/api/audio/{audio_id}"
-    except Exception:
-        pass  # frontend falls back to speechSynthesis
+    async def _run_tts():
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(2.5, read=20.0)) as client:
+                r = await client.post(
+                    TTS_URL + "/audio/speech",
+                    json={
+                        "model": "bluev3",
+                        "input": text,
+                        "voice": TTS_VOICE,
+                        "response_format": "wav",
+                        "speed": 1.0,
+                    },
+                )
+                if r.status_code == 200 and r.content:
+                    audio_id = uuid.uuid4().hex
+                    AUDIO_CACHE[audio_id] = r.content
+                    AUDIO_CACHE_ORDER.append(audio_id)
+                    while len(AUDIO_CACHE_ORDER) > 8:
+                        AUDIO_CACHE.pop(AUDIO_CACHE_ORDER.pop(0), None)
+                    return f"/api/audio/{audio_id}"
+        except Exception:
+            pass  # frontend falls back to speechSynthesis
+        return ""
 
-    # Optional JEPA sidecar log (non-blocking, best-effort)
-    try:
-        async with httpx.AsyncClient(timeout=5) as client:
-            await client.post(JEPA_EMBED_URL, json={"image_b64": image_b64})
-    except Exception:
-        pass
+    async def _run_jepa():
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
+                await client.post(JEPA_EMBED_URL, json={"image_b64": image_b64})
+        except Exception:
+            pass
+
+    t_par0 = time.perf_counter()
+    audio_url, _ = await asyncio.gather(_run_tts(), _run_jepa())
+    t_par1 = time.perf_counter()
+    print(f"[TIMING] body_ms={(t_body - t0) * 1000:.0f} vlm_ms={(t_vlm1 - t_vlm0) * 1000:.0f} tts_and_jepa_ms={(t_par1 - t_par0) * 1000:.0f} total_ms={(t_par1 - t0) * 1000:.0f}", flush=True)
 
     return {"text": text, "speech": text, "audio_url": audio_url}
 
