@@ -975,9 +975,15 @@ def _ledger_anchor_for_doc(doc_id: str) -> dict | None:
     verified = False
     if anchor_txid:
         try:
+            import os
             import bsv_anchor
+            raw_min_conf = os.getenv("CC_ANCHOR_MIN_CONFIRMATIONS", "0").strip()
+            try:
+                min_conf = max(0, int(raw_min_conf))
+            except ValueError:
+                min_conf = 0
             verified = bool(bsv_anchor.BsvTestnetAnchor().verify_anchor_v2(
-                anchor_txid, merkle_root))
+                anchor_txid, merkle_root, min_confirmations=min_conf))
         except Exception:
             verified = False
     return {
