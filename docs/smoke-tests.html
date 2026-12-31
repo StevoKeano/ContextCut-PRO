@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ContextCut-PRO Safe Smoke Test Runner</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --panel-2: #1f2630;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      padding: 18px 24px;
+    }
+    header h1 {
+      margin: 0 0 6px;
+      font-size: 1.25rem;
+      font-weight: 650;
+    }
+    header p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    main {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 20px 24px 56px;
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 18px;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    input[type="text"] {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary {
+      background: #1f6feb;
+      border-color: #388bfd;
+      color: #fff;
+    }
+    .progress {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 14px;
+      overflow: hidden;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 14px;
+      background: rgba(255, 255, 255, 0.02);
+      border-bottom: 1px solid var(--border);
+    }
+    .card-head input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--ok);
+      cursor: pointer;
+    }
+    .card-title { font-weight: 600; font-size: 0.96rem; }
+    .badge {
+      font-size: 0.72rem;
+      font-family: var(--mono);
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+    .badge.safe { color: var(--ok); border-color: rgba(63, 185, 80, 0.4); }
+    .badge.synth { color: var(--warn); border-color: rgba(210, 153, 34, 0.45); }
+    .card-head .copy-btn { margin-left: auto; padding: 4px 10px; font-size: 0.78rem; }
+    .card-desc {
+      padding: 9px 14px 0;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    pre {
+      margin: 10px 14px 14px;
+      padding: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      line-height: 1.45;
+    }
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.7);
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 20;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(920px, 100%);
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+    }
+    .modal pre { margin: 14px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ContextCut-PRO Safe Smoke Test Runner</h1>
+    <p>Zero-mutation bash checks for <code>openclaw</code>. No kills, no deletes of live data, no external CDNs.</p>
+  </header>
+
+  <main>
+    <section class="controls">
+      <label>
+        Repo Root
+        <input id="repoRoot" type="text" value="/home/steve/dev/ContextCut-PRO" />
+      </label>
+      <label>
+        Audit DB Path
+        <input id="auditDb" type="text" value="/var/lib/contextcut/lease_audit.db" />
+      </label>
+      <label>
+        Tile Gate URL
+        <input id="gateUrl" type="text" value="http://127.0.0.1:8790" />
+      </label>
+      <label>
+        Windows 4090 / JEPA Host
+        <input id="winHost" type="text" value="192.168.137.1" />
+      </label>
+    </section>
+
+    <div class="toolbar">
+      <button class="primary" id="buildBundleBtn">Generate Copyable Safe Bundle</button>
+      <button id="clearChecksBtn">Reset Checkboxes</button>
+      <span class="progress" id="progressLabel">0 / 0 verified</span>
+    </div>
+
+    <div id="cards"></div>
+  </main>
+
+  <div class="modal-backdrop" id="bundleModal" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <span>Combined Safe Smoke Script</span>
+        <div>
+          <button id="copyBundleBtn">Copy Script</button>
+          <button id="closeModalBtn">Close</button>
+        </div>
+      </div>
+      <pre id="bundleCode"></pre>
+    </div>
+  </div>
+
+  <script>
+    const TESTS = [
+      {
+        id: "svc_cwd",
+        title: "1. Systemd CWD & Health Endpoints",
+        tier: "safe",
+        desc: "Confirms tile-gate.service runs from the canonical repo with no split-brain CWD, and checks local HTTP health.",
+        cmd: (v) => [
+          `PID=$(systemctl show tile-gate.service -p MainPID --value)`,
+          `echo "tile-gate PID=$PID CWD=$(readlink -f /proc/$PID/cwd 2>/dev/null || echo n/a)"`,
+          `systemctl is-active tile-gate.service`,
+          `curl -fsS --max-time 3 ${v.gateUrl}/api/health && echo ""`,
+          `curl -fsS --max-time 3 http://127.0.0.1:8787/api/health >/dev/null && echo "OK: eyes 8787" || echo "WARN: eyes 8787"`,
+          `curl -fsS --max-time 3 http://127.0.0.1:18787/api/preferences >/dev/null && echo "OK: dash 18787" || echo "WARN: dash 18787"`
+        ].join("\n")
+      },
+      {
+        id: "lan_ai",
+        title: "2. Workstation Reachability (JEPA & Ollama)",
+        tier: "safe",
+        desc: "Read-only GET probes against the Windows 4090 bridge over ICS.",
+        cmd: (v) => [
+          `curl -fsS --max-time 3 http://${v.winHost}:8190/health && echo "" || echo "WARN: JEPA 8190 unreachable"`,
+          `curl -fsS --max-time 3 http://${v.winHost}:11434/api/tags | head -c 300; echo ""`
+        ].join("\n")
+      },
+      {
+        id: "sqlite_revocations",
+        title: "3. SQLite Revocation Ledger & WAL Check",
+        tier: "safe",
+        desc: "Inspects schema, row counts, and recent revoked sessions without mutating rows.",
+        cmd: (v) => [
+          `sqlite3 -header -column ${v.auditDb} "PRAGMA integrity_check; SELECT COUNT(*) AS revoked_rows FROM revoked_sessions;"`,
+          `sqlite3 -header -column ${v.auditDb} "SELECT substr(session_id,1,12) AS sid_pfx, doc_id, revoked_at, expires_at_utc FROM revoked_sessions ORDER BY revoked_at DESC LIMIT 5;"`
+        ].join("\n")
+      },
+      {
+        id: "py_compile_hydrate",
+        title: "4. Compile & Startup Hydration Check",
+        tier: "safe",
+        desc: "Byte-compiles tile_gate.py and exercises _load_active_revoked_sessions against the live DB.",
+        cmd: (v) => [
+          `python3 -m py_compile ${v.repoRoot}/tile_gate.py && echo "OK: py_compile"`,
+          `PYTHONPATH=${v.repoRoot} CC_AUDIT_DB=${v.auditDb} python3 -c "import tile_gate; s = tile_gate._load_active_revoked_sessions(tile_gate._revoked_db_path()); print('Hydrated count:', len(s), sorted(x[:12] for x in s))"`
+        ].join("\n")
+      },
+      {
+        id: "vault_e2e",
+        title: "5. Vault E2E Smoke Suite",
+        tier: "synth",
+        desc: "Runs the repo's end-to-end lease, tile, close, 401 replay, and audit-log verification.",
+        cmd: (v) => `${v.repoRoot}/scripts/smoke_vault_e2e.sh`
+      },
+      {
+        id: "git_clean_check",
+        title: "6. Repo Status & Drift Guard",
+        tier: "safe",
+        desc: "Checks git status, stray backup files, and systemd drop-in override.",
+        cmd: (v) => [
+          `git -C ${v.repoRoot} status -s`,
+          `ls -la ${v.repoRoot}/tile_gate.py.bak.* 2>/dev/null || echo "OK: no .bak files"`,
+          `systemd-analyze cat-config tile-gate.service | grep -E '^(WorkingDirectory|Environment=CC_)' || true`
+        ].join("\n")
+      }
+    ];
+
+    const stateKey = "ccpro_smoke_checks_v1";
+    const checked = JSON.parse(localStorage.getItem(stateKey) || "{}");
+    const cardsEl = document.getElementById("cards");
+
+    function vals() {
+      return {
+        repoRoot: document.getElementById("repoRoot").value.trim() || "/home/steve/dev/ContextCut-PRO",
+        auditDb: document.getElementById("auditDb").value.trim() || "/var/lib/contextcut/lease_audit.db",
+        gateUrl: document.getElementById("gateUrl").value.trim() || "http://127.0.0.1:8790",
+        winHost: document.getElementById("winHost").value.trim() || "192.168.137.1"
+      };
+    }
+
+    function updateProgress() {
+      const done = TESTS.filter(t => !!checked[t.id]).length;
+      document.getElementById("progressLabel").textContent = `${done} / ${TESTS.length} verified`;
+    }
+
+    function copyText(text, btn) {
+      navigator.clipboard?.writeText(text).then(() => {
+        const prev = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = prev; }, 1200);
+      });
+    }
+
+    function render() {
+      const v = vals();
+      cardsEl.innerHTML = "";
+      for (const t of TESTS) {
+        const card = document.createElement("article");
+        card.className = "card";
+        const cmdText = t.cmd(v);
+        card.innerHTML = `
+          <div class="card-head">
+            <input type="checkbox" data-id="${t.id}" ${checked[t.id] ? "checked" : ""} />
+            <span class="card-title">${t.title}</span>
+            <span class="badge ${t.tier}">${t.tier === "safe" ? "READ-ONLY / SAFE" : "SYNTHETIC E2E"}</span>
+            <button class="copy-btn" type="button">Copy</button>
+          </div>
+          <p class="card-desc">${t.desc}</p>
+          <pre></pre>
+        `;
+        card.querySelector("pre").textContent = cmdText;
+        const cb = card.querySelector('input[type="checkbox"]');
+        cb.addEventListener("change", () => {
+          checked[t.id] = cb.checked;
+          localStorage.setItem(stateKey, JSON.stringify(checked));
+          updateProgress();
+        });
+        card.querySelector(".copy-btn").addEventListener("click", (e) => copyText(cmdText, e.currentTarget));
+        cardsEl.appendChild(card);
+      }
+      updateProgress();
+    }
+
+    for (const id of ["repoRoot", "auditDb", "gateUrl", "winHost"]) {
+      document.getElementById(id).addEventListener("input", render);
+    }
+
+    document.getElementById("clearChecksBtn").addEventListener("click", () => {
+      Object.keys(checked).forEach(k => delete checked[k]);
+      localStorage.setItem(stateKey, JSON.stringify(checked));
+      render();
+    });
+
+    const modal = document.getElementById("bundleModal");
+    document.getElementById("buildBundleBtn").addEventListener("click", () => {
+      const v = vals();
+      const script = [
+        "#!/usr/bin/env bash",
+        "set -u",
+        ...TESTS.map(t => `\necho "=== ${t.title} ==="\n${t.cmd(v)}`)
+      ].join("\n");
+      document.getElementById("bundleCode").textContent = script;
+      modal.classList.add("open");
+    });
+
+    document.getElementById("closeModalBtn").addEventListener("click", () => modal.classList.remove("open"));
+    modal.addEventListener("click", (e) => { if (e.target === modal) modal.classList.remove("open"); });
+    document.getElementById("copyBundleBtn").addEventListener("click", (e) => {
+      copyText(document.getElementById("bundleCode").textContent, e.currentTarget);
+    });
+
+    render();
+  </script>
+</body>
+</html>
