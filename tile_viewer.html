@@ -30,6 +30,23 @@
   #uploadStatus.err { color:#f87171; }
   #myDocsList { display:flex; gap:.5rem; flex-wrap:wrap; }
   #myDocsList button { font-size:.8rem; }
+  #proofDrawer { display:none; position:fixed; top:0; right:0; width:28rem; max-width:90vw; height:100vh; overflow:auto; background:#1a1a1a; border-left:1px solid #444; padding:1rem; box-sizing:border-box; z-index:20; }
+  #proofDrawer.open { display:block; }
+  #proofDrawer h2 { margin-top:0; font-size:1rem; color:#38bdf8; }
+  #proofDrawer .closeRow { text-align:right; margin-bottom:.5rem; }
+  #proofDrawer .card { border:1px solid #444; background:#111; padding:.5rem; margin:.5rem 0; }
+  #proofDrawer .card h3 { margin:.1rem 0 .4rem; font-size:.85rem; color:#8f8; }
+  #proofDrawer .kv { font-size:.8rem; margin:.2rem 0; word-break:break-all; }
+  #proofDrawer .kv .lbl { color:#888; }
+  #proofDrawer .badge { display:inline-block; border-radius:4px; padding:.15rem .4rem; font-size:.75rem; border:1px solid #8f8; color:#8f8; }
+  #proofDrawer .badge.revoked { border-color:#f87171; color:#f87171; }
+  #proofDrawer .badge.fail { border-color:#f87171; color:#f87171; }
+  #proofDrawer .badge.pass { border-color:#8f8; color:#8f8; }
+  #proofDrawer .copyBtn { font-size:.7rem; padding:.1rem .3rem; margin-left:.3rem; }
+  #proofDrawer .events { font-size:.75rem; }
+  #proofDrawer .events div { border-bottom:1px dotted #333; padding:.2rem 0; }
+  #proofStatus { color:#8f8; font-size:.8rem; }
+  #proofStatus.err { color:#f87171; }
 </style>
 </head>
 <body>
@@ -63,6 +80,7 @@
   <span id="leaseBadge" title="Viewer is locked to the lease token in the URL — read-only">Read-only lease link</span>
   <button id="openBtn">Open Document</button>
   <button id="closeBtn">Close / Release Lease</button>
+  <button id="proofBtn" title="Live session proof: lease, tiles, revocation, BSV anchor">Live Proof</button>
   <button id="prevPageBtn" disabled>Prev</button>
   <button id="nextPageBtn" disabled>Next</button>
   <span id="pageIndicator">Page 0 of 0</span>
@@ -87,6 +105,28 @@
   <div class="row"><span id="ownStatus"></span></div>
 </details>
 <div id="grid"></div>
+
+<aside id="proofDrawer" aria-label="Live Proof">
+  <div class="closeRow"><button id="proofCloseBtn">Close</button></div>
+  <h2>Live Proof</h2>
+  <div id="proofStatus">idle</div>
+  <div class="card">
+    <h3>Lease / Revocation</h3>
+    <div class="kv" id="proofRevocation">—</div>
+  </div>
+  <div class="card">
+    <h3>Event Counts</h3>
+    <div class="kv" id="proofCounts">—</div>
+  </div>
+  <div class="card">
+    <h3>BSV Anchor</h3>
+    <div id="proofAnchor">—</div>
+  </div>
+  <div class="card">
+    <h3>Recent Events</h3>
+    <div class="events" id="proofEvents">—</div>
+  </div>
+</aside>
 
 <script>
 "use strict";
@@ -118,6 +158,44 @@ function parseLeaseLinkToken() {
   } catch (e) {
     return null;
   }
+}
+
+// Fragment token bootstrap: accept #token=<jwt> (or #lease=<jwt>, possibly
+// alongside other hash params like #foo=1&token=<jwt>) and scrub the hash via
+// history.replaceState(null, "", pathname + search) so the bearer token never
+// lingers in the address bar (copy/paste) or server access logs. The token is
+// held only in the in-memory leaseLinkToken state — never in storage, DOM, or
+// the Live Proof drawer.
+function consumeFragmentToken() {
+  try {
+    const hash = window.location.hash.replace(/^#/, "");
+    if (!hash) return null;
+    const hp = new URLSearchParams(hash);
+    const t = (hp.get("token") || hp.get("lease") || "").trim();
+    if (t) {
+      // Keep pathname + search; drop the hash entirely.
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    return t || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// postMessage bootstrap: a parent frame may hand us the lease token directly,
+// keeping it out of the URL (and therefore out of access logs) altogether.
+function installPostMessageBootstrap() {
+  window.addEventListener("message", (ev) => {
+    if (ev.origin && ev.origin !== window.location.origin) return;
+    const d = ev.data;
+    if (!d || typeof d !== "object") return;
+    const t = typeof d.token === "string" ? d.token.trim()
+      : typeof d.lease === "string" ? d.lease.trim() : "";
+    if (!t) return;
+    leaseLinkToken = t;
+    applyReadOnlyMode();
+    openDoc();
+  });
 }
 
 // Read-only viewer mode: show badge, hide/disable keypair, upload, transfer, freeze.
@@ -702,8 +780,153 @@ document.getElementById("closeBtn").addEventListener("click", async () => {
   setStatus("lease closed");
 });
 
+// ---------------------------------------------------------------------------
+// Live Proof drawer — polls GET /api/vault/session/{sid}/proof while open
+// ---------------------------------------------------------------------------
+
+let proofTimer = null;
+
+function setProofStatus(msg, isErr) {
+  const el = document.getElementById("proofStatus");
+  el.textContent = msg;
+  el.classList.toggle("err", !!isErr);
+}
+
+// Extract the session id from a lease JWT payload (client-side decode only;
+// the server re-verifies the signature). Never exposes the raw token.
+function sidFromToken(token) {
+  try {
+    const part = token.split(".")[1];
+    const json = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof json.sid === "string" && json.sid ? json.sid : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function proofCopyBtn(value) {
+  const b = document.createElement("button");
+  b.className = "copyBtn";
+  b.textContent = "copy";
+  b.addEventListener("click", () => {
+    navigator.clipboard.writeText(value).catch(() => {});
+  });
+  return b;
+}
+
+function proofKv(label, value, copyable) {
+  const div = document.createElement("div");
+  div.className = "kv";
+  const lbl = document.createElement("span");
+  lbl.className = "lbl";
+  lbl.textContent = label + ": ";
+  div.appendChild(lbl);
+  div.appendChild(document.createTextNode(value == null ? "—" : String(value)));
+  if (copyable && value) div.appendChild(proofCopyBtn(String(value)));
+  return div;
+}
+
+function renderProof(j) {
+  const revEl = document.getElementById("proofRevocation");
+  revEl.innerHTML = "";
+  const badge = document.createElement("span");
+  badge.className = "badge" + (j.revoked ? " revoked" : "");
+  badge.textContent = j.revoked ? "REVOKED" : "ACTIVE";
+  revEl.appendChild(badge);
+  if (j.revoked_at) revEl.appendChild(proofKv("revoked_at", j.revoked_at, false));
+  if (j.expires_at_utc) revEl.appendChild(proofKv("expires_at_utc", j.expires_at_utc, false));
+
+  const countsEl = document.getElementById("proofCounts");
+  countsEl.innerHTML = "";
+  const counts = j.counts || {};
+  for (const k of ["LEASE_ISSUED", "TILE_SERVED", "LEASE_CLOSED"]) {
+    countsEl.appendChild(proofKv(k, counts[k] != null ? counts[k] : 0, false));
+  }
+
+  const anchorEl = document.getElementById("proofAnchor");
+  anchorEl.innerHTML = "";
+  const a = j.anchor;
+  if (!a) {
+    anchorEl.appendChild(proofKv("anchor", "—", false));
+  } else {
+    anchorEl.appendChild(proofKv("batch_id", a.batch_id, false));
+    anchorEl.appendChild(proofKv("merkle_root", a.merkle_root, true));
+    anchorEl.appendChild(proofKv("anchor_backend", a.anchor_backend, false));
+    const vb = document.createElement("span");
+    vb.className = "badge " + (a.verified ? "pass" : "fail");
+    vb.textContent = a.verified ? "verified" : "unverified";
+    anchorEl.appendChild(vb);
+    if (a.anchor_txid) {
+      anchorEl.appendChild(proofKv("anchor_txid", a.anchor_txid, true));
+    }
+  }
+
+  const eventsEl = document.getElementById("proofEvents");
+  eventsEl.innerHTML = "";
+  const events = j.events || [];
+  if (!events.length) {
+    eventsEl.appendChild(document.createTextNode("—"));
+  }
+  for (const ev of events) {
+    const line = document.createElement("div");
+    const bits = [ev.event, ev.ts_utc];
+    if (ev.page != null) bits.push("p" + ev.page + " r" + ev.row + "c" + ev.col);
+    line.textContent = bits.filter(Boolean).join(" · ");
+    eventsEl.appendChild(line);
+  }
+}
+
+function stopProofPolling() {
+  if (proofTimer) { clearInterval(proofTimer); proofTimer = null; }
+}
+
+async function pollProof() {
+  const sid = sessionId && sessionId !== "lease-link"
+    ? sessionId
+    : (leaseToken ? sidFromToken(leaseToken) : null);
+  if (!sid) {
+    setProofStatus("no active session — open a document first", true);
+    return;
+  }
+  try {
+    const r = await fetch("/api/vault/session/" + encodeURIComponent(sid) + "/proof", {
+      headers: leaseToken ? { "Authorization": "Bearer " + leaseToken } : {}
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 || r.status === 403) {
+      setProofStatus(j.error || ("HTTP " + r.status), true);
+      return;
+    }
+    if (!r.ok) { setProofStatus("proof failed: HTTP " + r.status, true); return; }
+    renderProof(j);
+    setProofStatus("live — polling every 3s");
+  } catch (e) {
+    setProofStatus("proof unreachable: " + (e.message || e), true);
+  }
+}
+
+function openProofDrawer() {
+  document.getElementById("proofDrawer").classList.add("open");
+  pollProof();
+  stopProofPolling();
+  proofTimer = setInterval(pollProof, 3000);
+}
+
+function closeProofDrawer() {
+  stopProofPolling();
+  document.getElementById("proofDrawer").classList.remove("open");
+}
+
+document.getElementById("proofBtn").addEventListener("click", openProofDrawer);
+document.getElementById("proofCloseBtn").addEventListener("click", closeProofDrawer);
+window.addEventListener("beforeunload", stopProofPolling);
+
 // Boot: read-only lease-link mode if ?lease=/#lease= is present.
+// Token resolution order: ?lease= query param, then #token=/#lease= fragment
+// (scrubbed from the URL immediately), then postMessage from a parent frame.
+// The token never touches storage, DOM text/attributes, or the proof drawer.
 leaseLinkToken = parseLeaseLinkToken();
+if (!leaseLinkToken) leaseLinkToken = consumeFragmentToken();
 if (leaseLinkToken) {
   applyReadOnlyMode();
   const q = new URLSearchParams(window.location.search);
@@ -715,6 +938,11 @@ if (leaseLinkToken) {
     docInput.readOnly = true;
   }
   openDoc();
+} else {
+  // Clean non-fatal prompt: a lease token is required. No /proof polls fire
+  // until a token exists (polling only starts via openProofDrawer).
+  installPostMessageBootstrap();
+  setStatus("a lease token is required — open a lease link (#token=…), or send the token via postMessage");
 }
 </script>
 </body>

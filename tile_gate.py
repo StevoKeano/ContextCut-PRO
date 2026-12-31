@@ -873,6 +873,152 @@ async def close(request: Request):
     return {"status": "closed", "session_id": session_id}
 
 
+def _ledger_db_path() -> Path:
+    return Path(os.environ.get("CC_LEDGER_DB", "/var/lib/contextcut/ownership_ledger.db"))
+
+
+def _parse_tile_ref(tile_ref: str) -> dict:
+    """Split a 'p<page>:r<row>c<col>' tile_ref into safe integer fields."""
+    try:
+        page_part, rest = tile_ref.split(":r", 1)
+        row_part, col_part = rest.split("c", 1)
+        return {"page": int(page_part[1:]), "row": int(row_part),
+                "col": int(col_part)}
+    except (ValueError, IndexError):
+        return {"page": None, "row": None, "col": None}
+
+
+def _session_proof_rows(session_id: str) -> tuple[dict, list[dict]]:
+    """Lease-log counts by event type plus the last 10 events with only
+    safe fields (event, ts_utc, page, row, col)."""
+    con = sqlite3.connect(_audit_db())
+    try:
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS lease_log("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, session_id TEXT, "
+            "user_id TEXT, doc_id TEXT, tile_ref TEXT, ts_utc TEXT)"
+        )
+        counts = {
+            row[0]: row[1]
+            for row in con.execute(
+                "SELECT event, COUNT(*) FROM lease_log WHERE session_id = ? "
+                "GROUP BY event",
+                (session_id,),
+            )
+        }
+        events = []
+        for event, tile_ref, ts_utc in con.execute(
+            "SELECT event, tile_ref, ts_utc FROM lease_log "
+            "WHERE session_id = ? ORDER BY id DESC LIMIT 10",
+            (session_id,),
+        ):
+            safe = {"event": event, "ts_utc": ts_utc}
+            safe.update(_parse_tile_ref(tile_ref or ""))
+            events.append(safe)
+        return counts, events
+    finally:
+        con.close()
+
+
+def _revoked_session_row(session_id: str) -> tuple[bool, str | None, str | None]:
+    """Look up a revoked-session row read-only. Returns (revoked, revoked_at,
+    expires_at_utc); never raises."""
+    db_path = _revoked_db_path()
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+    except sqlite3.Error:
+        return False, None, None
+    try:
+        cur = con.execute(
+            "SELECT revoked_at, expires_at_utc FROM revoked_sessions "
+            "WHERE session_id = ?",
+            (session_id,),
+        )
+        row = cur.fetchone()
+    except sqlite3.Error:
+        return False, None, None
+    finally:
+        con.close()
+    if row is None:
+        return False, None, None
+    return True, row[0], row[1]
+
+
+def _ledger_anchor_for_doc(doc_id: str) -> dict | None:
+    """Latest anchor_batch row for a doc, with only safe fields. Returns None
+    when the ledger DB, table, or row is missing; never raises."""
+    db_path = _ledger_db_path()
+    if not db_path.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+    except sqlite3.Error:
+        return None
+    try:
+        cur = con.execute(
+            "SELECT b.batch_id, b.merkle_root, b.anchor_txid, "
+            "b.anchored_at_utc, t.anchor_network "
+            "FROM ownership_tx t "
+            "JOIN anchor_batch b ON b.batch_id = t.batch_id "
+            "WHERE t.doc_id = ? "
+            "ORDER BY b.batch_id DESC LIMIT 1",
+            (doc_id,),
+        )
+        row = cur.fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+    if row is None:
+        return None
+    batch_id, merkle_root, anchor_txid, anchored_at_utc, anchor_network = row
+    verified = False
+    if anchor_txid:
+        try:
+            import bsv_anchor
+            verified = bool(bsv_anchor.BsvTestnetAnchor().verify_anchor_v2(
+                anchor_txid, merkle_root))
+        except Exception:
+            verified = False
+    return {
+        "batch_id": batch_id,
+        "merkle_root": merkle_root,
+        "anchor_txid": anchor_txid,
+        "anchor_backend": anchor_network,
+        "anchored_at_utc": anchored_at_utc,
+        "verified": verified,
+    }
+
+
+@app.get("/api/vault/session/{session_id}/proof")
+async def session_proof(session_id: str, request: Request):
+    """Read-only session proof. Deliberately succeeds even for revoked
+    sessions so the recipient popup can live-display revoked=true."""
+    token = _bearer(request)
+    if token is None:
+        return JSONResponse({"error": "missing or invalid lease"}, status_code=401)
+    payload = _decode_token(token)
+    if payload is None:
+        return JSONResponse({"error": "missing or invalid lease"}, status_code=401)
+    if payload.get("sid") != session_id:
+        return JSONResponse({"error": "session mismatch"}, status_code=403)
+
+    doc_id = payload.get("doc") or payload.get("doc_id") or ""
+    revoked, revoked_at, expires_at_utc = _revoked_session_row(session_id)
+    counts, events = _session_proof_rows(session_id)
+    anchor = _ledger_anchor_for_doc(doc_id) if doc_id else None
+    return {
+        "session_id": session_id,
+        "doc_id": doc_id,
+        "revoked": revoked,
+        "revoked_at": revoked_at,
+        "expires_at_utc": expires_at_utc,
+        "counts": counts,
+        "events": events,
+        "anchor": anchor,
+    }
+
+
 @app.get("/api/vault/tile/{doc_id}/{page_idx}")
 async def tile(doc_id: str, page_idx: int, request: Request,
                row: int = 0, col: int = 0):
