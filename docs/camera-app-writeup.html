@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ContextCut-PRO Camera Bridge — Deployment Writeup</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2rem 1.25rem;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      line-height: 1.55;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1rem;
+      margin-bottom: 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0.5rem;
+    }
+    h1 { margin: 0; font-size: 1.55rem; color: #f8fafc; }
+    h2 { margin: 0 0 0.75rem; font-size: 1.1rem; color: var(--accent); }
+    .meta { color: var(--muted); font-size: 0.875rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.1rem 1.25rem;
+      margin-bottom: 1rem;
+    }
+    .grid .card { margin-bottom: 0; }
+    ul { margin: 0.25rem 0 0; padding-left: 1.15rem; }
+    li { margin-bottom: 0.4rem; }
+    .badge {
+      display: inline-block;
+      padding: 0.12rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      vertical-align: middle;
+    }
+    .ok { background: rgba(52, 211, 153, 0.15); color: var(--ok); }
+    .warn { background: rgba(251, 191, 36, 0.15); color: var(--warn); }
+    code {
+      font-family: var(--mono);
+      font-size: 0.88em;
+      background: rgba(15, 23, 42, 0.7);
+      padding: 0.1rem 0.35rem;
+      border-radius: 4px;
+      color: #bae6fd;
+    }
+    pre {
+      margin: 0.6rem 0 0;
+      padding: 0.8rem 0.95rem;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      color: #f1f5f9;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.45rem 0.6rem;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    footer {
+      margin-top: 1.5rem;
+      color: var(--muted);
+      font-size: 0.82rem;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>ContextCut-PRO Camera Bridge</h1>
+      <div class="meta">openclaw &bull; Port 8787 &bull; December 29, 2026</div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>Service Status</h2>
+        <table>
+          <tr><th>Component</th><th>Endpoint / State</th><th>Status</th></tr>
+          <tr>
+            <td>Web / API Server</td>
+            <td><code>0.0.0.0:8787</code> (<code>camera-app.service</code>)</td>
+            <td><span class="badge ok">LIVE</span></td>
+          </tr>
+          <tr>
+            <td>Public Tunnel</td>
+            <td><code>https://eyes.contextcut-pro.com</code></td>
+            <td><span class="badge ok">HTTP 200</span></td>
+          </tr>
+          <tr>
+            <td>Vision (Ollama)</td>
+            <td><code>192.168.137.1:11434</code> (<code>qwen4-cc:latest</code>)</td>
+            <td><span class="badge ok">OK</span></td>
+          </tr>
+          <tr>
+            <td>JEPA Sidecar</td>
+            <td><code>192.168.137.1:8190/v1/embed</code> (768-dim)</td>
+            <td><span class="badge ok">HEALTHY</span></td>
+          </tr>
+          <tr>
+            <td>BlueTTS</td>
+            <td><code>192.168.137.1:8000/v1</code> (fallback active)</td>
+            <td><span class="badge warn">TIMEOUT</span></td>
+          </tr>
+        </table>
+      </section>
+
+      <section class="card">
+        <h2>Architecture &amp; Flow</h2>
+        <ul>
+          <li><strong>Single-file backend:</strong> <code>~/dev/ContextCut-PRO/camera_app/server.py</code> (FastAPI, 12 MB upload limit, relative URLs).</li>
+          <li><strong>Mobile capture:</strong> Rear camera input, client-side resize/compress (max 1024 px, JPEG q0.75).</li>
+          <li><strong>UI status flow:</strong> <code>Ready &rarr; Uploading &rarr; Interpreting &rarr; Done</code> with Replay/Mute controls.</li>
+          <li><strong>Audio playback:</strong> Streams BlueTTS <code>wav</code> via <code>/api/audio/{id}</code> when reachable; automatically falls back to browser <code>window.speechSynthesis</code>.</li>
+          <li><strong>ContextCut-PRO untouched:</strong> Dashboard stays on <code>18787</code>, proxy on <code>18788</code>, transcribe on <code>8095</code>.</li>
+        </ul>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Git History (<code>StevoKeano/ContextCut-PRO</code> &rarr; <code>main</code>)</h2>
+      <table>
+        <tr><th>Commit</th><th>Summary</th><th>File</th></tr>
+        <tr>
+          <td><code>212bc3b</code></td>
+          <td>feat: standalone phone camera web app (Ollama vision + BlueTTS TTS) on port 8787</td>
+          <td><code>camera_app/server.py</code> (+270)</td>
+        </tr>
+        <tr>
+          <td><code>bed36b2</code></td>
+          <td>docs: add security audit report</td>
+          <td><code>docs/security-audit-report.md</code> (+107)</td>
+        </tr>
+      </table>
+      <p class="meta" style="margin:0.65rem 0 0;">
+        Working tree clean after push. Local post-commit patch switched BlueTTS to a 2.5 s connect / 20 s read timeout and added <code>[INTERPRET]</code> terminal logging.
+      </p>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2>Image Cache Locations</h2>
+        <ul>
+          <li><strong>JEPA Visual Memory:</strong> <code>~/contextcut/artifacts/mm/</code> (<code>{artifact_id}.{ext}</code>, via <code>JEPA_ARTIFACT_DIR</code> in <code>jepa_protocol.py</code>).</li>
+          <li><strong>Diffusion Outputs:</strong> <code>~/dev/ContextCut-PRO/outputs/images/</code> (via <code>DIFFUSION_OUTPUT_DIR</code> in <code>qdrant_proxy_final/legacy.py</code>).</li>
+          <li><strong>Camera App:</strong> Does not persist photos to disk; caches up to 8 TTS <code>wav</code> entries in memory (<code>AUDIO_CACHE</code>).</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Observed Access Traffic</h2>
+        <ul>
+          <li><code>99.51.191.152</code> &mdash; Loaded <code>GET /</code> and completed <code>POST /api/interpret</code> (<code>200 OK</code>).</li>
+          <li><code>2600:387:f:4439::4</code> &mdash; Mobile IPv6 <code>POST /api/interpret</code> (<code>200 OK</code>).</li>
+          <li><code>2a03:2880:...</code> &mdash; Automated crawler/probe hits (<code>GET /</code>, <code>GET /robots.txt</code>).</li>
+        </ul>
+        <p class="meta" style="margin:0.5rem 0 0;">
+          Named tunnel <code>eyes.contextcut-pro.com</code> replaces temporary <code>trycloudflare.com</code> quick tunnels and enables analytics in Cloudflare Zero Trust.
+        </p>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Operations &amp; Monitoring Commands (<code>openclaw</code>)</h2>
+      <pre><code># Service lifecycle (auto-starts on reboot)
+sudo systemctl status camera-app.service --no-pager -l
+sudo systemctl restart camera-app.service
+
+# Live logs &amp; filtered interpretation output
+journalctl -u camera-app.service -f
+journalctl -u camera-app.service -f | grep -E "INTERPRET|interpret"
+
+# Quick health check
+curl -sS http://127.0.0.1:8787/api/health &amp;&amp; echo</code></pre>
+    </section>
+
+    <section class="card">
+      <h2>Next Fix: Restore BlueTTS (Windows RTX 4090)</h2>
+      <pre><code># Check if port 8000 is listening and verify WSL2 portproxy mapping
+netstat -ano | findstr :8000
+wsl hostname -I
+netsh interface portproxy show all</code></pre>
+    </section>
+
+    <footer>
+      Generated for ContextCut-PRO &bull; Standalone Camera Bridge (<code>camera_app/server.py</code>)
+    </footer>
+  </div>
+</body>
+</html>

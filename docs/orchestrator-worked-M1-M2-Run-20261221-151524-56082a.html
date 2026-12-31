@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ContextCut-PRO — What Works (Orchestrator Cheat Sheet)</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #182028;
+      --border: #2c3b4a;
+      --text: #e6edf3;
+      --muted: #9aa7b4;
+      --green: #3fb950;
+      --amber: #d29922;
+      --blue: #58a6ff;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+      font-size: 14.5px;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 24px 18px 48px; }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 14px;
+      margin-bottom: 20px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 10px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .sub { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; }
+    .badge {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(63,185,80,.5);
+      color: var(--green);
+      background: rgba(63,185,80,.1);
+    }
+    h2 {
+      font-size: 1.08rem;
+      margin: 24px 0 10px;
+      color: #fff;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 4px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 0.95rem; color: var(--green); }
+    .card.warn h3 { color: var(--amber); }
+    .card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.9rem; }
+    .card li { margin-bottom: 4px; }
+    code {
+      font-family: var(--mono);
+      font-size: 0.84em;
+      background: rgba(110,118,129,.22);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #d2e4ff;
+    }
+    .copy-wrap { position: relative; }
+    pre {
+      margin: 8px 0 0;
+      background: #0b0f14;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      line-height: 1.48;
+      color: #d8e2ec;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 3px 9px;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--blue); color: var(--blue); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 0.88rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { background: #1f2a35; color: #fff; }
+    tr:last-child td { border-bottom: none; }
+    footer {
+      margin-top: 26px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>ContextCut-PRO Orchestrator — What Works</h1>
+        <p class="sub">Verified on single RTX 4090 Ollama setup · Run <code>20261221-151524-56082a</code></p>
+      </div>
+      <span class="badge">ORCHESTRATION PASS · ~3 min</span>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <h3>What Worked</h3>
+        <ul>
+          <li><strong>Sequential 2-agent pipeline:</strong> <code>qwen4-cc:latest</code> (implementer, 7 steps) &rarr; hard gate (<code>0 failed</code>) &rarr; <code>gemma4:12b</code> (verifier, 1 step).</li>
+          <li><strong><code>"text"</code> key in mandates JSON:</strong> <code>orchestrator.py</code> requires <code>"text"</code>, not <code>"description"</code>.</li>
+          <li><strong>Explicit prompt instructions:</strong> Putting M1/M2 verbatim in the prompt with <em>"Do NOT search the repo for mandates"</em> stopped all grep thrashing.</li>
+          <li><strong><code>--protected</code> locks:</strong> Guarded <code>agent_handler.py</code>, <code>dashboard_handler.py</code>, and <code>legacy.py</code> against drift.</li>
+          <li><strong>Targeted <code>--check-command</code>:</strong> Ran fast smoke checks alongside auto-detected <code>pytest</code>.</li>
+        </ul>
+      </div>
+
+      <div class="card warn">
+        <h3>Gotchas Avoided</h3>
+        <ul>
+          <li><strong>Parallel workers on 1 GPU:</strong> Keep <code>--parallel-workers 1</code>; concurrent slots on one RTX 4090 thrash the KV prompt cache instead of speeding up.</li>
+          <li><strong>Vague prompts:</strong> Never pass <em>"Execute M1 and M2"</em> without the task text inline — the implementer burns <code>max_steps</code> searching for them.</li>
+          <li><strong>23.3 GB VRAM / 0% GPU:</strong> Normal between turns — Ollama keeps the model warm while CPU runs <code>pytest</code>.</li>
+          <li><strong><code>--no-tts-live</code> alone:</strong> Also pass <code>--no-tts-announce</code> if you want silent CLI-only runs.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Verified Run Ledger</h2>
+    <table>
+      <thead>
+        <tr><th>Stage</th><th>Agent / Tool</th><th>Result</th><th>Steps / Time</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Implementer</td><td><code>qwen4-cc:latest</code> (native)</td><td>Created <code>docs/phase-status-note.md</code> &amp; <code>tests/test_smoke_tool_families.py</code></td><td>7 steps</td></tr>
+        <tr><td>Deterministic Gate</td><td><code>pytest</code> + custom check</td><td><code>0 failed</code> (protected files untouched)</td><td>CPU phase</td></tr>
+        <tr><td>Verifier</td><td><code>gemma4:12b</code> (native)</td><td><code>"overall": "pass"</code>, <code>weakened: false</code></td><td>1 step</td></tr>
+        <tr><td>Total</td><td><code>20261221-151524-56082a</code></td><td><strong>ORCHESTRATION PASS</strong></td><td>15:15:24 &rarr; 15:18:19</td></tr>
+      </tbody>
+    </table>
+
+    <h2>Copy-Paste Template (Future Runs)</h2>
+    <div class="copy-wrap">
+      <button class="copy-btn" data-copy="tpl">Copy</button>
+      <pre id="tpl">cat &lt;&lt;'EOF' &gt; /tmp/mandates.json
+[
+  { "id": "M1", "text": "Exact deliverable for file A." },
+  { "id": "M2", "text": "Exact test or deliverable for file B." }
+]
+EOF
+
+cd ~/contextcut
+python3 orchestrator.py \
+  --workspace ~/dev/ContextCut-PRO \
+  --baseline $(git -C ~/dev/ContextCut-PRO rev-parse --short HEAD) \
+  --mandates-file /tmp/mandates.json \
+  --parallel-workers 1 \
+  --implementer-model qwen4-cc:latest \
+  --verifier-model gemma4:12b \
+  --max-cycles 1 \
+  --implementer-max-steps 12 \
+  --verifier-max-steps 6 \
+  --implementer-timeout 180 \
+  --verifier-timeout 120 \
+  --check-command "python3 -m pytest -q tests/test_target.py tests/test_import_guardrails.py" \
+  --protected "agent_handler.py" \
+  --protected "qdrant_proxy_final/dashboard_handler.py" \
+  --protected "qdrant_proxy_final/legacy.py" \
+  --no-tts-live \
+  --no-tts-announce \
+  "Do NOT search the repo for mandates. Execute immediately: (M1) ... (M2) ..."</pre>
+    </div>
+
+    <footer>
+      Artifacts: <code>/home/steve/.contextcut/orchestrations/20261221-151524-56082a</code> · Baseline: <code>7dc137c</code>
+    </footer>
+  </div>
+
+  <script>
+    document.querySelectorAll('.copy-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const el = document.getElementById(btn.getAttribute('data-copy'));
+        if (!el) return;
+        navigator.clipboard.writeText(el.innerText).then(() => {
+          const prev = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(() => (btn.textContent = prev), 1400);
+        });
+      });
+    });
+  </script>
+</body>
+</html>

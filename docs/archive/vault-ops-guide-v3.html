@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ContextCut-PRO Vault — Tile Gate, Ownership Ledger &amp; BSV Anchor Ops Guide (v3)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #162032;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      padding: 2rem 1rem 4rem;
+    }
+    .wrap { max-width: 1020px; margin: 0 auto; }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.25rem;
+      margin-bottom: 1.75rem;
+    }
+    h1 { margin: 0 0 0.4rem; font-size: 1.75rem; letter-spacing: -0.02em; }
+    h2 {
+      margin: 2.1rem 0 0.75rem;
+      font-size: 1.15rem;
+      color: var(--accent);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.35rem;
+    }
+    h3 { margin: 1.2rem 0 0.4rem; font-size: 0.98rem; color: var(--text); }
+    p { margin: 0.45rem 0 0.75rem; }
+    .subtitle { color: var(--muted); font-size: 0.95rem; margin: 0; }
+    .badges { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.85rem; }
+    .badge {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      padding: 0.22rem 0.6rem;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--green);
+    }
+    .badge.blue { color: var(--accent); }
+    .badge.amber { color: var(--amber); }
+    .toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.65rem 1rem;
+      font-size: 0.85rem;
+      margin-bottom: 1.5rem;
+    }
+    .toc a { color: var(--accent); text-decoration: none; }
+    .toc a:hover { text-decoration: underline; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 0.85rem;
+      margin: 1rem 0;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.9rem 1rem;
+    }
+    .card .label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .card .val { font-family: var(--mono); font-size: 0.9rem; margin-top: 0.25rem; word-break: break-all; }
+    .flow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.95rem 1rem;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+    }
+    .node {
+      background: var(--panel);
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      padding: 0.35rem 0.6rem;
+    }
+    .arrow { color: var(--muted); }
+    .code-wrap { position: relative; margin: 0.65rem 0 1rem; }
+    pre {
+      margin: 0;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.9rem 1rem;
+      padding-right: 4.5rem;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.81rem;
+      line-height: 1.5;
+      color: #cbd5e1;
+    }
+    button.copy {
+      position: absolute;
+      top: 0.5rem;
+      right: 0.5rem;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      font-size: 0.72rem;
+      padding: 0.22rem 0.55rem;
+      cursor: pointer;
+    }
+    button.copy:hover { border-color: var(--accent); color: var(--accent); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0.75rem 0 1rem;
+      font-size: 0.86rem;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.58rem 0.75rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th { background: var(--panel-alt); color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    tr:last-child td { border-bottom: none; }
+    code {
+      font-family: var(--mono);
+      font-size: 0.84em;
+      background: #0b1120;
+      padding: 0.12rem 0.35rem;
+      border-radius: 4px;
+      color: #f1f5f9;
+      word-break: break-all;
+    }
+    .note {
+      border-left: 3px solid var(--amber);
+      background: rgba(251, 191, 36, 0.08);
+      padding: 0.7rem 0.95rem;
+      border-radius: 0 8px 8px 0;
+      font-size: 0.9rem;
+      margin: 0.9rem 0;
+    }
+    .note.ok-box {
+      border-left-color: var(--green);
+      background: rgba(52, 211, 153, 0.08);
+    }
+    .checklist {
+      list-style: none;
+      padding: 0;
+      margin: 0.6rem 0 1rem;
+    }
+    .checklist li {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.65rem 0.9rem;
+      margin-bottom: 0.55rem;
+      font-size: 0.9rem;
+    }
+    .checklist strong { color: var(--green); }
+    .tag {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      padding: 0.1rem 0.45rem;
+      border-radius: 4px;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      margin-right: 0.35rem;
+      color: var(--accent);
+    }
+    .mono-sm { font-family: var(--mono); font-size: 0.8rem; word-break: break-all; }
+    footer {
+      margin-top: 2.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>ContextCut-PRO Vault — Tile Gate, Ownership Ledger &amp; BSV Anchor</h1>
+      <p class="subtitle">Operations guide, Ed25519 hash-chained ownership ledger, live BSV testnet OP_RETURN anchoring, Cloudflare WAF/Tunnel ingress, SQLite audit queries, CLI tests, and browser tests.</p>
+      <div class="badges">
+        <span class="badge">LIVE · vault.contextcut-pro.com</span>
+        <span class="badge">tile_viewer.html LIVE</span>
+        <span class="badge">BSV Testnet Anchoring LIVE</span>
+        <span class="badge blue">openclaw:8790 · systemd</span>
+        <span class="badge">15s HS256 JWT Lease</span>
+        <span class="badge">Ed25519 Ownership Ledger</span>
+        <span class="badge amber">26/26 pytest passing</span>
+      </div>
+    </header>
+
+    <nav class="toc">
+      <a href="#arch">1. Architecture</a>
+      <a href="#bsv">2. BSV Testnet Anchor</a>
+      <a href="#api">3. API Reference</a>
+      <a href="#ops">4. Service Ops</a>
+      <a href="#cf">5. Cloudflare &amp; WAF</a>
+      <a href="#sql">6. SQLite Audit &amp; Ledger</a>
+      <a href="#cli-tests">7. Cut-and-Paste CLI Tests</a>
+      <a href="#browser-tests">8. Browser Tests</a>
+      <a href="#next">9. Next Hardening</a>
+    </nav>
+
+    <h2 id="arch">1. Architecture &amp; Active Layers</h2>
+    <p>
+      <strong>Three-layer protection:</strong> (1) <code>tile_gate.py</code> serves <code>512×512</code> PNG tiles with forensic watermarks and 15-second HS256 JWT leases so raw PDFs never reach clients; (2) <code>ownership_ledger.py</code> enforces Ed25519-signed, append-only hash-chained ownership transitions (<code>MINT</code>, <code>FREEZE</code>, <code>TRANSFER</code>); (3) <code>bsv_anchor.py</code> anchors each ledger <code>tx_hash</code> on BSV testnet via a pure-Python BIP-143 <code>OP_FALSE OP_RETURN</code> broadcaster (no external BSV libraries). Unminted files (like <code>seller.pdf</code>) remain accessible in <code>tile_viewer.html</code> for normal browser viewing; once a document is minted, only the current <code>ACTIVE</code> owner's public key can obtain leases or tiles.
+    </p>
+    <div class="flow">
+      <span class="node">Browser / Phone<br><small>tile_viewer.html</small></span>
+      <span class="arrow">→ HTTPS →</span>
+      <span class="node">Cloudflare WAF<br><small>block-bots-vault</small></span>
+      <span class="arrow">→ Tunnel →</span>
+      <span class="node">openclaw:8790<br><small>tile-gate.service</small></span>
+      <span class="arrow">→ Ledger Gate →</span>
+      <span class="node">ownership_ledger.db<br><small>Ed25519 + SHA-256</small></span>
+      <span class="arrow">→ OP_RETURN →</span>
+      <span class="node">BSV Testnet<br><small>WhatsOnChain API</small></span>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">Public Endpoint</div>
+        <div class="val">https://vault.contextcut-pro.com</div>
+      </div>
+      <div class="card">
+        <div class="label">Browser Viewer</div>
+        <div class="val">tile_viewer.html (LIVE at /)</div>
+      </div>
+      <div class="card">
+        <div class="label">Systemd Unit</div>
+        <div class="val">/etc/systemd/system/tile-gate.service</div>
+      </div>
+      <div class="card">
+        <div class="label">Runtime Dir</div>
+        <div class="val">/home/steve/contextcut</div>
+      </div>
+      <div class="card">
+        <div class="label">Vault Files</div>
+        <div class="val">/var/lib/contextcut/vault</div>
+      </div>
+      <div class="card">
+        <div class="label">Lease Audit DB</div>
+        <div class="val">/var/lib/contextcut/lease_audit.db</div>
+      </div>
+      <div class="card">
+        <div class="label">Ownership Ledger DB</div>
+        <div class="val">/var/lib/contextcut/ownership_ledger.db</div>
+      </div>
+      <div class="card">
+        <div class="label">BSV Anchor Backend</div>
+        <div class="val">bsv_testnet (bsv_anchor.py)</div>
+      </div>
+    </div>
+
+    <div class="note ok-box">
+      <strong>Verified key fixes:</strong> (1) <code>_DEFAULT_SECRET</code> is cached at module scope in <code>_secret()</code> (and overridden via <code>CC_LEASE_SECRET</code> in systemd) so fresh HS256 tokens never fail with <code>401</code>; (2) <code>ownership_ledger.build_sign_payload(...)</code> returns a Python <code>dict</code>—serialize with <code>json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")</code> before Ed25519 signing; (3) ownership write endpoints return the transaction hash at <code>resp["tx"]["tx_hash"]</code>; (4) <code>bsv_anchor.py</code> implements standard serialization, BIP-143 sighash (<code>SIGHASH_ALL | SIGHASH_FORKID = 0x41</code>), low-S DER via <code>Prehashed(hashes.SHA256())</code>, compressed pubkey hashing with testnet byte <code>0x6f</code>, <code>OP_FALSE OP_RETURN</code> (<code>006a</code>), <code>_varint(2) + outputs</code>, and WhatsOnChain's <code>/address/{addr}/unspent</code> endpoint.
+    </div>
+
+    <h2 id="bsv">2. BSV Testnet Anchoring Record (Live)</h2>
+    <p>First live on-chain anchor confirmed on WhatsOnChain testnet with exact byte-for-byte <code>OP_RETURN</code> payload match.</p>
+
+    <h3>Funding Faucet Record</h3>
+    <table>
+      <thead>
+        <tr><th>Field</th><th>Value</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Testnet Address</td><td class="mono-sm">mkSLkTrE72EmYEF74c7bYno3KBXvVGCeUJ</td></tr>
+        <tr><td>Faucet Claim ID</td><td class="mono-sm">12d9c4f9-b0de-4b46-abdb-f0bd9c245cab</td></tr>
+        <tr><td>Claim Amount</td><td><code>0.05499218 tBSV</code> (<code>5,499,218</code> satoshis · ~10,000+ anchors at 500 sat/tx)</td></tr>
+        <tr><td>Funding TX Hash</td><td class="mono-sm">64cc756797e796f094b5d7bafe6e304246a2a0f46594abb877d7e5ff4998218a (<code>tx_pos: 0</code>)</td></tr>
+        <tr><td>Systemd Config</td><td><code>CC_ANCHOR_BACKEND=bsv_testnet</code> · <code>BSV_TESTNET_WIF=&lt;stored in systemd unit&gt;</code></td></tr>
+      </tbody>
+    </table>
+
+    <h3>Verified Live Anchor TX</h3>
+    <table>
+      <thead>
+        <tr><th>Field</th><th>Value</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Test Document</td><td><code>anchor-live-1798588250.pdf</code> (copy of <code>seller.pdf</code>)</td></tr>
+        <tr><td><code>doc_sha256</code></td><td class="mono-sm">dafa6a6175d0401f5d95ec3cdfb96e1bf12a579275f27a96c483335234123f64</td></tr>
+        <tr><td><code>owner_pubkey</code></td><td class="mono-sm">Yu2Sx3GTZjLsrcg2I6aXsRr8nGzlB/LblWh2LC3Gy/s=</td></tr>
+        <tr><td>Ledger <code>tx_hash</code></td><td class="mono-sm">da94a43e8d8927602659ac18a8915f8fd6b003d78183e02e66642ccc1f5ad8dd</td></tr>
+        <tr><td>BSV <code>anchor_txid</code></td><td class="mono-sm">67593cb2eec699c69a9506981f4d7e273bdef332dd7fbf2a8aa53f1229096947</td></tr>
+        <tr><td>Status</td><td><code>ANCHORED</code> · <code>bsv_testnet</code> · <code>chain_valid: true</code></td></tr>
+        <tr><td><code>OP_RETURN</code> Output Hex</td><td class="mono-sm">006a2c43435f5641554c5400763100da94a43e8d8927602659ac18a8915f8fd6b003d78183e02e66642ccc1f5ad8dd</td></tr>
+        <tr><td>Payload Breakdown</td><td><code>006a</code> (OP_FALSE OP_RETURN) · <code>2c</code> (44 bytes) · <code>43435f5641554c5400763100</code> (<code>CC_VAULT\x00v1\x00</code>) · 32-byte <code>tx_hash</code></td></tr>
+        <tr><td>Change Output Hex</td><td class="mono-sm">76a91435f94b3bf42d1b5169ae389283d87ed4b6c474fb88ac</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Verify Funding UTXO &amp; Live Anchor TX (WhatsOnChain)</h3>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code># Check spendable UTXO balance on testnet funding address
+curl -sS "https://api.whatsonchain.com/v1/bsv/test/address/mkSLkTrE72EmYEF74c7bYno3KBXvVGCeUJ/unspent" \
+  | python3 -m json.tool
+
+# Confirm OP_RETURN payload on the verified live anchor TX
+curl -sS "https://api.whatsonchain.com/v1/bsv/test/tx/hash/67593cb2eec699c69a9506981f4d7e273bdef332dd7fbf2a8aa53f1229096947" \
+  | python3 -c "import sys,json; tx=json.load(sys.stdin); print('txid:', tx['txid']); print('\n'.join(o['scriptPubKey']['hex'] for o in tx['vout']))"</code></pre>
+    </div>
+
+    <h2 id="api">3. API Reference</h2>
+    <table>
+      <thead>
+        <tr><th>Method &amp; Path</th><th>Auth / Signing</th><th>Purpose</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>GET /</code></td>
+          <td>None</td>
+          <td>Serves live <code>tile_viewer.html</code> prompt awaiting <code>doc_id</code>. Close/Release clears rendered tiles (black placeholders).</td>
+        </tr>
+        <tr>
+          <td><code>POST /api/vault/lease</code></td>
+          <td>None (JSON body)</td>
+          <td>Issues 15s HS256 JWT for <code>{"user_id","doc_id"}</code>. If minted, <code>user_id</code> must match current <code>ACTIVE</code> <code>owner_pubkey</code> (else <code>403</code>). Logs <code>LEASE_ISSUED</code>.</td>
+        </tr>
+        <tr>
+          <td><code>GET /api/vault/tile/{doc_id}/{page_idx}?row=0&amp;col=0</code></td>
+          <td><code>Bearer &lt;token&gt;</code></td>
+          <td>Serves watermarked <code>512×512</code> PNG tile with <code>Cache-Control: no-store</code> and <code>X-Tile-Ref</code>. Checks ownership gate &amp; logs <code>TILE_SERVED</code>.</td>
+        </tr>
+        <tr>
+          <td><code>POST /api/vault/lease/renew</code></td>
+          <td><code>Bearer &lt;token&gt;</code></td>
+          <td>Extends active lease by 15s (called every 10s by <code>tile_viewer.html</code>). Logs <code>LEASE_RENEWED</code>.</td>
+        </tr>
+        <tr>
+          <td><code>POST /api/vault/lease/close</code></td>
+          <td><code>Bearer &lt;token&gt;</code></td>
+          <td>Revokes session immediately so subsequent tiles return <code>401</code>. Logs <code>LEASE_CLOSED</code>.</td>
+        </tr>
+        <tr>
+          <td><code>GET /api/vault/ownership/{doc_id}</code></td>
+          <td>None (public read)</td>
+          <td>Returns <code>{owner_pubkey, status, doc_sha256, latest_tx_hash, anchor_txid, anchor_network, anchor_status, chain_valid}</code> or <code>404 {"error":"no ownership record"}</code>.</td>
+        </tr>
+        <tr>
+          <td><code>POST /api/vault/ownership/mint</code></td>
+          <td>Ed25519 sig</td>
+          <td>Binds unowned <code>doc_id</code> + <code>doc_sha256</code> to <code>owner_pubkey</code> and anchors <code>tx_hash</code> on BSV testnet (when <code>CC_ANCHOR_BACKEND=bsv_testnet</code>).</td>
+        </tr>
+        <tr>
+          <td><code>POST /api/vault/ownership/freeze</code></td>
+          <td>Owner Ed25519 sig</td>
+          <td>Sets status to <code>FROZEN</code>, persistently revokes current owner's leases via <code>revoked_owners</code>, and anchors the freeze TX.</td>
+        </tr>
+        <tr>
+          <td><code>POST /api/vault/ownership/transfer</code></td>
+          <td>Owner Ed25519 sig</td>
+          <td>Moves ownership from <code>from_pubkey</code> to <code>to_pubkey</code>, sets status <code>ACTIVE</code>, locks out former owner (<code>403</code>), and anchors the transfer TX.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2 id="ops">4. Service Operations (openclaw)</h2>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code># Status, reload/restart, and live logs
+sudo systemctl daemon-reload
+sudo systemctl restart tile-gate.service
+sudo systemctl status tile-gate.service --no-pager
+journalctl -u tile-gate.service -f
+
+# Live logs without 10s heartbeat renewal clutter
+journalctl -u tile-gate.service -f | grep --line-buffered -v "lease/renew"
+
+# Verify port 8790 binding and DB files
+sudo ss -tlnp | grep 8790
+ls -la /var/lib/contextcut/
+
+# Run full pytest suite (8 tile_gate + 8 ownership_ledger + 10 bsv_anchor)
+cd ~/contextcut && pytest tests/test_tile_gate.py tests/test_ownership_ledger.py tests/test_bsv_anchor.py -v</code></pre>
+    </div>
+
+    <h2 id="cf">5. Cloudflare Tunnel &amp; WAF Rules</h2>
+    <p><strong>Tunnel Route:</strong> <code>vault.contextcut-pro.com</code> → <code>HTTP</code> → <code>127.0.0.1:8790</code></p>
+    <p><strong>WAF Custom Rule:</strong> <code>block-bots-vault</code> (Action: <code>Block</code>)</p>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>(http.host eq "vault.contextcut-pro.com") and (
+  http.user_agent contains "facebookexternalhit" or
+  http.user_agent contains "Facebot" or
+  http.user_agent contains "Twitterbot" or
+  http.user_agent contains "TelegramBot" or
+  http.user_agent contains "Discordbot" or
+  http.user_agent contains "Slackbot" or
+  http.user_agent contains "Bytespider" or
+  http.request.uri.query contains "fbclid=" or
+  http.request.uri.query contains "gclid="
+)</code></pre>
+    </div>
+
+    <h2 id="sql">6. SQLite Audit &amp; Ownership Ledger Queries</h2>
+
+    <h3>Lease Audit: Last 20 Lifecycle Events (excluding 10s heartbeats)</h3>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>sudo sqlite3 -header -column /var/lib/contextcut/lease_audit.db \
+  "SELECT id, event, session_id, doc_id, tile_ref, ts_utc FROM lease_log WHERE event != 'LEASE_RENEWED' ORDER BY id DESC LIMIT 20;"</code></pre>
+    </div>
+
+    <h3>Lease Audit: Event Counts by Type</h3>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>sudo sqlite3 -header -column /var/lib/contextcut/lease_audit.db \
+  "SELECT event, COUNT(*) AS count FROM lease_log GROUP BY event ORDER BY count DESC;"</code></pre>
+    </div>
+
+    <h3>Lease Audit: Single Latest Session Timeline</h3>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>sudo sqlite3 -header -column /var/lib/contextcut/lease_audit.db \
+  "SELECT id, event, doc_id, tile_ref, ts_utc FROM lease_log WHERE session_id = (SELECT session_id FROM lease_log ORDER BY id DESC LIMIT 1) ORDER BY id ASC;"</code></pre>
+    </div>
+
+    <h3>Ownership Ledger: Inspect Hash Chain &amp; Anchor Status</h3>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>sudo sqlite3 -header -column /var/lib/contextcut/ownership_ledger.db \
+  "SELECT id, action, doc_id, substr(tx_hash,1,10) AS tx, anchor_status, substr(anchor_txid,1,12) AS bsv_txid, ts_utc FROM ownership_tx ORDER BY id DESC LIMIT 20;"</code></pre>
+    </div>
+
+    <h2 id="cli-tests">7. Cut-and-Paste CLI Tests (openclaw)</h2>
+
+    <h3>7A. Live BSV Testnet Single Mint Anchor Test (keeps seller.pdf unminted)</h3>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>DOC="anchor-live-$(date +%s).pdf"
+cp /var/lib/contextcut/vault/seller.pdf "/var/lib/contextcut/vault/$DOC"
+
+DOC="$DOC" python3 - <<'EOF'
+import base64, hashlib, json, os, sys, urllib.request
+sys.path.insert(0, "/home/steve/contextcut")
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization
+import ownership_ledger
+
+BASE = "http://127.0.0.1:8790"
+DOC = os.environ["DOC"]
+doc_sha = hashlib.sha256(open(f"/var/lib/contextcut/vault/{DOC}", "rb").read()).hexdigest()
+
+sk = Ed25519PrivateKey.generate()
+pk_b64 = base64.b64encode(
+    sk.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+).decode()
+payload = ownership_ledger.build_sign_payload(DOC, doc_sha, "MINT", pk_b64, None, "")
+sig = base64.b64encode(sk.sign(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())).decode()
+
+req = urllib.request.Request(
+    f"{BASE}/api/vault/ownership/mint",
+    data=json.dumps({"doc_id": DOC, "doc_sha256": doc_sha, "owner_pubkey": pk_b64, "signature": sig}).encode(),
+    headers={"Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(req) as r:
+    print("MINT:", r.status, json.dumps(json.loads(r.read()), indent=2))
+
+with urllib.request.urlopen(f"{BASE}/api/vault/ownership/{DOC}") as r:
+    print("STATE:", r.status, json.dumps(json.loads(r.read()), indent=2))
+EOF</code></pre>
+    </div>
+
+    <h3>7B. Full Ownership Lifecycle Test (uses a fresh copy so seller.pdf stays unminted)</h3>
+    <p>Tests <code>MINT → SELLER LEASE (200) → SELLER TILE (200) → FREEZE (200) → SELLER TILE (403) → TRANSFER (200) → SELLER LEASE (403) → BUYER LEASE (200) → BUYER TILE (200) → chain_valid: true</code>.</p>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>DOC="ledger-test-$(date +%s).pdf"
+cp /var/lib/contextcut/vault/seller.pdf "/var/lib/contextcut/vault/$DOC"
+
+DOC="$DOC" python3 - <<'EOF'
+import base64, hashlib, json, os, sys, urllib.request, urllib.error
+sys.path.insert(0, "/home/steve/contextcut")
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization
+import ownership_ledger
+
+BASE = "http" + "://127.0.0.1:8790"
+DOC = os.environ["DOC"]
+PDF_PATH = f"/var/lib/contextcut/vault/{DOC}"
+
+def gen_key():
+    sk = Ed25519PrivateKey.generate()
+    pk_b64 = base64.b64encode(
+        sk.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw
+        )
+    ).decode()
+    return sk, pk_b64
+
+def sign(sk, payload: dict) -> str:
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(sk.sign(raw)).decode()
+
+def post(path, body, token=None):
+    data = json.dumps(body).encode()
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(f"{BASE}{path}", data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+def get(path, token=None):
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    req = urllib.request.Request(f"{BASE}{path}", headers=headers)
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+seller_sk, seller_pk = gen_key()
+buyer_sk, buyer_pk = gen_key()
+doc_sha = hashlib.sha256(open(PDF_PATH, "rb").read()).hexdigest()
+
+# 1. MINT
+p_mint = ownership_ledger.build_sign_payload(DOC, doc_sha, "MINT", seller_pk, None, "")
+st, mint_resp = post("/api/vault/ownership/mint", {
+    "doc_id": DOC, "doc_sha256": doc_sha, "owner_pubkey": seller_pk,
+    "signature": sign(seller_sk, p_mint)
+})
+print("1. MINT:", st, mint_resp["tx"]["tx_hash"][:16] + "...")
+assert st == 200, mint_resp
+
+# 2. LEASE + TILE as SELLER (expect 200, 200)
+st, lease_s = post("/api/vault/lease", {"user_id": seller_pk, "doc_id": DOC})
+print("2a. SELLER LEASE (expect 200):", st)
+st, _ = get(f"/api/vault/tile/{DOC}/0?row=0&col=0", lease_s["lease_token"])
+print("2b. SELLER TILE  (expect 200):", st)
+
+# 3. FREEZE by SELLER (expect 200, then seller tile 403)
+prev = mint_resp["tx"]["tx_hash"]
+p_freeze = ownership_ledger.build_sign_payload(DOC, doc_sha, "FREEZE", seller_pk, None, prev)
+st, freeze_resp = post("/api/vault/ownership/freeze", {
+    "doc_id": DOC, "owner_pubkey": seller_pk,
+    "signature": sign(seller_sk, p_freeze)
+})
+print("3a. FREEZE (expect 200):", st, freeze_resp["tx"]["tx_hash"][:16] + "...")
+st, _ = get(f"/api/vault/tile/{DOC}/0?row=0&col=0", lease_s["lease_token"])
+print("3b. SELLER TILE AFTER FREEZE (expect 403):", st)
+
+# 4. TRANSFER SELLER -> BUYER
+prev = freeze_resp["tx"]["tx_hash"]
+p_xfer = ownership_ledger.build_sign_payload(DOC, doc_sha, "TRANSFER", seller_pk, buyer_pk, prev)
+st, xfer_resp = post("/api/vault/ownership/transfer", {
+    "doc_id": DOC, "from_pubkey": seller_pk, "to_pubkey": buyer_pk,
+    "signature": sign(seller_sk, p_xfer)
+})
+print("4a. TRANSFER (expect 200):", st, xfer_resp["tx"]["tx_hash"][:16] + "...")
+
+# 5. SELLER rejected (403), BUYER succeeds (200)
+st, _ = post("/api/vault/lease", {"user_id": seller_pk, "doc_id": DOC})
+print("5a. SELLER LEASE AFTER TRANSFER (expect 403):", st)
+st, lease_b = post("/api/vault/lease", {"user_id": buyer_pk, "doc_id": DOC})
+print("5b. BUYER LEASE (expect 200):", st)
+st, _ = get(f"/api/vault/tile/{DOC}/0?row=0&col=0", lease_b["lease_token"])
+print("5c. BUYER TILE  (expect 200):", st)
+
+# 6. Check public ownership state + chain_valid + BSV anchor fields
+st, state = get(f"/api/vault/ownership/{DOC}")
+print("6. FINAL STATE:", st, state.decode())
+EOF
+
+echo "Test file created at /var/lib/contextcut/vault/$DOC"
+echo "Keep it for Browser Test 8C, or remove with: rm -f /var/lib/contextcut/vault/$DOC"</code></pre>
+    </div>
+
+    <h3>7C. Basic Lease / Tile / Renew / Close Smoke Test (unminted seller.pdf)</h3>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>RESP=$(curl -s -X POST http://127.0.0.1:8790/api/vault/lease \
+  -H "Content-Type: application/json" \
+  -d '{"user_id":"steve","doc_id":"seller.pdf"}')
+TOKEN=$(echo "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin)['lease_token'])")
+SID=$(echo "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin)['session_id'])")
+
+echo "1. ISSUED sid=$SID"
+echo -n "2. TILE BEFORE CLOSE (expect 200): "
+curl -s -o /tmp/tile0.png -w "%{http_code}\n" -H "Authorization: Bearer $TOKEN" \
+  "http://127.0.0.1:8790/api/vault/tile/seller.pdf/0?row=0&col=0"
+
+TOKEN2=$(curl -s -X POST http://127.0.0.1:8790/api/vault/lease/renew \
+  -H "Authorization: Bearer $TOKEN" | python3 -c "import sys,json; print(json.load(sys.stdin)['lease_token'])")
+echo "3. RENEWED token_len=${#TOKEN2}"
+
+echo -n "4. CLOSE (expect 200): "
+curl -s -o /dev/null -w "%{http_code}\n" -X POST http://127.0.0.1:8790/api/vault/lease/close \
+  -H "Authorization: Bearer $TOKEN2"
+
+echo -n "5. TILE AFTER CLOSE (expect 401): "
+curl -s -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $TOKEN2" \
+  "http://127.0.0.1:8790/api/vault/tile/seller.pdf/0?row=0&col=0"</code></pre>
+    </div>
+
+    <h3>7D. Cloudflare WAF Bot Block Check</h3>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code># Expect 403 (blocked at edge)
+curl -s -o /dev/null -w "BOT UA: %{http_code}\n" \
+  -A "facebookexternalhit/1.1" \
+  -X POST https://vault.contextcut-pro.com/api/vault/lease \
+  -H "Content-Type: application/json" \
+  -d '{"user_id":"steve","doc_id":"seller.pdf"}'
+
+# Expect 403 (fbclid blocked)
+curl -s -o /dev/null -w "FBCLID: %{http_code}\n" \
+  "https://vault.contextcut-pro.com/?fbclid=test123"
+
+# Expect 200 (normal viewer)
+curl -s -o /dev/null -w "NORMAL: %{http_code}\n" \
+  "https://vault.contextcut-pro.com/"</code></pre>
+    </div>
+
+    <h3>7E. Cleanup Temporary Test PDFs</h3>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>rm -f /var/lib/contextcut/vault/seller-test.pdf /var/lib/contextcut/vault/seller-test2.pdf /var/lib/contextcut/vault/ledger-test-*.pdf /var/lib/contextcut/vault/anchor-live-*.pdf</code></pre>
+    </div>
+
+    <h2 id="browser-tests">8. Browser Tests (https://vault.contextcut-pro.com)</h2>
+    <p>Run these directly in Chrome/Edge/Safari on your Windows PC, iPad, or phone to verify the live end-user experience, headers, lease revocation, ownership gate, and BSV anchor metadata.</p>
+
+    <h3>8A. Interactive Viewer Checklist</h3>
+    <ul class="checklist">
+      <li><span class="tag">B1</span><strong>Normal View &amp; Watermark:</strong> Open <code>https://vault.contextcut-pro.com/</code>, enter <code>seller.pdf</code>. Verify all 4 tiles for page 0 load (<code>r0c0</code>, <code>r0c1</code>, <code>r1c0</code>, <code>r1c1</code>) with the per-session forensic watermark visible.</li>
+      <li><span class="tag">B2</span><strong>10-Second Lease Renewal:</strong> Leave the page open for 25+ seconds with DevTools → <em>Network</em> open. Confirm <code>POST /api/vault/lease/renew</code> fires every ~10 seconds returning <code>200</code>.</li>
+      <li><span class="tag">B3</span><strong>Close / Release Clears Tiles:</strong> Click <strong>Close / Release</strong>. Confirm <code>POST /api/vault/lease/close</code> returns <code>200</code>, rendered pages clear to black placeholders, renewals stop immediately, and SQLite logs <code>LEASE_CLOSED</code>.</li>
+      <li><span class="tag">B4</span><strong>Tab Close TTL Expiry:</strong> Re-open <code>seller.pdf</code>, wait 5s, then <em>close the browser tab</em> without clicking Close / Release. Re-open <code>https://vault.contextcut-pro.com/</code> after 20 seconds. Confirm it loads the fresh root <code>doc_id</code> prompt with no residual document state and no renewals in <code>journalctl</code>.</li>
+      <li><span class="tag">B5</span><strong>Cache &amp; No-Raw-File Check:</strong> In DevTools → <em>Network</em>, click any <code>tile/seller.pdf/0?row=...</code> request. Verify <code>Content-Type: image/png</code>, <code>Cache-Control: no-store, no-cache, must-revalidate, max-age=0</code>, and header <code>X-Tile-Ref</code>. Confirm no <code>.pdf</code> binary download appears anywhere in the Network tab.</li>
+      <li><span class="tag">B6</span><strong>WAF Edge Block in Browser:</strong> Open a private/incognito tab to <code>https://vault.contextcut-pro.com/?fbclid=test123</code>. Expect Cloudflare's <strong>403 Forbidden / Blocked</strong> page before reaching <code>openclaw</code>.</li>
+    </ul>
+
+    <h3>8B. Browser DevTools Console — Ownership Gate &amp; BSV Anchor Check</h3>
+    <p>Open <code>https://vault.contextcut-pro.com/</code>, press <strong>F12 → Console</strong>, and paste this snippet. Uses the live anchored document <code>anchor-live-1798588250.pdf</code> by default.</p>
+    <div class="code-wrap">
+      <button class="copy" onclick="copyCode(this)">Copy</button>
+      <pre><code>(async () => {
+  const UNMINTED = "seller.pdf";
+  const MINTED = "anchor-live-1798588250.pdf";
+  const OWNER_PK = "Yu2Sx3GTZjLsrcg2I6aXsRr8nGzlB/LblWh2LC3Gy/s=";
+
+  // 1. Check unminted doc ownership status (expect 404)
+  let r1 = await fetch(`/api/vault/ownership/${UNMINTED}`);
+  console.log("1. UNMINTED ownership status (expect 404):", r1.status, await r1.json());
+
+  // 2. Check minted doc ownership status + anchor_status=ANCHORED + chain_valid=true
+  let r2 = await fetch(`/api/vault/ownership/${MINTED}`);
+  console.log("2. MINTED + BSV ANCHOR status (expect 200):", r2.status, await r2.json());
+
+  // 3. Unauthorized user tries to lease minted doc (expect 403)
+  let r3 = await fetch("/api/vault/lease", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({user_id: "steve", doc_id: MINTED})
+  });
+  console.log("3. UNAUTHORIZED lease on minted doc (expect 403):", r3.status, await r3.json());
+
+  // 4. Current ACTIVE owner leases minted doc & fetches tile (expect 200, 200)
+  let r4 = await fetch("/api/vault/lease", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({user_id: OWNER_PK, doc_id: MINTED})
+  });
+  let lease = await r4.json();
+  console.log("4a. OWNER lease (expect 200):", r4.status);
+  if (r4.ok) {
+    let t = await fetch(`/api/vault/tile/${MINTED}/0?row=0&col=0`, {
+      headers: {"Authorization": `Bearer ${lease.lease_token}`}
+    });
+    console.log("4b. OWNER tile (expect 200):", t.status, t.headers.get("X-Tile-Ref"));
+    let c = await fetch("/api/vault/lease/close", {
+      method: "POST",
+      headers: {"Authorization": `Bearer ${lease.lease_token}`}
+    });
+    console.log("4c. OWNER close (expect 200):", c.status);
+  }
+})();</code></pre>
+    </div>
+
+    <h3>8C. Browser Viewer Negative Test (Minted Doc in UI)</h3>
+    <p>In the live <code>tile_viewer.html</code> UI at <code>https://vault.contextcut-pro.com/</code>, type <code>anchor-live-1798588250.pdf</code> instead of <code>seller.pdf</code>. Because the UI sends a plain <code>user_id</code> rather than the active owner's Ed25519 pubkey, the vault must reject the request with <code>403</code> (and show no tiles).</p>
+
+    <h2 id="next">9. Next Hardening Steps</h2>
+    <div class="note">
+      (1) <strong>Browser Ed25519 key support:</strong> Add optional WebCrypto / pubkey input to <code>tile_viewer.html</code> so minted &amp; BSV-anchored documents can be viewed directly in the browser by their active owner.<br/>
+      (2) <strong>Cloudflare Access:</strong> Put an email OTP policy in front of <code>vault.contextcut-pro.com</code> so unauthenticated traffic cannot reach the API or viewer.<br/>
+      (3) <strong>Clean UI close:</strong> Update <code>tile_viewer.html</code> to fire <code>navigator.sendBeacon</code> on tab unload and return to the <code>doc_id</code> prompt instead of showing 2 black pages.<br/>
+      (4) <strong>BSV mainnet migration (when ready):</strong> Switch version byte from <code>0x6f</code> to <code>0x00</code>, WOC URL to mainnet, and configure a dedicated funded mainnet key in systemd.
+    </div>
+
+    <footer>
+      ContextCut-PRO Vault Ops Guide v3 · Updated 2026-12-29 · Host: <code>openclaw</code> (<code>192.168.137.252</code>)
+    </footer>
+  </div>
+
+  <script>
+    function copyCode(btn) {
+      const code = btn.nextElementSibling.innerText;
+      navigator.clipboard.writeText(code).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => btn.textContent = orig, 1200);
+      });
+    }
+  </script>
+</body>
+</html>

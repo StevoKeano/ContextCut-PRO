@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ContextCut-PRO — Muse &amp; Instinct Architecture Overview</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #121826;
+    --panel-2: #182135;
+    --border: #26324d;
+    --text: #e6ecf5;
+    --muted: #93a4c3;
+    --accent-muse: #7c9cff;
+    --accent-instinct: #45d1a0;
+    --accent-jepa: #f5b942;
+    --accent-ops: #ff7b8a;
+    --code-bg: #090d14;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    line-height: 1.55;
+  }
+  .wrap {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 28px 20px 64px;
+  }
+  header {
+    background: linear-gradient(135deg, #131c31 0%, #0f1729 60%, #102028 100%);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px 30px;
+    margin-bottom: 24px;
+  }
+  .eyebrow {
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .subtitle {
+    margin: 0;
+    color: var(--muted);
+    max-width: 780px;
+    font-size: 15px;
+  }
+  .stats-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 12px;
+    margin-top: 22px;
+  }
+  .stat {
+    background: rgba(11, 15, 23, 0.55);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .stat .label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .stat .val {
+    font-size: 18px;
+    font-weight: 700;
+    margin-top: 4px;
+  }
+  .val.muse { color: var(--accent-muse); }
+  .val.instinct { color: var(--accent-instinct); }
+  .val.jepa { color: var(--accent-jepa); }
+  .val.ops { color: var(--accent-ops); }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 18px;
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .btn {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 7px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .btn:hover { border-color: #455986; background: var(--panel-2); }
+  .btn.active {
+    background: #233357;
+    border-color: var(--accent-muse);
+    color: #fff;
+  }
+  .search {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 7px 14px;
+    font-size: 13px;
+    min-width: 240px;
+    outline: none;
+  }
+  .search:focus { border-color: var(--accent-instinct); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 18px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card.hidden { display: none; }
+  .card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .card h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 650;
+  }
+  .badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+    border: 1px solid transparent;
+  }
+  .badge.muse {
+    background: rgba(124, 156, 255, 0.14);
+    color: var(--accent-muse);
+    border-color: rgba(124, 156, 255, 0.35);
+  }
+  .badge.instinct {
+    background: rgba(69, 209, 160, 0.14);
+    color: var(--accent-instinct);
+    border-color: rgba(69, 209, 160, 0.35);
+  }
+  .badge.jepa {
+    background: rgba(245, 185, 66, 0.14);
+    color: var(--accent-jepa);
+    border-color: rgba(245, 185, 66, 0.35);
+  }
+  .badge.ops {
+    background: rgba(255, 123, 138, 0.14);
+    color: var(--accent-ops);
+    border-color: rgba(255, 123, 138, 0.35);
+  }
+  .card p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13.5px;
+  }
+  .kv {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
+    font-size: 12.5px;
+    background: var(--code-bg);
+    border: 1px solid #1c2538;
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .kv .k { color: var(--muted); font-weight: 600; }
+  .kv .v { color: #dbe6fb; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-word; }
+
+  section.panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+    margin-bottom: 20px;
+  }
+  section.panel h3 {
+    margin: 0 0 12px;
+    font-size: 17px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    color: var(--muted);
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  tr:last-child td { border-bottom: none; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg);
+    border: 1px solid #1e283d;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: #cfe0ff;
+  }
+  .flow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-top: 10px;
+  }
+  .node {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+  }
+  .arrow { color: var(--muted); font-weight: 700; }
+  footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 28px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">StevoKeano / ContextCut-PRO · Architecture Snapshot</div>
+    <h1>Muse &amp; Instinct Capabilities Incorporated into ContextCut-PRO</h1>
+    <p class="subtitle">
+      A single-page reference summarizing the orchestration, safety, proactive monitoring,
+      preference-memory, ops-drawer UI, and JEPA multimodal components now wired into your
+      Ubuntu (<code>openclaw</code>) + Windows RTX 4090 stack.
+    </p>
+    <div class="stats-row">
+      <div class="stat">
+        <div class="label">Dashboard / Proxy</div>
+        <div class="val ops">18787 / 18788</div>
+      </div>
+      <div class="stat">
+        <div class="label">JEPA Sidecar (4090)</div>
+        <div class="val jepa">8190 · 768d</div>
+      </div>
+      <div class="stat">
+        <div class="label">Lazy VLM Decoder</div>
+        <div class="val muse">qwen4-cc:latest</div>
+      </div>
+      <div class="stat">
+        <div class="label">Proactive Alerts</div>
+        <div class="val instinct">ntfy.sh Webhook</div>
+      </div>
+      <div class="stat">
+        <div class="label">Vector Store</div>
+        <div class="val muse">Qdrant :6333</div>
+      </div>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="filters" id="filters">
+      <button class="btn active" data-filter="all">All Pieces</button>
+      <button class="btn" data-filter="muse">Muse Patterns</button>
+      <button class="btn" data-filter="instinct">Instinct Patterns</button>
+      <button class="btn" data-filter="jepa">JEPA Visual Memory</button>
+      <button class="btn" data-filter="ops">Ops Drawer UI</button>
+    </div>
+    <input class="search" id="searchBox" type="search" placeholder="Filter components, files, endpoints…" />
+  </div>
+
+  <div class="grid" id="cards">
+    <article class="card" data-cat="muse">
+      <div class="card-head">
+        <h2>Fast Router &amp; Tiered Orchestration</h2>
+        <span class="badge muse">Muse</span>
+      </div>
+      <p>
+        Deterministic pre-routing classifies incoming requests so lightweight tasks take fast paths
+        while complex repo edits escalate to larger models (e.g., Strata <code>qwen3.8-flash-next-iq3_s</code>
+        or Ollama <code>qwen3.5:27b</code>).
+      </p>
+      <div class="kv">
+        <span class="k">UI Section</span><span class="v">#ccOpsRouter</span>
+        <span class="k">Core Files</span><span class="v">orchestrator.py, agent_handler.py, orch_manager.py</span>
+        <span class="k">Config</span><span class="v">opencode.json (strata + ollama)</span>
+      </div>
+    </article>
+
+    <article class="card" data-cat="instinct">
+      <div class="card-head">
+        <h2>HITL Approvals Gate</h2>
+        <span class="badge instinct">Instinct</span>
+      </div>
+      <p>
+        Human-in-the-loop gate that pauses sensitive or side-effecting tool actions until explicitly
+        approved or rejected in the dashboard, preventing autonomous runaway actions.
+      </p>
+      <div class="kv">
+        <span class="k">UI Section</span><span class="v">#ccOpsApprovals</span>
+        <span class="k">Endpoint</span><span class="v">/api/approvals</span>
+        <span class="k">Backend</span><span class="v">qdrant_proxy_final.py</span>
+      </div>
+    </article>
+
+    <article class="card" data-cat="instinct">
+      <div class="card-head">
+        <h2>Proactive Watcher Daemon</h2>
+        <span class="badge instinct">Instinct</span>
+      </div>
+      <p>
+        Background polling daemon supporting <code>health_check</code>, <code>url_diff</code>, and
+        <code>rss</code> watches using SHA-256 change detection. Currently runs 300s health watches
+        for Windows Ollama 4090 and the JEPA Embed Server.
+      </p>
+      <div class="kv">
+        <span class="k">UI Section</span><span class="v">#ccOpsAlerts, #ccOpsWatches</span>
+        <span class="k">Endpoints</span><span class="v">/api/watches, /api/alerts</span>
+        <span class="k">Alert Sink</span><span class="v">CONTEXTCUT_ALERT_WEBHOOK_URL (ntfy.sh)</span>
+        <span class="k">Module</span><span class="v">proactive_daemon.py</span>
+      </div>
+    </article>
+
+    <article class="card" data-cat="muse">
+      <div class="card-head">
+        <h2>Implicit Behavioral Preference Memory</h2>
+        <span class="badge muse">Muse</span>
+      </div>
+      <p>
+        Deterministic, zero-LLM extraction stores user preferences from natural chat turns into the
+        Context Mode store so downstream sessions adapt without repeating instructions.
+      </p>
+      <div class="kv">
+        <span class="k">UI Section</span><span class="v">#ccOpsPrefs</span>
+        <span class="k">Endpoint</span><span class="v">/api/preferences</span>
+        <span class="k">Module</span><span class="v">context_mode_store.py</span>
+      </div>
+    </article>
+
+    <article class="card" data-cat="ops">
+      <div class="card-head">
+        <h2>#ccOpsFab Drawer &amp; Hover Popovers</h2>
+        <span class="badge ops">Ops UI</span>
+      </div>
+      <p>
+        Floating operations drawer unifying Router, Approvals, Alerts, Watches, and Preferences in
+        <code>index.html</code> / <code>app.js</code>, paired with <code>ccOpsInitPopovers()</code>
+        tooltips explaining every control and metric inline.
+      </p>
+      <div class="kv">
+        <span class="k">Frontend</span><span class="v">index.html, app.js</span>
+        <span class="k">Tooltips</span><span class="v">ccOpsInitPopovers()</span>
+        <span class="k">Test Suite</span><span class="v">tests/test_http_endpoints.py</span>
+      </div>
+    </article>
+
+    <article class="card" data-cat="jepa">
+      <div class="card-head">
+        <h2>JEPA Visual Memory Pipeline</h2>
+        <span class="badge jepa">JEPA</span>
+      </div>
+      <p>
+        Replaces raw base64 image payloads with 768-dim OpenCLIP ViT-L-14 embeddings stored in
+        Qdrant (<code>contextcut_mm_latent</code>), deduplicates near-identical frames
+        (delta &lt; <code>0.06</code>), and lazy-decodes via <code>qwen4-cc:latest</code> only
+        when queried.
+      </p>
+      <div class="kv">
+        <span class="k">Sidecar</span><span class="v">192.168.137.1:8190/v1/embed</span>
+        <span class="k">Stats API</span><span class="v">/api/jepa/stats</span>
+        <span class="k">Inspector</span><span class="v">#jepaStatusCard (select/delete-all)</span>
+        <span class="k">Attach</span><span class="v">MAX_ATTACH_FILES = 5</span>
+      </div>
+    </article>
+
+    <article class="card" data-cat="instinct">
+      <div class="card-head">
+        <h2>Inbound Tool Firewall &amp; Circuit Breakers</h2>
+        <span class="badge instinct">Instinct</span>
+      </div>
+      <p>
+        Intercepts inbound <code>role="tool"</code> payloads before upstream forwarding (opt-out
+        via <code>X-ContextCut-Bypass-CM: 1</code>) and enforces tool-loop circuit breakers to stop
+        runaway context growth.
+      </p>
+      <div class="kv">
+        <span class="k">Hook</span><span class="v">apply_inbound_tool_firewall()</span>
+        <span class="k">Core File</span><span class="v">qdrant_proxy_final.py</span>
+      </div>
+    </article>
+
+    <article class="card" data-cat="ops">
+      <div class="card-head">
+        <h2>Test Suite Webhook Isolation</h2>
+        <span class="badge ops">Ops UI</span>
+      </div>
+      <p>
+        Global <code>autouse=True</code> fixture in <code>tests/conftest.py</code> clears
+        <code>CONTEXTCUT_ALERT_WEBHOOK_URL</code> during pytest runs so synthetic fixtures like
+        <code>example.com/rss</code> never spam your live <code>ntfy.sh</code> phone notifications.
+      </p>
+      <div class="kv">
+        <span class="k">Fixture</span><span class="v">_isolate_alert_webhook</span>
+        <span class="k">File</span><span class="v">tests/conftest.py</span>
+        <span class="k">Daemon</span><span class="v">proactive_daemon.py:239</span>
+      </div>
+    </article>
+  </div>
+
+  <section class="panel">
+    <h3>End-to-End Request &amp; Visual Recall Flow</h3>
+    <div class="flow">
+      <div class="node">Chat UI / CLI<br><small>Up to 5 images</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node">Tool Firewall<br><small>Inbound sanitize</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node">JEPA Front-Door<br><small>ViT-L-14 @ :8190</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node">Qdrant <code>contextcut_mm_latent</code><br><small>768d + decoded payload</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node">Lazy VLM Decode<br><small><code>qwen4-cc:latest</code></small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node"><code>&lt;session_recall source="jepa_visual"&gt;</code><br><small>Injected to LLM</small></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h3>Quick Endpoint &amp; File Map</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Area</th>
+          <th>UI / Endpoint</th>
+          <th>Primary Module</th>
+          <th>Origin Pattern</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Fast Routing</td>
+          <td><code>#ccOpsRouter</code></td>
+          <td><code>orchestrator.py</code>, <code>agent_handler.py</code></td>
+          <td>Muse</td>
+        </tr>
+        <tr>
+          <td>Human Approvals</td>
+          <td><code>#ccOpsApprovals</code> · <code>/api/approvals</code></td>
+          <td><code>qdrant_proxy_final.py</code></td>
+          <td>Instinct</td>
+        </tr>
+        <tr>
+          <td>Proactive Watches &amp; Alerts</td>
+          <td><code>#ccOpsWatches</code>, <code>#ccOpsAlerts</code> · <code>/api/watches</code>, <code>/api/alerts</code></td>
+          <td><code>proactive_daemon.py</code></td>
+          <td>Instinct</td>
+        </tr>
+        <tr>
+          <td>Preference Memory</td>
+          <td><code>#ccOpsPrefs</code> · <code>/api/preferences</code></td>
+          <td><code>context_mode_store.py</code></td>
+          <td>Muse</td>
+        </tr>
+        <tr>
+          <td>JEPA Telemetry &amp; Decode</td>
+          <td><code>#jepaStatusCard</code> · <code>/api/jepa/stats</code></td>
+          <td><code>jepa_protocol.py</code>, <code>jepa_embed_server.py</code></td>
+          <td>JEPA Extension</td>
+        </tr>
+        <tr>
+          <td>Vector Inspection (SSH)</td>
+          <td><code>ssh -L 6333:127.0.0.1:6333 steve@192.168.137.252</code></td>
+          <td>Qdrant Dashboard (<code>localhost:6333/dashboard</code>)</td>
+          <td>Ops Tooling</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer>
+    ContextCut-PRO · Local-First Multimodal RAG &amp; Agent Ops · Generated December 20, 2026
+  </footer>
+</div>
+
+<script>
+  const buttons = document.querySelectorAll('#filters .btn');
+  const cards = document.querySelectorAll('#cards .card');
+  const searchBox = document.getElementById('searchBox');
+  let activeFilter = 'all';
+
+  function applyFilters() {
+    const q = searchBox.value.trim().toLowerCase();
+    cards.forEach(card => {
+      const catOk = activeFilter === 'all' || card.dataset.cat === activeFilter;
+      const textOk = !q || card.textContent.toLowerCase().includes(q);
+      card.classList.toggle('hidden', !(catOk && textOk));
+    });
+  }
+
+  buttons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      buttons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeFilter = btn.dataset.filter;
+      applyFilters();
+    });
+  });
+
+  searchBox.addEventListener('input', applyFilters);
+</script>
+</body>
+</html>

@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ContextCut-PRO Vault &amp; Ownership Ledger — Operational Guide v4</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #111827;
+    --border: #1f2937;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --accent: #38bdf8;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+    --code-bg: #020617;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 20px 60px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 16px;
+    margin-bottom: 24px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: baseline;
+  }
+  h1 { margin: 0; font-size: 22px; color: #f8fafc; }
+  .badge {
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid #0ea5e9;
+    color: var(--accent);
+    background: rgba(56,189,248,.1);
+    font-weight: 600;
+  }
+  h2 {
+    margin: 28px 0 10px;
+    font-size: 16px;
+    color: var(--accent);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px;
+  }
+  h3 { margin: 16px 0 6px; font-size: 14px; color: #f1f5f9; }
+  p, li { color: var(--text); }
+  .muted { color: var(--muted); }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 12px;
+  }
+  .kv { font-size: 13px; }
+  .kv strong { display: block; color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #e2e8f0;
+    margin: 8px 0 12px;
+  }
+  code {
+    background: rgba(255,255,255,.06);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    margin: 8px 0;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { color: var(--muted); font-weight: 600; background: rgba(255,255,255,.02); }
+  .pill-ok { color: var(--ok); font-weight: 600; }
+  .pill-warn { color: var(--warn); font-weight: 600; }
+  .pill-err { color: var(--err); font-weight: 600; }
+  .checklist li { margin-bottom: 4px; }
+  footer {
+    margin-top: 36px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>ContextCut-PRO Vault &amp; Ownership Ledger — Operational Guide</h1>
+      <div class="muted">Host: <code>openclaw</code> · Service: <code>tile-gate.service</code> (<code>127.0.0.1:8790</code>) · Public Ingress: <code>https://vault.contextcut-pro.com/</code></div>
+    </div>
+    <span class="badge">v4 · 2026-12-29</span>
+  </header>
+
+  <section class="card">
+    <h2 style="margin-top:0">1. Current System Baseline</h2>
+    <div class="grid">
+      <div class="kv"><strong>Service User &amp; Permissions</strong><code>User=steve</code> · <code>/var/lib/contextcut</code> (<code>drwxr-xr-x steve:steve</code>)</div>
+      <div class="kv"><strong>Ledger Database</strong><code>/var/lib/contextcut/ownership_ledger.db</code></div>
+      <div class="kv"><strong>Pending Change File</strong><code>/var/lib/contextcut/bsv_pending_change.json</code> (env: <code>BSV_PENDING_CHANGE_PATH</code>)</div>
+      <div class="kv"><strong>Public Health Check</strong><code>302</code> redirect via Cloudflare Access on <code>GET /</code></div>
+      <div class="kv"><strong>Anchor Backend</strong><code>BsvTestnetAnchor</code> (<code>bsv_testnet</code> via WhatsOnChain)</div>
+      <div class="kv"><strong>Reference Doc Status</strong><code>ui-transfer-test.pdf</code> · <span class="pill-ok">ACTIVE / ANCHORED / chain_valid: true</span></div>
+    </div>
+  </section>
+
+  <h2>2. UI &amp; Client-Side Ed25519 Fixes (<code>tile_viewer.html</code>)</h2>
+  <div class="card">
+    <p>Synced to <code>/home/steve/contextcut/tile_viewer.html</code> and syntax-verified with <code>node --check</code> (served dynamically on <code>GET /</code> without requiring a service restart):</p>
+    <ul>
+      <li><strong><code>b64ToBytes</code> hardening:</strong> Strips whitespace/newlines, converts URL-safe base64 (<code>-_</code> → <code>+/</code>), applies padding, and throws an explicit <code>"invalid base64 private key"</code> error instead of an opaque <code>atob</code> exception.</li>
+      <li><strong><code>importEd25519Private</code> validation:</strong> Rejects invalid byte lengths with <code>"Ed25519 private key must be 32 bytes (raw seed) or valid PKCS8 — got N bytes"</code>; 48/64-byte PKCS8 inputs still import directly.</li>
+      <li><strong><code>canonicalJson</code> parity:</strong> Verified to match Python's <code>sort_keys=True, separators=(",", ":")</code> including explicit <code>null</code> emission. (Edge case noted in comment if non-ASCII metadata is ever added.)</li>
+      <li><strong><code>doTransfer</code> parity:</strong> Re-fetches <code>GET /api/vault/ownership/&lt;id&gt;</code> immediately before signing, signs <code>state.doc_sha256</code>, <code>state.owner_pubkey</code>, buyer pubkey, and <code>state.latest_tx_hash</code>, and POSTs <code>{doc_id, from_pubkey, to_pubkey, signature}</code> — exact match to <code>tile_gate.py</code> / <code>ownership_ledger.py</code>.</li>
+    </ul>
+  </div>
+
+  <h2>3. Backend Hardening (<code>bsv_anchor.py</code>)</h2>
+  <div class="card">
+    <p>Patched in <code>/home/steve/dev/ContextCut-PRO/bsv_anchor.py</code> and synced to <code>/home/steve/contextcut/bsv_anchor.py</code>:</p>
+    <ul>
+      <li><strong>Deadlock prevention (<code>RLock</code>):</strong> Switched <code>self._pending_change_lock</code> from <code>threading.Lock()</code> to <code>threading.RLock()</code> so helper methods (<code>_usable_pending_change()</code>, <code>_set_pending_change()</code>) safely re-enter inside <code>anchor()</code>.</li>
+      <li><strong>Cleaner retry path:</strong> <code>anchor()</code> now uses <code>_usable_pending_change()</code> and clears stale change via <code>_set_pending_change(None)</code> on broadcast failure before retrying once from a fresh WhatsOnChain unspent fetch (when <code>used_pending</code> is true).</li>
+      <li><strong>Atomic JSON persistence:</strong> Added <code>_pending_change_path()</code>, <code>_load_pending_change_from_disk()</code>, and <code>_save_pending_change_to_disk()</code> using a temp file + <code>os.replace()</code> so restarts survive without losing unconfirmed change outputs.</li>
+      <li><strong>Clear semantics:</strong> Passing <code>None</code> removes the JSON file cleanly. The file appears on disk only after the first broadcast leaves change above <code>_DUST_SATS</code>.</li>
+    </ul>
+  </div>
+
+  <h2>4. SQLite Analysis &amp; Reporting Queries</h2>
+  <div class="card">
+    <h3>4.1 List All Unanchored Rows</h3>
+    <pre>sqlite3 -header -column /var/lib/contextcut/ownership_ledger.db \
+  "SELECT id, doc_id, action, ts_utc, substr(tx_hash, 1, 16) AS tx_prefix,
+          COALESCE(anchor_status, 'NULL') AS anchor_status,
+          anchor_network, anchor_txid, anchor_error
+   FROM ownership_tx
+   WHERE anchor_status IS NULL OR anchor_status != 'ANCHORED'
+   ORDER BY id ASC;"</pre>
+
+    <h3>4.2 Summary Breakdown by Status &amp; Network</h3>
+    <pre>sqlite3 -header -column /var/lib/contextcut/ownership_ledger.db \
+  "SELECT anchor_status, anchor_network, COUNT(*) AS cnt
+   FROM ownership_tx
+   GROUP BY anchor_status, anchor_network
+   ORDER BY anchor_status, anchor_network;"</pre>
+
+    <h3>4.3 Production-Only Unanchored Report (Filter Out Scratch Test Docs)</h3>
+    <pre>sqlite3 -header -column /var/lib/contextcut/ownership_ledger.db \
+  "SELECT id, doc_id, action, anchor_status, anchor_txid, anchor_error
+   FROM ownership_tx
+   WHERE (anchor_status IS NULL OR anchor_status != 'ANCHORED')
+     AND doc_id NOT LIKE 'seller-test%'
+     AND doc_id NOT LIKE 'ledger-test-%'
+   ORDER BY id ASC;"</pre>
+
+    <h3>4.4 Verified Audit Snapshot (Dec 29–30, 2026)</h3>
+    <table>
+      <thead>
+        <tr><th>Rows</th><th>Document ID</th><th>Status</th><th>Root Cause / Notes</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1–4</td>
+          <td><code>seller-test.pdf</code>, <code>seller-test2.pdf</code></td>
+          <td><span class="pill-warn">NULL</span></td>
+          <td>Pre-anchoring test inserts (<code>23:06–23:07 UTC</code>). No network or txid recorded; never broadcast.</td>
+        </tr>
+        <tr>
+          <td>7–8</td>
+          <td><code>ledger-test-1798593695.pdf</code></td>
+          <td><span class="pill-err">FAILED</span></td>
+          <td>Burst test run (<code>01:21 UTC</code>). All HTTP API routes returned <code>200 OK</code> / expected <code>403</code>; broadcast failed asynchronously.</td>
+        </tr>
+        <tr>
+          <td>9–11</td>
+          <td><code>ledger-test-1798594138.pdf</code></td>
+          <td><span class="pill-err">FAILED</span></td>
+          <td>Burst test run (<code>01:28:59–01:29:02 UTC</code>) hit WhatsOnChain <code>400 Bad Request</code> on <code>/v1/bsv/test/tx/raw</code> across restarts.</td>
+        </tr>
+        <tr>
+          <td>15–17</td>
+          <td><code>ui-transfer-test.pdf</code></td>
+          <td><span class="pill-ok">ANCHORED</span></td>
+          <td><code>chain_valid: true</code>, owner <code>XTpzgqrV8cpdGIdnewQcNevpCBtk+AeeQc+GB2zpSvU=</code>, txid <code>089d2e1a1e5727bb6d4360ffa3a9d9fff2c4dd5dd77049a2351a8bf11bb25f1e</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>5. Latest Verified Test &amp; Smoke Sequences</h2>
+  <div class="card">
+    <h3>5.1 Service, Public Ingress, &amp; Ownership Read Check</h3>
+    <pre>systemctl is-active tile-gate.service
+curl -s -o /dev/null -w "%{http_code}\n" https://vault.contextcut-pro.com/
+curl -s http://127.0.0.1:8790/api/vault/ownership/ui-transfer-test.pdf | python3 -m json.tool
+TZ=UTC journalctl -u tile-gate.service -n 20 --no-pager | grep -E "bsv_anchor|ownership|400|500|ERROR" || true</pre>
+
+    <h3>5.2 Dry-Run Persistence Verification (No Testnet Sats Spent)</h3>
+    <pre>python3 - &lt;&lt;'PY'
+import importlib.util, os, tempfile, threading
+
+spec = importlib.util.spec_from_file_location("bsv_anchor", "/home/steve/contextcut/bsv_anchor.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+with tempfile.TemporaryDirectory() as tmpdir:
+    path = os.path.join(tmpdir, "bsv_pending_change.json")
+    os.environ["BSV_PENDING_CHANGE_PATH"] = path
+
+    anchor = mod.BsvTestnetAnchor.__new__(mod.BsvTestnetAnchor)
+    anchor._DUST_SATS = getattr(mod.BsvTestnetAnchor, "_DUST_SATS", 546)
+    anchor._pending_change_lock = threading.RLock()
+    anchor._pending_change = None
+
+    anchor._set_pending_change({"txid": "deadbeef" * 8, "vout": 1, "value": 50000})
+    assert os.path.exists(path), "JSON file was not written"
+    anchor._pending_change = None
+    loaded = anchor._usable_pending_change()
+    assert loaded and loaded["txid"] == "deadbeef" * 8, f"unexpected load: {loaded}"
+    anchor._set_pending_change(None)
+    assert not os.path.exists(path), "JSON file was not removed on clear"
+    print("OK: save, reload, and clear verified")
+PY</pre>
+
+    <h3>5.3 Targeted Journal Inspection for Broadcast Errors</h3>
+    <pre>TZ=UTC journalctl -u tile-gate.service \
+  --since "2026-12-30 01:20:30" \
+  --until "2026-12-30 01:30:00" \
+  --no-pager \
+  | grep -iE "anchor|broadcast|fail|error|ledger-test-|bsv|400|403|409|429|500|502|503"</pre>
+
+    <h3>5.4 Post-Broadcast Live Persistence &amp; Vault Cleanup</h3>
+    <pre># After the next real MINT / FREEZE / TRANSFER broadcast:
+ls -la /var/lib/contextcut/bsv_pending_change.json
+cat /var/lib/contextcut/bsv_pending_change.json
+
+# Optional scratch PDF cleanup when finished with browser tests:
+rm -f /var/lib/contextcut/vault/ui-transfer-test.pdf /var/lib/contextcut/vault/ledger-test-*.pdf
+ls -la /var/lib/contextcut/vault</pre>
+  </div>
+
+  <footer>
+    ContextCut-PRO Vault Operations Guide v4 · Compiled 2026-12-29 · Keep scratch IDs filtered from production reports rather than mutating append-only ledger history.
+  </footer>
+</div>
+</body>
+</html>
