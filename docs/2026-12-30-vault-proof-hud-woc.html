@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vault: Proof HUD &amp; WhatsOnChain Anchor</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { width:100%; max-width:none; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; width:100%; max-width:none; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { width:100%; max-width:none; margin:0; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; width:100%; max-width:none; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { width:100%; max-width:none; margin:0; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+  #sidebar.is-collapsed { display:none !important; }
+  body.sidebar-collapsed #app { grid-template-columns:1fr !important; }
+  #threeHost.is-collapsed { display:none !important; }
+  body.three-collapsed #proseTray { flex:1 1 auto !important; max-height:none !important; height:100% !important; border-top:none !important; }
+  #threeToggleBtn {
+    position:fixed;
+    top:10px;
+    right:12px;
+    z-index:9999;
+  }
+  #hudShowBtn {
+    display:none;
+    position:fixed;
+    top:10px;
+    left:10px;
+    z-index:9999;
+  }
+  body.sidebar-collapsed #hudShowBtn { display:inline-block; }
+  .side-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .side-head h1 { margin:0; flex:1 1 auto; min-width:0; }
+  #hudHideBtn { flex:0 0 auto; white-space:nowrap; }
+
+.quiz-answered-saved {
+  outline: 2px solid #4ade80;
+  outline-offset: 1px;
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- right after <div id="app"> (outside #sidebar) -->
+  <button id="hudShowBtn" type="button" class="pill-btn" title="Show side panel">Show &gt;&gt;&gt;</button>
+  <button id="threeToggleBtn" type="button" class="pill-btn" title="Toggle 3D view" aria-pressed="false">Show 3D</button>
+  <aside id="sidebar">
+    <div>
+      <div class="side-head">
+      <h1>Vault: Proof HUD &amp; WhatsOnChain Anchor</h1>
+      <button id="hudHideBtn" type="button" class="pill-btn" title="Hide side panel">Hide &lt;&lt;&lt;</button>
+    </div>
+      <div class="sub">ContextCut-PRO | ownership_ledger.py &amp; scripts/flush_anchor_batch.py &amp; tile_viewer.html</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" id="backTutorialsBtn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+      <!-- inside #sidebar button row -->
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "286d3e6", "overview": {"backgroundProse": "This diff touches three files in a vault-backed document viewer system. The Python backend (ownership_ledger.py) gains a merkle_root parameter on finalize_batch, persisted via COALESCE so that a null merkle_root leaves any existing value intact. The flush_anchor_batch.py script is updated to pass the merkle_root variable through to finalize_batch. The bulk of the change is in tile_viewer.html: the UI gains extensive tooltip annotations on every interactive element, a WhatsOnChain testnet explorer link for BSV anchor transaction IDs, a refactored lease teardown path (teardownLease) that consolidates scattered cleanup logic, a setProofBadge helper extracted from inline proof rendering, a proofKv function extended with a tooltip parameter, URL-driven document ID population extracted into helper functions, and expanded HTTP status handling that now treats 403 and 410 identically to 401 for lease revocation.", "intuitionProse": "The core insight is that the tile viewer had grown organically: lease teardown was duplicated across four call sites with slightly different cleanup, the proof drawer's revocation badge was built inline rather than through a reusable helper, and there was no way to verify an anchor transaction without manually copying the TXID into a block explorer. This diff consolidates the teardown into a single function, extracts the badge into setProofBadge, adds contextual tooltips to every proof field and UI control, and conditionally renders a WhatsOnChain link when the anchor backend is testnet and the TXID matches a 64-character hex pattern. On the Python side, the merkle_root persistence closes a gap where the root was computed but never stored in the batch row, using COALESCE to avoid clobbering an existing value with NULL.", "alternatives": [{"name": "Render the WhatsOnChain link unconditionally for all anchor backends", "whyNot": "Mainnet and other backends may use different explorers or have different URL schemes. Gating on the backend string and a strict 64-char hex check avoids broken links and misleading explorer URLs."}, {"name": "Keep the scattered lease teardown logic at each call site", "whyNot": "Four call sites each independently cleared the token, stopped timers, and cleared the canvas. Any new cleanup step (like stopping proof polling) had to be added in four places. The consolidated teardownLease function eliminates that duplication."}, {"name": "Use a direct SQL UPDATE without COALESCE for merkle_root", "whyNot": "Without COALESCE, passing NULL would overwrite any previously stored merkle_root. The COALESCE pattern preserves the existing value when the new one is absent, which is important for idempotent re-finalization."}, {"name": "Place the copy button inside the value span alongside the link", "whyNot": "The diff explicitly separates the copy button as a sibling of the .val span so that selecting/copying the value text never accidentally includes the 'copy' button label in the clipboard content."}], "edgeCases": {"null_merkle_root_overwrites_existing": {"title": "NULL merkle_root silently preserves prior value via COALESCE", "short": "If finalize_batch is called with merkle_root=None after a previous call already stored a non-null root, the COALESCE expression keeps the old value rather than nulling it out.", "invariant": "A previously stored merkle_root must never be erased by a subsequent finalize_batch call that passes NULL.", "prose": "The SQL uses COALESCE(?, merkle_root), meaning the parameter is only written if it is non-null. This is critical for the flush_anchor_batch script: if the merkle root computation fails or is deferred, the variable may be None, and the existing database value should survive. Without COALESCE, a plain SET merkle_root = ? would overwrite with NULL."}, "txid_regex_false_positive_on_short_hash": {"title": "WhatsOnChain link only renders for exactly 64 hex characters", "short": "The regex /^[0-9a-f]{64}$/i gates the explorer link. A truncated or malformed TXID will show as plain text rather than a broken link.", "invariant": "The link must never render for a TXID that is not a valid 64-character hex string, because WhatsOnChain would return a 404.", "prose": "The condition checks both the regex and the backend string. If the anchor_backend is something other than 'bsv_testnet' or 'testnet', or if the txid is not exactly 64 hex characters, the value remains as plain text. This prevents broken links and avoids linking to the wrong explorer for mainnet anchors."}, "teardown_during_inflight_tile_fetch": {"title": "teardownLease clears tiles array while drawTile fetch is in flight", "short": "If a tile fetch is in progress when the lease is revoked (401/403/410), teardownLease sets tiles=[] and pageIdx=0, but the in-flight fetch may still resolve and attempt to draw.", "invariant": "After teardownLease completes, no stale tile data should appear on the canvas.", "prose": "The drawTile function checks for 401/403/410 and calls teardownLease, but if the fetch succeeds (200) after teardown has already run, the tile will be drawn into a canvas that may have been cleared. The current code does not use an AbortController or generation counter to cancel in-flight requests, so a race condition can briefly flash stale tile content."}, "poll_proof_410_stops_renewal_but_renewal_already_fired": {"title": "pollProof detects 410 and stops renewal, but a renewal tick may have already been dispatched", "short": "stopRenewal clears the interval timer, but if a renewal fetch was already in-flight when the 410 was detected, that fetch will complete and may show a stale success status.", "invariant": "Once the lease is known to be revoked/expired, no further renewal or proof polling should produce visible status updates.", "prose": "The pollProof function calls stopProofPolling and stopRenewal on a 410 response, but the renewal interval may have fired a fetch just before the 410 was processed. That in-flight renewal fetch will resolve normally and could call setStatus with a success message. The UI will briefly show a stale 'lease renewed' status before the revocation status overwrites it."}, "url_doc_id_readonly_never_unlocked": {"title": "applyDocFromUrl sets readOnly=true with no way to unlock the field", "short": "When the document ID comes from the URL query string or hash fragment, the input is set to readOnly. There is no UI affordance to clear or edit it.", "invariant": "A user who navigates to the viewer with ?doc=foo.pdf should be able to view that document, but may want to load a different one.", "prose": "The applyDocFromUrl function sets docInput.readOnly = true when a doc parameter is found in the URL. There is no corresponding 'unlock' button or mechanism to set readOnly back to false. A user who wants to load a different document must manually edit the URL and reload the page."}}, "srQuizzes": [{"id": "ov-vault-proof-hud-woc-q1", "q": "Why does the finalize_batch SQL use COALESCE(?, merkle_root) for the merkle_root column rather than a plain SET merkle_root = ? assignment?", "options": ["COALESCE prevents a NULL parameter from overwriting a previously stored non-null merkle_root value in the database row.", "COALESCE provides a default empty string when the merkle_root parameter is NULL.", "COALESCE is used to concatenate the merkle_root with the batch_id for a composite key.", "COALESCE ensures the merkle_root is always uppercase hex regardless of input casing."], "answer": 0, "explain": "The COALESCE(?, merkle_root) expression means: if the parameter is non-null, write it; if it is null, keep the existing database value. This allows finalize_batch to be called idempotently without accidentally erasing a previously computed merkle root.", "ref": "ownership_ledger.py line in finalize_batch SQL"}, {"id": "ov-vault-proof-hud-woc-q2", "q": "What two conditions must both be true for the WhatsOnChain explorer link to render in the proof drawer?", "options": ["The TXID must match /^[0-9a-f]{64}$/i AND the anchor_backend must be 'bsv_testnet' or 'testnet'.", "The TXID must be non-empty AND the anchor_backend must be any non-null string.", "The TXID must be exactly 32 characters AND the backend must contain 'bsv'.", "The TXID must be valid base64 AND the backend must be 'mainnet'."], "answer": 0, "explain": "The code checks both the regex pattern for a 64-character hex string and the backend string (lowercased) against 'bsv_testnet' or 'testnet'. Both conditions must pass for the <a> element to be created and inserted into the .val span.", "ref": "tile_viewer.html proofKv / anchor_txid rendering block"}]}, "edgeSrQuizzes": [{"id": "edge-vault-proof-hud-woc-q1", "q": "In the tile viewer, if a tile fetch returns HTTP 200 but the lease was revoked between the request dispatch and the response arrival, what happens with the current code?", "options": ["The tile is drawn normally because the 200 response does not trigger teardownLease; only 401/403/410 responses do. The stale tile may briefly appear on a cleared canvas.", "The tile is discarded because an AbortController cancels the fetch when teardownLease runs.", "The tile is discarded because the tiles array is checked for length before drawing.", "The fetch is automatically retried with a new lease token."], "answer": 0, "explain": "The drawTile function only calls teardownLease on 401/403/410 status codes. A 200 response will proceed to draw the tile regardless of whether teardownLease was called by another concurrent operation (e.g., pollProof detecting revocation). There is no AbortController or generation counter to cancel in-flight requests, so a stale tile can flash on screen.", "ref": "tile_viewer.html drawTile function and teardownLease"}], "files": [{"file": "ownership_ledger.py", "hunks": [{"hunkHeader": "@@ -738,7 +738,8 @@ def _batch_interval_due(con: sqlite3.Connection) -> bool:", "diff": "@@ -738,7 +738,8 @@ def _batch_interval_due(con: sqlite3.Connection) -> bool:\n \n \n def finalize_batch(batch_id: int, anchor_txid: str | None,\n-                   anchor_status: str, anchor_error: str | None = None) -> None:\n+                   anchor_status: str, anchor_error: str | None = None,\n+                   merkle_root: str | None = None) -> None:\n     \"\"\"Record the outcome of a batch anchor attempt (D5: retry_count up to\n     max_retries; on exhaustion the items stay FAILED and are not reclaimed).\"\"\"\n     con = _connect()", "clean": "\n\ndef finalize_batch(batch_id: int, anchor_txid: str | None,\n                   anchor_status: str, anchor_error: str | None = None,\n                   merkle_root: str | None = None) -> None:\n    \"\"\"Record the outcome of a batch anchor attempt (D5: retry_count up to\n    max_retries; on exhaustion the items stay FAILED and are not reclaimed).\"\"\"\n    con = _connect()", "file": "ownership_ledger.py", "id": "hunk-1", "note": {"whyNow": "The function needs to accept a Merkle root so that callers can supply a batch-level cryptographic commitment when finalizing an anchor.", "beforeProse": "The `finalize_batch` signature accepts `batch_id`, `anchor_txid`, `anchor_status`, and an optional `anchor_error`. There is no mechanism to pass a Merkle root.", "afterProse": "A new optional parameter `merkle_root: str | None = None` is appended to the signature. Because it defaults to `None`, all existing call sites remain valid without modification."}}, {"hunkHeader": "@@ -746,10 +747,11 @@ def finalize_batch(batch_id: int, anchor_txid: str | None,", "diff": "@@ -746,10 +747,11 @@ def finalize_batch(batch_id: int, anchor_txid: str | None,\n         if anchor_status == \"ANCHORED\":\n             con.execute(\n                 \"UPDATE anchor_batch SET anchor_txid = ?, anchor_status = ?, \"\n-                \"anchor_error = NULL, anchored_at_utc = ?, lease_expires_at = NULL \"\n+                \"anchor_error = NULL, anchored_at_utc = ?, lease_expires_at = NULL, \"\n+                \"merkle_root = COALESCE(?, merkle_root) \"\n                 \"WHERE batch_id = ?\",\n                 (anchor_txid, anchor_status,\n-                 datetime.now(timezone.utc).isoformat(), batch_id),\n+                 datetime.now(timezone.utc).isoformat(), merkle_root, batch_id),\n             )\n             con.execute(\n                 \"UPDATE ownership_tx SET anchor_txid = ?, anchor_network = ?, \"", "clean": "        if anchor_status == \"ANCHORED\":\n            con.execute(\n                \"UPDATE anchor_batch SET anchor_txid = ?, anchor_status = ?, \"\n                \"anchor_error = NULL, anchored_at_utc = ?, lease_expires_at = NULL, \"\n                \"merkle_root = COALESCE(?, merkle_root) \"\n                \"WHERE batch_id = ?\",\n                (anchor_txid, anchor_status,\n                 datetime.now(timezone.utc).isoformat(), merkle_root, batch_id),\n            )\n            con.execute(\n                \"UPDATE ownership_tx SET anchor_txid = ?, anchor_network = ?, \"", "file": "ownership_ledger.py", "id": "hunk-2", "note": {"whyNow": "The SQL UPDATE that records a successful anchor must persist the Merkle root into the `anchor_batch` table so downstream verification logic can retrieve it.", "beforeProse": "The UPDATE statement sets `anchor_txid`, `anchor_status`, clears `anchor_error`, stamps `anchored_at_utc`, and clears `lease_expires_at`. The Merkle root column is untouched.", "afterProse": "The UPDATE now includes `merkle_root = COALESCE(?, merkle_root)`, which writes the supplied Merkle root when non-NULL, or leaves the existing column value intact when the parameter is `None`. The bind tuple gains `merkle_root` before `batch_id` to match the new placeholder position."}}], "briefing": "This diff extends the `finalize_batch` function in `ownership_ledger.py` to accept and persist a Merkle root alongside the existing anchor metadata. The Merkle root is a cryptographic commitment that summarizes the contents of a batch, enabling efficient proof-of-inclusion verification on-chain or in downstream consumers.\n\nThe first hunk modifies the function signature to add an optional `merkle_root` parameter, defaulting to `None`. This is a backward-compatible change: existing callers that do not supply a Merkle root will continue to work unchanged. The second hunk threads that new parameter into the SQL UPDATE statement that records a successful anchor. The use of `COALESCE(?, merkle_root)` ensures that if no Merkle root is provided (i.e., the parameter is `None`), the existing value in the database column is preserved rather than overwritten with NULL. This defensive pattern keeps the column stable across partial updates.", "srQuizzes": [{"id": "vault-proof-hud-woc-02_f1_b1-q1", "afterStepId": "hunk-2", "spiralFrom": "", "q": "Why does the UPDATE use COALESCE(?, merkle_root) rather than simply assigning the parameter directly?", "options": ["To ensure the column is always set to a non-NULL value even if the caller passes None", "To avoid overwriting an existing merkle_root with NULL when the parameter is None", "To convert the Merkle root from bytes to a hex string before storage", "To enforce a NOT NULL constraint at the SQL level"], "answer": 1, "explain": "COALESCE(?, merkle_root) returns the parameter value when it is non-NULL; otherwise it falls back to the column's current value. This means a caller passing None will not accidentally erase a previously stored Merkle root.", "ref": "hunk-2"}, {"id": "vault-proof-hud-woc-02_f1_b1-q2", "afterStepId": "hunk-1", "spiralFrom": "", "q": "What design principle makes adding `merkle_root: str | None = None` to the end of the parameter list a safe change?", "options": ["Python allows any number of positional arguments by default", "The parameter is keyword-only because of the preceding *args", "The default value of None ensures existing callers that omit the argument are unaffected", "The function is never called directly by external code"], "answer": 2, "explain": "Because the new parameter has a default value of None, any existing call site that does not supply it will behave exactly as before. This is the standard backward-compatible extension pattern for optional parameters in Python.", "ref": "hunk-1"}]}, {"file": "scripts/flush_anchor_batch.py", "hunks": [{"hunkHeader": "@@ -49,7 +49,7 @@ def main() -> int:", "diff": "@@ -49,7 +49,7 @@ def main() -> int:\n         txid = res.get(\"txid\") if isinstance(res, dict) else str(res)\n         if not txid:\n             raise RuntimeError(f\"anchor_merkle_root returned empty txid: {res!r}\")\n-        ol.finalize_batch(batch_id, txid, \"ANCHORED\", None)\n+        ol.finalize_batch(batch_id, txid, \"ANCHORED\", None, merkle_root)\n         print(f\"[anchor-flush] ANCHORED batch_id={batch_id} txid={txid}\")\n         return 0\n     except Exception as exc:", "clean": "        txid = res.get(\"txid\") if isinstance(res, dict) else str(res)\n        if not txid:\n            raise RuntimeError(f\"anchor_merkle_root returned empty txid: {res!r}\")\n        ol.finalize_batch(batch_id, txid, \"ANCHORED\", None, merkle_root)\n        print(f\"[anchor-flush] ANCHORED batch_id={batch_id} txid={txid}\")\n        return 0\n    except Exception as exc:", "file": "scripts/flush_anchor_batch.py", "id": "hunk-3", "note": {"whyNow": "The merkle root was already computed earlier in the function (from the anchor_merkle_root RPC call) but was never forwarded to the finalization step. This omission meant the on-chain proof was effectively orphaned from the batch record.", "beforeProse": "Previously, `ol.finalize_batch` was called with four arguments: `batch_id`, `txid`, the string `\"ANCHORED\"`, and `None`. The merkle root — the critical cryptographic proof linking the batch to its on-chain anchor — was computed but discarded at this point.", "afterProse": "Now `ol.finalize_batch` receives a fifth argument: `merkle_root`. This threads the computed proof into the persistence layer so the finalization record carries the full inclusion evidence, closing the gap between on-chain anchoring and off-chain batch bookkeeping."}}], "briefing": "This hunk addresses a subtle but important omission in the anchor finalization flow. The `ol.finalize_batch` function is being called to mark a batch as successfully anchored on-chain, but the merkle root — the cryptographic commitment that ties the batch's contents to the on-chain transaction — was never being passed along. Without it, downstream consumers of the finalization record would have no way to verify the batch's integrity or reconstruct the proof of inclusion.\n\nThe fix is a single argument addition: `merkle_root` is now threaded into the `finalize_batch` call alongside the existing `batch_id`, `txid`, status string, and `None` placeholder. This ensures the persistence layer records the full proof context, making the anchoring pipeline self-contained and auditable. The change is minimal and surgical — it does not alter control flow, error handling, or the surrounding logic — it simply closes a data gap that would otherwise require a separate migration or backfill to correct.", "srQuizzes": [{"id": "vault-proof-hud-woc-02_f2_b1-q1", "afterStepId": "hunk-3", "spiralFrom": "", "q": "Why was passing `merkle_root` to `finalize_batch` necessary?", "options": ["Because the merkle root was previously hardcoded as None", "Because without it, the finalization record lacked the cryptographic proof tying the batch to its on-chain anchor", "Because finalize_batch requires exactly five arguments", "Because the txid alone was insufficient for batch identification"], "answer": 1, "explain": "The merkle root is the cryptographic commitment that proves the batch's contents were included in the on-chain transaction. Without forwarding it, the finalization record was incomplete — the proof existed in memory but was never persisted alongside the batch.", "ref": "hunk-3"}]}, {"file": "tile_viewer.html", "hunks": [{"hunkHeader": "@@ -9,6 +9,11 @@", "diff": "@@ -9,6 +9,11 @@\n   input, button { background:#222; color:#eee; border:1px solid #444; padding:.4rem .6rem; }\n   button { cursor:pointer; }\n   #status { color:#8f8; }\n+  .pageNav { display:inline-flex; align-items:center; gap:.25rem; border:1px solid #444; background:#222; padding:.2rem .4rem; }\n+  .pageNav button { border:none; background:transparent; padding:.2rem .5rem; min-width:3rem; font-size:.85rem; }\n+  .pageNav button:disabled { color:#666; cursor:default; }\n+  .pageNav #pageIndicator { min-width:8rem; text-align:center; font-size:.85rem; }\n+  #proofBtn { border:1px solid #38bdf8; color:#38bdf8; border-radius:999px; padding:.3rem .9rem; font-size:.85rem; }\n   #ownerBadge { display:none; background:#0f172a; color:#38bdf8; border:1px solid #38bdf8; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; cursor:pointer; }\n   #leaseBadge { display:none; background:#1a1a1a; color:#fbbf24; border:1px solid #fbbf24; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; }\n   #ownerBadge.invalid { color:#f87171; border-color:#f87171; }", "clean": "  input, button { background:#222; color:#eee; border:1px solid #444; padding:.4rem .6rem; }\n  button { cursor:pointer; }\n  #status { color:#8f8; }\n  .pageNav { display:inline-flex; align-items:center; gap:.25rem; border:1px solid #444; background:#222; padding:.2rem .4rem; }\n  .pageNav button { border:none; background:transparent; padding:.2rem .5rem; min-width:3rem; font-size:.85rem; }\n  .pageNav button:disabled { color:#666; cursor:default; }\n  .pageNav #pageIndicator { min-width:8rem; text-align:center; font-size:.85rem; }\n  #proofBtn { border:1px solid #38bdf8; color:#38bdf8; border-radius:999px; padding:.3rem .9rem; font-size:.85rem; }\n  #ownerBadge { display:none; background:#0f172a; color:#38bdf8; border:1px solid #38bdf8; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; cursor:pointer; }\n  #leaseBadge { display:none; background:#1a1a1a; color:#fbbf24; border:1px solid #fbbf24; border-radius:4px; padding:.3rem .5rem; font-size:.8rem; }\n  #ownerBadge.invalid { color:#f87171; border-color:#f87171; }", "file": "tile_viewer.html", "id": "hunk-4", "note": {"whyNow": "The page-navigation buttons and proof button previously had no dedicated styling — they inherited the generic `button` rule, which looked inconsistent with the rest of the dark-themed control bar. A cohesive visual treatment was needed before the HTML restructuring in hunk-5 could make sense.", "beforeProse": "The stylesheet had a generic `button` rule and a `#status` color rule, but no styles for a grouped page-navigation container or a distinct proof button. The prev/next buttons and page indicator were visually indistinguishable from the Open/Close buttons.", "afterProse": "New CSS rules define `.pageNav` as an inline-flex container with a subtle border and dark background, giving the page-navigation group its own visual identity. Individual `.pageNav button` elements are stripped of borders and given a compact, transparent look, with a `:disabled` state for greyed-out arrows. `#pageIndicator` gets a fixed min-width for stable layout. `#proofBtn` receives a pill-shaped style with a sky-blue border and text color, making it stand out as a distinct action."}}, {"hunkHeader": "@@ -72,35 +77,37 @@", "diff": "@@ -72,35 +77,37 @@\n   <div class=\"row\"><div id=\"myDocsList\">\u003c/div>\u003c/div>\n \u003c/details>\n <div id=\"controls\">\n-  <label>doc_id <input id=\"docId\" type=\"text\" value=\"sample.pdf\">\u003c/label>\n-  <label>user_id <input id=\"userId\" type=\"text\" value=\"demo-user\">\u003c/label>\n-  <label>Owner pubkey (optional) <input id=\"ownerPubkey\" type=\"text\" placeholder=\"base64 Ed25519 pubkey\">\u003c/label>\n+  <label title=\"Document identifier served by the vault tile API (/api/vault/tile/<doc_id>/...)\">doc_id <input id=\"docId\" type=\"text\" value=\"sample.pdf\" title=\"Document identifier served by the vault tile API (/api/vault/tile/<doc_id>/...)\">\u003c/label>\n+  <button id=\"proofBtn\" title=\"Live session proof: lease, tiles, revocation, BSV anchor\">Live Proof\u003c/button>\n+  <label title=\"Identity used to request a lease from POST /api/vault/lease; 'demo-user' is rejected for gated docs\">user_id <input id=\"userId\" type=\"text\" value=\"demo-user\" title=\"Identity used to request a lease from POST /api/vault/lease; 'demo-user' is rejected for gated docs\">\u003c/label>\n+  <label title=\"Optional base64 Ed25519 public key of the document owner; used as the lease identity when set\">Owner pubkey (optional) <input id=\"ownerPubkey\" type=\"text\" placeholder=\"base64 Ed25519 pubkey\" title=\"Optional base64 Ed25519 public key of the document owner; used as the lease identity when set\">\u003c/label>\n   <button id=\"genKeyBtn\" title=\"Generate an Ed25519 keypair in-browser (private key kept in memory only, never persisted)\">Gen Keypair\u003c/button>\n   <span id=\"ownerBadge\" title=\"\">\u003c/span>\n   <span id=\"leaseBadge\" title=\"Viewer is locked to the lease token in the URL — read-only\">Read-only lease link\u003c/span>\n-  <button id=\"openBtn\">Open Document\u003c/button>\n-  <button id=\"closeBtn\">Close / Release Lease\u003c/button>\n-  <button id=\"proofBtn\" title=\"Live session proof: lease, tiles, revocation, BSV anchor\">Live Proof\u003c/button>\n-  <button id=\"prevPageBtn\" disabled>Prev\u003c/button>\n-  <button id=\"nextPageBtn\" disabled>Next\u003c/button>\n-  <span id=\"pageIndicator\">Page 0 of 0\u003c/span>\n-  <span id=\"status\">idle\u003c/span>\n+  <button id=\"openBtn\" title=\"Fetch tiles for the doc_id via the vault tile API using the current lease/identity\">Open Document\u003c/button>\n+  <button id=\"closeBtn\" title=\"Release the current lease server-side and clear the canvas\">Close / Release Lease\u003c/button>\n+  <span class=\"pageNav\" role=\"group\" aria-label=\"Page navigation\">\n+    <button id=\"prevPageBtn\" disabled title=\"Previous page of the document (re-fetches tiles for pageIdx-1)\">Prev\u003c/button>\n+    <span id=\"pageIndicator\" title=\"Current page index out of total pages, from the server's page count\">Page 0 of 0\u003c/span>\n+    <button id=\"nextPageBtn\" disabled title=\"Next page of the document (re-fetches tiles for pageIdx+1)\">Next\u003c/button>\n+  \u003c/span>\n+  <span id=\"status\" title=\"Status line: lease acquisition, tile fetch errors, and revocation state\">idle\u003c/span>\n \u003c/div>\n <details id=\"ownPanel\">\n   <summary>Transfer Ownership (Ed25519)\u003c/summary>\n   <div class=\"row\">\n-    <label>doc_id <input id=\"ownDocId\" type=\"text\" placeholder=\"defaults to loaded document\">\u003c/label>\n+    <label title=\"Document identifier to freeze/transfer; defaults to the loaded document\">doc_id <input id=\"ownDocId\" type=\"text\" placeholder=\"defaults to loaded document\" title=\"Document identifier to freeze/transfer; defaults to the loaded document\">\u003c/label>\n   \u003c/div>\n   <div class=\"row\">\n-    <label>Seller private key (base64) <input id=\"ownPrivKey\" type=\"text\" placeholder=\"base64 Ed25519 private key (32 bytes)\">\u003c/label>\n+    <label title=\"Seller's base64 Ed25519 private key (32 bytes) signing the transfer; kept in memory only\">Seller private key (base64) <input id=\"ownPrivKey\" type=\"text\" placeholder=\"base64 Ed25519 private key (32 bytes)\" title=\"Seller's base64 Ed25519 private key (32 bytes) signing the transfer; kept in memory only\">\u003c/label>\n   \u003c/div>\n   <div class=\"row\">\n-    <label>Buyer public key (base64) <input id=\"ownBuyerPub\" type=\"text\" placeholder=\"base64 Ed25519 pubkey\">\u003c/label>\n+    <label title=\"Buyer's base64 Ed25519 public key — new owner identity for the document\">Buyer public key (base64) <input id=\"ownBuyerPub\" type=\"text\" placeholder=\"base64 Ed25519 pubkey\" title=\"Buyer's base64 Ed25519 public key — new owner identity for the document\">\u003c/label>\n   \u003c/div>\n   <div class=\"row\">\n-    <button id=\"freezeBtn\">1. Freeze Document\u003c/button>\n-    <button id=\"transferBtn\">2. Transfer to Buyer\u003c/button>\n-    <button id=\"freezeTransferBtn\">Transfer (Freeze + Transfer)\u003c/button>\n+    <button id=\"freezeBtn\" title=\"Freeze the document so no new leases can be issued (step 1 of transfer)\">1. Freeze Document\u003c/button>\n+    <button id=\"transferBtn\" title=\"Transfer ownership to the buyer's public key (step 2 of transfer)\">2. Transfer to Buyer\u003c/button>\n+    <button id=\"freezeTransferBtn\" title=\"Freeze and transfer ownership in a single request\">Transfer (Freeze + Transfer)\u003c/button>\n   \u003c/div>\n   <div class=\"row\"><span id=\"ownStatus\">\u003c/span>\u003c/div>\n \u003c/details>", "clean": "  <div class=\"row\"><div id=\"myDocsList\">\u003c/div>\u003c/div>\n\u003c/details>\n<div id=\"controls\">\n  <label title=\"Document identifier served by the vault tile API (/api/vault/tile/<doc_id>/...)\">doc_id <input id=\"docId\" type=\"text\" value=\"sample.pdf\" title=\"Document identifier served by the vault tile API (/api/vault/tile/<doc_id>/...)\">\u003c/label>\n  <button id=\"proofBtn\" title=\"Live session proof: lease, tiles, revocation, BSV anchor\">Live Proof\u003c/button>\n  <label title=\"Identity used to request a lease from POST /api/vault/lease; 'demo-user' is rejected for gated docs\">user_id <input id=\"userId\" type=\"text\" value=\"demo-user\" title=\"Identity used to request a lease from POST /api/vault/lease; 'demo-user' is rejected for gated docs\">\u003c/label>\n  <label title=\"Optional base64 Ed25519 public key of the document owner; used as the lease identity when set\">Owner pubkey (optional) <input id=\"ownerPubkey\" type=\"text\" placeholder=\"base64 Ed25519 pubkey\" title=\"Optional base64 Ed25519 public key of the document owner; used as the lease identity when set\">\u003c/label>\n  <button id=\"genKeyBtn\" title=\"Generate an Ed25519 keypair in-browser (private key kept in memory only, never persisted)\">Gen Keypair\u003c/button>\n  <span id=\"ownerBadge\" title=\"\">\u003c/span>\n  <span id=\"leaseBadge\" title=\"Viewer is locked to the lease token in the URL — read-only\">Read-only lease link\u003c/span>\n  <button id=\"openBtn\" title=\"Fetch tiles for the doc_id via the vault tile API using the current lease/identity\">Open Document\u003c/button>\n  <button id=\"closeBtn\" title=\"Release the current lease server-side and clear the canvas\">Close / Release Lease\u003c/button>\n  <span class=\"pageNav\" role=\"group\" aria-label=\"Page navigation\">\n    <button id=\"prevPageBtn\" disabled title=\"Previous page of the document (re-fetches tiles for pageIdx-1)\">Prev\u003c/button>\n    <span id=\"pageIndicator\" title=\"Current page index out of total pages, from the server's page count\">Page 0 of 0\u003c/span>\n    <button id=\"nextPageBtn\" disabled title=\"Next page of the document (re-fetches tiles for pageIdx+1)\">Next\u003c/button>\n  \u003c/span>\n  <span id=\"status\" title=\"Status line: lease acquisition, tile fetch errors, and revocation state\">idle\u003c/span>\n\u003c/div>\n<details id=\"ownPanel\">\n  <summary>Transfer Ownership (Ed25519)\u003c/summary>\n  <div class=\"row\">\n    <label title=\"Document identifier to freeze/transfer; defaults to the loaded document\">doc_id <input id=\"ownDocId\" type=\"text\" placeholder=\"defaults to loaded document\" title=\"Document identifier to freeze/transfer; defaults to the loaded document\">\u003c/label>\n  \u003c/div>\n  <div class=\"row\">\n    <label title=\"Seller's base64 Ed25519 private key (32 bytes) signing the transfer; kept in memory only\">Seller private key (base64) <input id=\"ownPrivKey\" type=\"text\" placeholder=\"base64 Ed25519 private key (32 bytes)\" title=\"Seller's base64 Ed25519 private key (32 bytes) signing the transfer; kept in memory only\">\u003c/label>\n  \u003c/div>\n  <div class=\"row\">\n    <label title=\"Buyer's base64 Ed25519 public key — new owner identity for the document\">Buyer public key (base64) <input id=\"ownBuyerPub\" type=\"text\" placeholder=\"base64 Ed25519 pubkey\" title=\"Buyer's base64 Ed25519 public key — new owner identity for the document\">\u003c/label>\n  \u003c/div>\n  <div class=\"row\">\n    <button id=\"freezeBtn\" title=\"Freeze the document so no new leases can be issued (step 1 of transfer)\">1. Freeze Document\u003c/button>\n    <button id=\"transferBtn\" title=\"Transfer ownership to the buyer's public key (step 2 of transfer)\">2. Transfer to Buyer\u003c/button>\n    <button id=\"freezeTransferBtn\" title=\"Freeze and transfer ownership in a single request\">Transfer (Freeze + Transfer)\u003c/button>\n  \u003c/div>\n  <div class=\"row\"><span id=\"ownStatus\">\u003c/span>\u003c/div>\n\u003c/details>", "file": "tile_viewer.html", "id": "hunk-5", "note": {"whyNow": "With the CSS groundwork laid in hunk-4, the HTML controls bar could be restructured to use the new `.pageNav` group, add descriptive tooltips to every interactive element, and reorder buttons so the proof button appears in a more prominent position.", "beforeProse": "The controls bar had bare `<label>` elements with no tooltips, standalone prev/next/page-indicator elements with no grouping, and the proof button was placed after the close button. There was no semantic grouping for the page-navigation controls.", "afterProse": "Every `<label>` and `<button>` now carries a descriptive `title` attribute explaining its purpose and the API endpoint it interacts with. The prev/next buttons and page indicator are wrapped in a `<span class=\"pageNav\" role=\"group\" aria-label=\"Page navigation\">` for accessibility and visual cohesion. The proof button is moved earlier in the control flow, right after the doc_id input, reflecting its role as a primary action."}}, {"hunkHeader": "@@ -494,6 +501,30 @@ function clearAll() {", "diff": "@@ -494,6 +501,30 @@ function clearAll() {\n   }\n }\n \n+// Full teardown on revocation/close: stop both timers, drop cached state, and\n+// flip the Live Proof badge to REVOKED (if the drawer is open).\n+function teardownLease() {\n+  stopRenewal();\n+  stopProofPolling();\n+  leaseToken = null;\n+  clearAll();\n+  tiles = [];\n+  pageIdx = 0;\n+  pageCount = 0;\n+  updatePageNav();\n+  setProofBadge(true);\n+}\n+\n+function setProofBadge(revoked) {\n+  const el = document.getElementById(\"proofRevocation\");\n+  if (!el) return;\n+  el.innerHTML = \"\";\n+  const badge = document.createElement(\"span\");\n+  badge.className = \"badge\" + (revoked ? \" revoked\" : \"\");\n+  badge.textContent = revoked ? \"REVOKED\" : \"ACTIVE\";\n+  el.appendChild(badge);\n+}\n+\n function stopRenewal() {\n   if (renewTimer) { clearInterval(renewTimer); renewTimer = null; }\n }", "clean": "  }\n}\n\n// Full teardown on revocation/close: stop both timers, drop cached state, and\n// flip the Live Proof badge to REVOKED (if the drawer is open).\nfunction teardownLease() {\n  stopRenewal();\n  stopProofPolling();\n  leaseToken = null;\n  clearAll();\n  tiles = [];\n  pageIdx = 0;\n  pageCount = 0;\n  updatePageNav();\n  setProofBadge(true);\n}\n\nfunction setProofBadge(revoked) {\n  const el = document.getElementById(\"proofRevocation\");\n  if (!el) return;\n  el.innerHTML = \"\";\n  const badge = document.createElement(\"span\");\n  badge.className = \"badge\" + (revoked ? \" revoked\" : \"\");\n  badge.textContent = revoked ? \"REVOKED\" : \"ACTIVE\";\n  el.appendChild(badge);\n}\n\nfunction stopRenewal() {\n  if (renewTimer) { clearInterval(renewTimer); renewTimer = null; }\n}", "file": "tile_viewer.html", "id": "hunk-6", "note": {"whyNow": "The lease-teardown logic was previously duplicated inline wherever a lease needed to be invalidated. Centralizing it into a single `teardownLease()` function — alongside a `setProofBadge()` helper — was necessary before hunk-7 could cleanly replace the inline cleanup in the renewal handler.", "beforeProse": "There was no dedicated teardown function. Lease invalidation was handled inline: callers had to remember to stop timers, null the token, clear the canvas, and reset tile state manually. The proof badge had no programmatic way to switch between ACTIVE and REVOKED states.", "afterProse": "`teardownLease()` now encapsulates the full cleanup sequence: it stops the renewal timer, stops proof polling, nullifies the lease token, clears the canvas via `clearAll()`, resets all tile-related state variables, updates the page navigation, and sets the proof badge to REVOKED. `setProofBadge(revoked)` dynamically creates or replaces a badge element inside `#proofRevocation`, toggling between an ACTIVE and a REVOKED CSS class."}}, {"hunkHeader": "@@ -507,14 +538,17 @@ function startRenewal() {", "diff": "@@ -507,14 +538,17 @@ function startRenewal() {\n         method: \"POST\",\n         headers: { \"Authorization\": \"Bearer \" + leaseToken }\n       });\n-      if (r.status === 401) {\n-        leaseToken = null;\n-        stopRenewal();\n-        clearAll();\n+      if (r.status === 401 || r.status === 403 || r.status === 410) {\n+        teardownLease();\n         setStatus(\"lease expired/revoked — canvas cleared\");\n         return;\n       }\n-      const j = await r.json();\n+      const j = await r.json().catch(() => ({}));\n+      if (j.revoked) {\n+        teardownLease();\n+        setStatus(\"lease revoked — canvas cleared\");\n+        return;\n+      }\n       leaseToken = j.lease_token;\n       setStatus(\"lease renewed (session \" + sessionId.slice(0, 6) + \")\");\n     } catch (e) {", "clean": "        method: \"POST\",\n        headers: { \"Authorization\": \"Bearer \" + leaseToken }\n      });\n      if (r.status === 401 || r.status === 403 || r.status === 410) {\n        teardownLease();\n        setStatus(\"lease expired/revoked — canvas cleared\");\n        return;\n      }\n      const j = await r.json().catch(() => ({}));\n      if (j.revoked) {\n        teardownLease();\n        setStatus(\"lease revoked — canvas cleared\");\n        return;\n      }\n      leaseToken = j.lease_token;\n      setStatus(\"lease renewed (session \" + sessionId.slice(0, 6) + \")\");\n    } catch (e) {", "file": "tile_viewer.html", "id": "hunk-7", "note": {"whyNow": "The renewal handler previously only recognized HTTP 401 as a signal that the lease was no longer valid. Servers might also return 403 (forbidden) or 410 (gone), or a 200 response with a `revoked` flag in the body. Broadening the detection and routing through `teardownLease()` made the client resilient to all these server patterns.", "beforeProse": "The renewal fetch handler checked only for `r.status === 401` to trigger cleanup, then performed the cleanup inline (null token, stop timer, clear canvas). It parsed the JSON response without a catch, so a malformed body would throw. There was no check for a `revoked` field in the response.", "afterProse": "The status check now matches 401, 403, or 410, all routing to `teardownLease()` for a single consistent cleanup path. The JSON parse is wrapped in `.catch(() => ({}))` to gracefully handle empty or malformed responses. A new check for `j.revoked` catches servers that signal revocation via a successful HTTP status with a body flag, also routing to `teardownLease()`."}}, {"hunkHeader": "@@ -564,7 +598,11 @@ async function openDoc() {", "diff": "@@ -564,7 +598,11 @@ async function openDoc() {\n   } else if (userId && userId !== \"demo-user\") {\n     userIdentity = userId;\n   } else {\n-    setStatus(\"enter an owner pubkey (or a real user_id) — 'demo-user' is not accepted for gated docs\");\n+    if (userId === \"demo-user\" && hasDocFromUrl()) {\n+      setStatus(\"missing #token= fragment — the lease token was likely stripped during an auth redirect; reopen the lease link (#token=…)\");\n+    } else {\n+      setStatus(\"enter an owner pubkey (or a real user_id) — 'demo-user' is not accepted for gated docs\");\n+    }\n     return;\n   }\n ", "clean": "  } else if (userId && userId !== \"demo-user\") {\n    userIdentity = userId;\n  } else {\n    if (userId === \"demo-user\" && hasDocFromUrl()) {\n      setStatus(\"missing #token= fragment — the lease token was likely stripped during an auth redirect; reopen the lease link (#token=…)\");\n    } else {\n      setStatus(\"enter an owner pubkey (or a real user_id) — 'demo-user' is not accepted for gated docs\");\n    }\n    return;\n  }\n", "file": "tile_viewer.html", "id": "hunk-8", "note": {"whyNow": "When a user follows an auth redirect, the URL fragment (#token=…) is often stripped by the browser. Without this guard the user sees a generic 'enter an owner pubkey' message that gives no clue about the real problem.", "beforeProse": "The else-branch unconditionally shows a generic status message telling the user to enter an owner pubkey or a real user_id, noting that 'demo-user' is not accepted for gated docs.", "afterProse": "A new conditional checks whether the identity is 'demo-user' and a document URL is present. If so, it displays a specific diagnostic explaining that the lease token was likely stripped during an auth redirect and advises reopening the lease link. Otherwise it falls through to the original generic message."}}, {"hunkHeader": "@@ -595,7 +633,7 @@ async function probeLeasePageCount() {", "diff": "@@ -595,7 +633,7 @@ async function probeLeasePageCount() {\n       { headers: { \"Authorization\": \"Bearer \" + leaseToken } }\n     );\n     if (r.status === 404) continue;\n-    if (r.status === 401) { leaseToken = null; stopRenewal(); clearAll(); return 0; }\n+    if (r.status === 401 || r.status === 403 || r.status === 410) { teardownLease(); return 0; }\n     if (r.ok) return idx + 1;\n     return 1;\n   }", "clean": "      { headers: { \"Authorization\": \"Bearer \" + leaseToken } }\n    );\n    if (r.status === 404) continue;\n    if (r.status === 401 || r.status === 403 || r.status === 410) { teardownLease(); return 0; }\n    if (r.ok) return idx + 1;\n    return 1;\n  }", "file": "tile_viewer.html", "id": "hunk-9", "note": {"whyNow": "The lease-probing loop previously only handled a 401 as a signal to tear down the lease. The server can also return 403 (forbidden) or 410 (gone) to indicate the lease is no longer valid, and the inline teardown was duplicated across call sites.", "beforeProse": "A 401 response triggered an inline sequence: null out the token, stop renewal, clear the canvas, and return 0. No other error statuses were treated as terminal.", "afterProse": "The condition is broadened to `r.status === 401 || r.status === 403 || r.status === 410`, and the inline teardown is replaced with a single call to `teardownLease()`, centralising the cleanup logic."}}, {"hunkHeader": "@@ -643,10 +681,8 @@ async function drawTile(canvas, row, col) {", "diff": "@@ -643,10 +681,8 @@ async function drawTile(canvas, row, col) {\n     \"?row=\" + row + \"&col=\" + col,\n     { headers: { \"Authorization\": \"Bearer \" + leaseToken } }\n   );\n-  if (r.status === 401) {\n-    leaseToken = null;\n-    stopRenewal();\n-    clearAll();\n+  if (r.status === 401 || r.status === 403 || r.status === 410) {\n+    teardownLease();\n     setStatus(\"401 — lease invalid, canvas cleared\");\n     return;\n   }", "clean": "    \"?row=\" + row + \"&col=\" + col,\n    { headers: { \"Authorization\": \"Bearer \" + leaseToken } }\n  );\n  if (r.status === 401 || r.status === 403 || r.status === 410) {\n    teardownLease();\n    setStatus(\"401 — lease invalid, canvas cleared\");\n    return;\n  }", "file": "tile_viewer.html", "id": "hunk-10", "note": {"whyNow": "The tile-drawing fetch had the same inline teardown pattern as the probe loop. Consolidating it here ensures consistent behaviour and avoids drift between the two sites.", "beforeProse": "A 401 response triggered three inline statements: null the token, stop renewal, and clear all tiles. Only 401 was recognised.", "afterProse": "The condition now matches 401, 403, or 410, and the three inline statements are replaced by a single `teardownLease()` call, keeping the status message and early return intact."}}, {"hunkHeader": "@@ -766,18 +802,32 @@ ownerBadgeEl.addEventListener(\"click\", () => {", "diff": "@@ -766,18 +802,32 @@ ownerBadgeEl.addEventListener(\"click\", () => {\n });\n document.getElementById(\"closeBtn\").addEventListener(\"click\", async () => {\n   stopRenewal();\n+  stopProofPolling();\n   clearAll();\n-  if (leaseToken && !leaseLinkToken) {\n-    await fetch(\"/api/vault/lease/close\", {\n-      method: \"POST\",\n-      headers: { \"Authorization\": \"Bearer \" + leaseToken }\n-    });\n-  }\n-  leaseToken = null;\n+  tiles = [];\n   pageIdx = 0;\n   pageCount = 0;\n   updatePageNav();\n-  setStatus(\"lease closed\");\n+  let closed = false;\n+  if (leaseToken && !leaseLinkToken) {\n+    try {\n+      const r = await fetch(\"/api/vault/lease/close\", {\n+        method: \"POST\",\n+        headers: { \"Authorization\": \"Bearer \" + leaseToken }\n+      });\n+      closed = r.ok;\n+      if (r.status === 401 || r.status === 403 || r.status === 410) {\n+        // Already revoked/expired server-side — treat close as a revocation.\n+        teardownLease();\n+        setProofBadge(true);\n+        setStatus(\"lease closed (server reported revoked/expired)\");\n+        return;\n+      }\n+    } catch (e) { /* network failure — still tear down locally */ }\n+  }\n+  leaseToken = null;\n+  setProofBadge(true);\n+  setStatus(closed ? \"lease closed\" : \"lease closed locally\");\n });\n \n // ---------------------------------------------------------------------------", "clean": "});\ndocument.getElementById(\"closeBtn\").addEventListener(\"click\", async () => {\n  stopRenewal();\n  stopProofPolling();\n  clearAll();\n  tiles = [];\n  pageIdx = 0;\n  pageCount = 0;\n  updatePageNav();\n  let closed = false;\n  if (leaseToken && !leaseLinkToken) {\n    try {\n      const r = await fetch(\"/api/vault/lease/close\", {\n        method: \"POST\",\n        headers: { \"Authorization\": \"Bearer \" + leaseToken }\n      });\n      closed = r.ok;\n      if (r.status === 401 || r.status === 403 || r.status === 410) {\n        // Already revoked/expired server-side — treat close as a revocation.\n        teardownLease();\n        setProofBadge(true);\n        setStatus(\"lease closed (server reported revoked/expired)\");\n        return;\n      }\n    } catch (e) { /* network failure — still tear down locally */ }\n  }\n  leaseToken = null;\n  setProofBadge(true);\n  setStatus(closed ? \"lease closed\" : \"lease closed locally\");\n});\n\n// ---------------------------------------------------------------------------", "file": "tile_viewer.html", "id": "hunk-11", "note": {"whyNow": "The close-button handler needed to stop proof polling (a background activity added elsewhere), gracefully handle network failures during the close request, and recognise server-side revocation responses so the UI accurately reflects the lease state.", "beforeProse": "The handler stopped renewal, cleared the canvas, fired a close request without error handling, and unconditionally set the status to 'lease closed'. The token was nulled and page state reset after the fetch.", "afterProse": "The handler now also stops proof polling, resets the tiles array, wraps the close fetch in a try/catch, and checks for 401/403/410 responses — treating those as server-side revocations that trigger `teardownLease()` and a proof badge. If the close succeeds it reports 'lease closed'; if the fetch fails or returns an unexpected status it reports 'lease closed locally'. The proof badge is set in both paths to visually confirm the lease is no longer active."}}, {"hunkHeader": "@@ -814,50 +864,71 @@ function proofCopyBtn(value) {", "diff": "@@ -814,50 +864,71 @@ function proofCopyBtn(value) {\n   return b;\n }\n \n-function proofKv(label, value, copyable) {\n+function proofKv(label, value, copyable, tip) {\n   const div = document.createElement(\"div\");\n   div.className = \"kv\";\n+  if (tip) div.title = tip;\n   const lbl = document.createElement(\"span\");\n   lbl.className = \"lbl\";\n   lbl.textContent = label + \": \";\n   div.appendChild(lbl);\n-  div.appendChild(document.createTextNode(value == null ? \"—\" : String(value)));\n+  // The value lives in its own span so the copy button (a sibling, never a\n+  // child of this span) can't be swept into a selection of the value text.\n+  const val = document.createElement(\"span\");\n+  val.className = \"val\";\n+  val.textContent = value == null ? \"—\" : String(value);\n+  div.appendChild(val);\n   if (copyable && value) div.appendChild(proofCopyBtn(String(value)));\n   return div;\n }\n \n function renderProof(j) {\n-  const revEl = document.getElementById(\"proofRevocation\");\n-  revEl.innerHTML = \"\";\n-  const badge = document.createElement(\"span\");\n-  badge.className = \"badge\" + (j.revoked ? \" revoked\" : \"\");\n-  badge.textContent = j.revoked ? \"REVOKED\" : \"ACTIVE\";\n-  revEl.appendChild(badge);\n-  if (j.revoked_at) revEl.appendChild(proofKv(\"revoked_at\", j.revoked_at, false));\n-  if (j.expires_at_utc) revEl.appendChild(proofKv(\"expires_at_utc\", j.expires_at_utc, false));\n+  setProofBadge(!!j.revoked);\n+  if (j.revoked_at) revEl.appendChild(proofKv(\"revoked_at\", j.revoked_at, false, \"UTC timestamp when the lease was revoked server-side\"));\n+  if (j.expires_at_utc) revEl.appendChild(proofKv(\"expires_at_utc\", j.expires_at_utc, false, \"UTC timestamp when the lease TTL expires\"));\n \n   const countsEl = document.getElementById(\"proofCounts\");\n   countsEl.innerHTML = \"\";\n   const counts = j.counts || {};\n+  const countTips = {\n+    LEASE_ISSUED: \"Number of leases issued for this session/document\",\n+    TILE_SERVED: \"Number of tile requests served from the vault\",\n+    LEASE_CLOSED: \"Number of leases closed/released\"\n+  };\n   for (const k of [\"LEASE_ISSUED\", \"TILE_SERVED\", \"LEASE_CLOSED\"]) {\n-    countsEl.appendChild(proofKv(k, counts[k] != null ? counts[k] : 0, false));\n+    countsEl.appendChild(proofKv(k, counts[k] != null ? counts[k] : 0, false, countTips[k]));\n   }\n \n   const anchorEl = document.getElementById(\"proofAnchor\");\n   anchorEl.innerHTML = \"\";\n   const a = j.anchor;\n   if (!a) {\n-    anchorEl.appendChild(proofKv(\"anchor\", \"—\", false));\n+    anchorEl.appendChild(proofKv(\"anchor\", \"—\", false, \"No BSV anchor recorded yet for this session\"));\n   } else {\n-    anchorEl.appendChild(proofKv(\"batch_id\", a.batch_id, false));\n-    anchorEl.appendChild(proofKv(\"merkle_root\", a.merkle_root, true));\n-    anchorEl.appendChild(proofKv(\"anchor_backend\", a.anchor_backend, false));\n+    anchorEl.appendChild(proofKv(\"batch_id\", a.batch_id, false, \"Identifier of the anchor batch grouping this document's tiles\"));\n+    anchorEl.appendChild(proofKv(\"merkle_root\", a.merkle_root, true, \"Merkle root committing to the document's tiles; NULL/unpopulated rows show —\"));\n+    anchorEl.appendChild(proofKv(\"anchor_backend\", a.anchor_backend, false, \"Backend service that produced the anchor (e.g., BSV anchor service)\"));\n     const vb = document.createElement(\"span\");\n     vb.className = \"badge \" + (a.verified ? \"pass\" : \"fail\");\n     vb.textContent = a.verified ? \"verified\" : \"unverified\";\n     anchorEl.appendChild(vb);\n     if (a.anchor_txid) {\n-      anchorEl.appendChild(proofKv(\"anchor_txid\", a.anchor_txid, true));\n+      const kv = proofKv(\"anchor_txid\", a.anchor_txid, true, \"On-chain transaction id of the anchor, verifiable on a BSV explorer\");\n+      const backend = String(a.anchor_backend || \"\").toLowerCase();\n+      const txid = String(a.anchor_txid);\n+      if (/^[0-9a-f]{64}$/i.test(txid) && (backend === \"bsv_testnet\" || backend === \"testnet\")) {\n+        // Link lives strictly inside the .val span (a sibling of proofCopyBtn),\n+        // so copying the TXID never pulls \"copy\" into the clipboard/selection.\n+        const val = kv.querySelector(\".val\");\n+        const link = document.createElement(\"a\");\n+        link.href = \"https://test.whatsonchain.com/tx/\" + encodeURIComponent(txid);\n+        link.target = \"_blank\";\n+        link.rel = \"noopener noreferrer\";\n+        link.textContent = txid;\n+        val.textContent = \"\";\n+        val.appendChild(link);\n+      }\n+      anchorEl.appendChild(kv);\n     }\n   }\n ", "clean": "  return b;\n}\n\nfunction proofKv(label, value, copyable, tip) {\n  const div = document.createElement(\"div\");\n  div.className = \"kv\";\n  if (tip) div.title = tip;\n  const lbl = document.createElement(\"span\");\n  lbl.className = \"lbl\";\n  lbl.textContent = label + \": \";\n  div.appendChild(lbl);\n  // The value lives in its own span so the copy button (a sibling, never a\n  // child of this span) can't be swept into a selection of the value text.\n  const val = document.createElement(\"span\");\n  val.className = \"val\";\n  val.textContent = value == null ? \"—\" : String(value);\n  div.appendChild(val);\n  if (copyable && value) div.appendChild(proofCopyBtn(String(value)));\n  return div;\n}\n\nfunction renderProof(j) {\n  setProofBadge(!!j.revoked);\n  if (j.revoked_at) revEl.appendChild(proofKv(\"revoked_at\", j.revoked_at, false, \"UTC timestamp when the lease was revoked server-side\"));\n  if (j.expires_at_utc) revEl.appendChild(proofKv(\"expires_at_utc\", j.expires_at_utc, false, \"UTC timestamp when the lease TTL expires\"));\n\n  const countsEl = document.getElementById(\"proofCounts\");\n  countsEl.innerHTML = \"\";\n  const counts = j.counts || {};\n  const countTips = {\n    LEASE_ISSUED: \"Number of leases issued for this session/document\",\n    TILE_SERVED: \"Number of tile requests served from the vault\",\n    LEASE_CLOSED: \"Number of leases closed/released\"\n  };\n  for (const k of [\"LEASE_ISSUED\", \"TILE_SERVED\", \"LEASE_CLOSED\"]) {\n    countsEl.appendChild(proofKv(k, counts[k] != null ? counts[k] : 0, false, countTips[k]));\n  }\n\n  const anchorEl = document.getElementById(\"proofAnchor\");\n  anchorEl.innerHTML = \"\";\n  const a = j.anchor;\n  if (!a) {\n    anchorEl.appendChild(proofKv(\"anchor\", \"—\", false, \"No BSV anchor recorded yet for this session\"));\n  } else {\n    anchorEl.appendChild(proofKv(\"batch_id\", a.batch_id, false, \"Identifier of the anchor batch grouping this document's tiles\"));\n    anchorEl.appendChild(proofKv(\"merkle_root\", a.merkle_root, true, \"Merkle root committing to the document's tiles; NULL/unpopulated rows show —\"));\n    anchorEl.appendChild(proofKv(\"anchor_backend\", a.anchor_backend, false, \"Backend service that produced the anchor (e.g., BSV anchor service)\"));\n    const vb = document.createElement(\"span\");\n    vb.className = \"badge \" + (a.verified ? \"pass\" : \"fail\");\n    vb.textContent = a.verified ? \"verified\" : \"unverified\";\n    anchorEl.appendChild(vb);\n    if (a.anchor_txid) {\n      const kv = proofKv(\"anchor_txid\", a.anchor_txid, true, \"On-chain transaction id of the anchor, verifiable on a BSV explorer\");\n      const backend = String(a.anchor_backend || \"\").toLowerCase();\n      const txid = String(a.anchor_txid);\n      if (/^[0-9a-f]{64}$/i.test(txid) && (backend === \"bsv_testnet\" || backend === \"testnet\")) {\n        // Link lives strictly inside the .val span (a sibling of proofCopyBtn),\n        // so copying the TXID never pulls \"copy\" into the clipboard/selection.\n        const val = kv.querySelector(\".val\");\n        const link = document.createElement(\"a\");\n        link.href = \"https://test.whatsonchain.com/tx/\" + encodeURIComponent(txid);\n        link.target = \"_blank\";\n        link.rel = \"noopener noreferrer\";\n        link.textContent = txid;\n        val.textContent = \"\";\n        val.appendChild(link);\n      }\n      anchorEl.appendChild(kv);\n    }\n  }\n", "file": "tile_viewer.html", "id": "hunk-12", "note": {"whyNow": "The proof drawer's key-value rows and count rows lacked any contextual hover information, and the value text was appended as a bare text node that could bleed into adjacent copy-button selections.", "beforeProse": "`proofKv` accepted three parameters (label, value, copyable) and appended the value as a plain text node directly into the row div. `renderProof` manually created the revocation badge and cleared the revocation container inline. Count rows were rendered with no tooltip context.", "afterProse": "`proofKv` gains a fourth parameter, `tip`, which is set as the element's `title` attribute for a native browser tooltip. The value is now wrapped in its own `<span class=\"val\">` so the copy button (a sibling) can never be swept into a text selection of the value. `renderProof` delegates badge creation to `setProofBadge` and passes descriptive tooltip strings for every timestamp and count field—e.g. \"UTC timestamp when the lease was revoked server-side\" for `revoked_at`, and \"Number of tile requests served from the vault\" for `TILE_SERVED`."}}, {"hunkHeader": "@@ -872,6 +943,7 @@ function renderProof(j) {", "diff": "@@ -872,6 +943,7 @@ function renderProof(j) {\n     const bits = [ev.event, ev.ts_utc];\n     if (ev.page != null) bits.push(\"p\" + ev.page + \" r\" + ev.row + \"c\" + ev.col);\n     line.textContent = bits.filter(Boolean).join(\" · \");\n+    line.title = \"Event: \" + ev.event + (ev.ts_utc ? \" at \" + ev.ts_utc : \"\") + (ev.page != null ? \" (page \" + ev.page + \", row \" + ev.row + \", col \" + ev.col + \")\" : \"\");\n     eventsEl.appendChild(line);\n   }\n }", "clean": "    const bits = [ev.event, ev.ts_utc];\n    if (ev.page != null) bits.push(\"p\" + ev.page + \" r\" + ev.row + \"c\" + ev.col);\n    line.textContent = bits.filter(Boolean).join(\" · \");\n    line.title = \"Event: \" + ev.event + (ev.ts_utc ? \" at \" + ev.ts_utc : \"\") + (ev.page != null ? \" (page \" + ev.page + \", row \" + ev.row + \", col \" + ev.col + \")\" : \"\");\n    eventsEl.appendChild(line);\n  }\n}", "file": "tile_viewer.html", "id": "hunk-13", "note": {"whyNow": "Timeline event lines in the proof drawer showed abbreviated text (e.g. \"LEASE_ISSUED · 2024-01-15T…\") but gave no hover detail about the event's location context.", "beforeProse": "Each event line's `textContent` was set to a dot-separated summary of the event type, timestamp, and optional page/row/column coordinates, but no `title` attribute was set, so hovering revealed nothing extra.", "afterProse": "A `line.title` assignment is added that expands the abbreviated text into a human-readable sentence: \"Event: LEASE_ISSUED at 2024-01-15T… (page 3, row 10, col 5)\". This gives users instant hover context without cluttering the compact timeline layout."}}, {"hunkHeader": "@@ -893,8 +965,14 @@ async function pollProof() {", "diff": "@@ -893,8 +965,14 @@ async function pollProof() {\n       headers: leaseToken ? { \"Authorization\": \"Bearer \" + leaseToken } : {}\n     });\n     const j = await r.json().catch(() => ({}));\n-    if (r.status === 401 || r.status === 403) {\n-      setProofStatus(j.error || (\"HTTP \" + r.status), true);\n+    if (r.status === 401 || r.status === 403 || r.status === 410 || j.revoked) {\n+      // Lease is dead server-side: stop polling and renewal immediately so no\n+      // stale ACTIVE badge or LEASE_RENEWED ticks linger.\n+      stopProofPolling();\n+      stopRenewal();\n+      leaseToken = null;\n+      setProofBadge(true);\n+      setProofStatus(j.error || (r.status === 410 ? \"lease revoked/expired\" : \"HTTP \" + r.status), true);\n       return;\n     }\n     if (!r.ok) { setProofStatus(\"proof failed: HTTP \" + r.status, true); return; }", "clean": "      headers: leaseToken ? { \"Authorization\": \"Bearer \" + leaseToken } : {}\n    });\n    const j = await r.json().catch(() => ({}));\n    if (r.status === 401 || r.status === 403 || r.status === 410 || j.revoked) {\n      // Lease is dead server-side: stop polling and renewal immediately so no\n      // stale ACTIVE badge or LEASE_RENEWED ticks linger.\n      stopProofPolling();\n      stopRenewal();\n      leaseToken = null;\n      setProofBadge(true);\n      setProofStatus(j.error || (r.status === 410 ? \"lease revoked/expired\" : \"HTTP \" + r.status), true);\n      return;\n    }\n    if (!r.ok) { setProofStatus(\"proof failed: HTTP \" + r.status, true); return; }", "file": "tile_viewer.html", "id": "hunk-14", "note": {"whyNow": "The polling loop only treated 401 and 403 as terminal lease states, missing the 410 Gone status and the case where the server returns a 200 with `revoked: true`—both of which should immediately halt polling and renewal.", "beforeProse": "The guard checked `r.status === 401 || r.status === 403`, then set a proof status error and returned. Polling and renewal timers were left running, so the UI could show a stale ACTIVE badge or fire further renewal ticks against a dead lease.", "afterProse": "The condition is widened to `r.status === 401 || r.status === 403 || r.status === 410 || j.revoked`. On match, the handler now explicitly calls `stopProofPolling()` and `stopRenewal()`, nulls out `leaseToken`, sets the badge to revoked, and shows a descriptive error (\"lease revoked/expired\" for 410). This guarantees no stale polling or renewal activity persists after the lease is confirmed dead."}}, {"hunkHeader": "@@ -921,22 +999,39 @@ document.getElementById(\"proofBtn\").addEventListener(\"click\", openProofDrawer);", "diff": "@@ -921,22 +999,39 @@ document.getElementById(\"proofBtn\").addEventListener(\"click\", openProofDrawer);\n document.getElementById(\"proofCloseBtn\").addEventListener(\"click\", closeProofDrawer);\n window.addEventListener(\"beforeunload\", stopProofPolling);\n \n+// On load, ?doc= (or ?doc_id=) populates the #docId field before opening.\n+function hasDocFromUrl() {\n+  try {\n+    const q = new URLSearchParams(window.location.search);\n+    const h = new URLSearchParams(window.location.hash.replace(/^#/, \"\"));\n+    return Boolean((q.get(\"doc\") || q.get(\"doc_id\") || h.get(\"doc\") || h.get(\"doc_id\") || \"\").trim());\n+  } catch (e) {\n+    return false;\n+  }\n+}\n+\n+function applyDocFromUrl() {\n+  try {\n+    const q = new URLSearchParams(window.location.search);\n+    const h = new URLSearchParams(window.location.hash.replace(/^#/, \"\"));\n+    const docFromUrl = (q.get(\"doc\") || q.get(\"doc_id\") || h.get(\"doc\") || h.get(\"doc_id\") || \"\").trim();\n+    if (docFromUrl) {\n+      const docInput = document.getElementById(\"docId\");\n+      docInput.value = docFromUrl;\n+      docInput.readOnly = true;\n+    }\n+  } catch (e) { /* best-effort */ }\n+}\n+\n // Boot: read-only lease-link mode if ?lease=/#lease= is present.\n // Token resolution order: ?lease= query param, then #token=/#lease= fragment\n // (scrubbed from the URL immediately), then postMessage from a parent frame.\n // The token never touches storage, DOM text/attributes, or the proof drawer.\n+applyDocFromUrl();\n leaseLinkToken = parseLeaseLinkToken();\n if (!leaseLinkToken) leaseLinkToken = consumeFragmentToken();\n if (leaseLinkToken) {\n   applyReadOnlyMode();\n-  const q = new URLSearchParams(window.location.search);\n-  const h = new URLSearchParams(window.location.hash.replace(/^#/, \"\"));\n-  const docFromUrl = (q.get(\"doc\") || q.get(\"doc_id\") || h.get(\"doc\") || h.get(\"doc_id\") || \"\").trim();\n-  if (docFromUrl) {\n-    const docInput = document.getElementById(\"docId\");\n-    docInput.value = docFromUrl;\n-    docInput.readOnly = true;\n-  }\n   openDoc();\n } else {\n   // Clean non-fatal prompt: a lease token is required. No /proof polls fire", "clean": "document.getElementById(\"proofCloseBtn\").addEventListener(\"click\", closeProofDrawer);\nwindow.addEventListener(\"beforeunload\", stopProofPolling);\n\n// On load, ?doc= (or ?doc_id=) populates the #docId field before opening.\nfunction hasDocFromUrl() {\n  try {\n    const q = new URLSearchParams(window.location.search);\n    const h = new URLSearchParams(window.location.hash.replace(/^#/, \"\"));\n    return Boolean((q.get(\"doc\") || q.get(\"doc_id\") || h.get(\"doc\") || h.get(\"doc_id\") || \"\").trim());\n  } catch (e) {\n    return false;\n  }\n}\n\nfunction applyDocFromUrl() {\n  try {\n    const q = new URLSearchParams(window.location.search);\n    const h = new URLSearchParams(window.location.hash.replace(/^#/, \"\"));\n    const docFromUrl = (q.get(\"doc\") || q.get(\"doc_id\") || h.get(\"doc\") || h.get(\"doc_id\") || \"\").trim();\n    if (docFromUrl) {\n      const docInput = document.getElementById(\"docId\");\n      docInput.value = docFromUrl;\n      docInput.readOnly = true;\n    }\n  } catch (e) { /* best-effort */ }\n}\n\n// Boot: read-only lease-link mode if ?lease=/#lease= is present.\n// Token resolution order: ?lease= query param, then #token=/#lease= fragment\n// (scrubbed from the URL immediately), then postMessage from a parent frame.\n// The token never touches storage, DOM text/attributes, or the proof drawer.\napplyDocFromUrl();\nleaseLinkToken = parseLeaseLinkToken();\nif (!leaseLinkToken) leaseLinkToken = consumeFragmentToken();\nif (leaseLinkToken) {\n  applyReadOnlyMode();\n  openDoc();\n} else {\n  // Clean non-fatal prompt: a lease token is required. No /proof polls fire", "file": "tile_viewer.html", "id": "hunk-15", "note": {"whyNow": "The document-ID-from-URL logic was buried inside the lease-link boot branch, making it impossible to populate the doc-ID field without also having a valid lease token.", "beforeProse": "URL parsing for `?doc=` / `?doc_id=` (in both query string and hash fragment) was inline inside the `if (leaseLinkToken)` block. The doc-ID field was only populated when a lease token was also present.", "afterProse": "Two new standalone functions are introduced: `hasDocFromUrl()` returns a boolean indicating whether a doc ID exists in the URL, and `applyDocFromUrl()` extracts it and populates the `#docId` input (setting it read-only). Both are called at boot time before the lease-link branch, so the doc-ID field is pre-filled regardless of whether a lease token is available. The inline URL-parsing code is removed from the lease-link block, replaced by the single `applyDocFromUrl()` call."}}], "briefing": "These four hunks work together to polish the tile viewer's page-navigation UI and harden its lease-lifecycle handling. The CSS additions in hunk-4 introduce a dedicated `.pageNav` container style and a pill-shaped `#proofBtn`, replacing the previously bare inline buttons with a cohesive, accessible navigation group. Hunk-5 then restructures the HTML controls bar: tooltips are added to every input and button for discoverability, the page-navigation buttons are wrapped in a semantic `<span class=\"pageNav\">` group with ARIA attributes, and the proof button is repositioned earlier in the control flow to reflect its importance.\n\nOn the JavaScript side, hunk-6 introduces two new functions — `teardownLease()` and `setProofBadge()` — that centralize the cleanup logic previously scattered across inline handlers. `teardownLease` stops both the renewal and proof-polling timers, nullifies the lease token, clears the canvas, resets tile state, and flips the proof badge to REVOKED. This single function replaces what was previously a multi-step inline cleanup.\n\nHunk-7 then wires the renewal handler to use `teardownLease()` and broadens the HTTP status codes that trigger teardown from just 401 to also include 403 and 410. It also adds a check for a `revoked` flag in the JSON response body, making the client resilient to servers that signal revocation via a 200-with-body pattern rather than an error status. Together these changes make the viewer's lease lifecycle more robust and its UI more polished.", "srQuizzes": [{"id": "vault-proof-hud-woc-02_f3_b1-q1", "afterStepId": "hunk-6", "spiralFrom": "", "q": "What does teardownLease() do that the previous inline cleanup did NOT?", "options": ["It stops the renewal timer and clears the canvas", "It nullifies the lease token and resets tile state", "It stops proof polling and updates the proof badge to REVOKED", "It all of the above, centralized in one function"], "answer": 3, "explain": "teardownLease() centralizes every cleanup step — stopping both timers, nullifying the token, clearing the canvas, resetting tile state, updating page nav, and flipping the proof badge — into a single reusable function, replacing what was previously scattered inline.", "ref": "hunk-6"}, {"id": "vault-proof-hud-woc-02_f3_b1-q2", "afterStepId": "hunk-7", "spiralFrom": "hunk-6", "q": "Why was `.catch(() => ({}))` added to the JSON parse in the renewal handler?", "options": ["To retry the fetch request on failure", "To prevent a thrown exception from crashing the handler when the response body is empty or malformed", "To convert the response to a different format", "To add a timeout to the fetch call"], "answer": 1, "explain": "Without the catch, a malformed or empty response body would cause `r.json()` to throw, crashing the renewal handler. The `.catch(() => ({}))` ensures the handler continues gracefully with an empty object, allowing the subsequent `j.revoked` check to simply evaluate to falsy.", "ref": "hunk-7"}, {"id": "vault-proof-hud-woc-02_f3_b1-q3", "afterStepId": "hunk-7", "spiralFrom": "hunk-6", "q": "Which HTTP status codes now trigger teardownLease() in the renewal handler?", "options": ["401 only", "401 and 403", "401, 403, and 410", "400, 401, 403, 410"], "answer": 2, "explain": "Hunk-7 broadens the condition from just 401 to `r.status === 401 || r.status === 403 || r.status === 410`, covering unauthorized, Forbidden, and Gone responses — all signaling the lease is no longer active.", "ref": "hunk-7"}, {"id": "vault-proof-hud-woc-02_f3_b2-q1", "afterStepId": "hunk-8", "spiralFrom": "", "q": "Why does hunk-8 add a special check for `hasDocFromUrl()` when the identity is 'demo-user'?", "options": ["Because demo-user should always be rejected for gated docs", "Because the URL fragment containing the lease token is often stripped during an auth redirect, and the user needs a targeted hint", "Because hasDocFromUrl() is faster than checking userId", "Because the generic error message was too long for the status bar"], "answer": 1, "explain": "The new branch detects the specific scenario where the user arrived via an auth redirect that stripped the #token= fragment. It provides a diagnostic message telling the user to reopen the lease link, rather than the generic 'enter an owner pubkey' advice.", "ref": "hunk-8"}, {"id": "vault-proof-hud-woc-02_f3_b2-q2", "afterStepId": "hunk-9", "spiralFrom": "hunk-8", "q": "In hunk-9, why was the condition broadened from just `r.status === 401` to also include 403 and 410?", "options": ["Because 403 and 410 are more common than 401 in production", "Because the server may return 403 (forbidden) or 410 (gone) to indicate the lease is no longer valid, not just 401", "Because 401 was renamed to 403 in a newer HTTP spec", "Because the probe loop needed to retry on 403 and 410"], "answer": 1, "explain": "The server can signal that a lease is invalid through multiple HTTP status codes — 401 (unauthorized), 403 (forbidden), or 410 (gone/expired). Treating all three as terminal teardown signals ensures the client reacts correctly regardless of which code the server chooses.", "ref": "hunk-9"}, {"id": "vault-proof-hud-woc-02_f3_b2-q3", "afterStepId": "hunk-10", "spiralFrom": "hunk-9", "q": "What is the main benefit of replacing the three inline teardown statements with a single `teardownLease()` call in hunk-10?", "options": ["It makes the fetch request faster", "It reduces code duplication and ensures consistent teardown behaviour across all call sites", "It allows the tile to be drawn without a token", "It converts the error into a retry"], "answer": 1, "explain": "By extracting the teardown logic into a shared function, both the probe loop (hunk-9) and the tile-drawing function (hunk-10) use the same cleanup sequence. This eliminates duplication and prevents the two sites from drifting apart if the teardown logic changes.", "ref": "hunk-10"}, {"id": "vault-proof-hud-woc-02_f3_b2-q4", "afterStepId": "hunk-11", "spiralFrom": "hunk-10", "q": "In hunk-11, what happens when the close request returns a 401, 403, or 410?", "options": ["The error is silently ignored and the status says 'lease closed'", "The handler retries the close request", "The handler calls teardownLease(), sets the proof badge, and reports the lease as revoked/expired", "The handler throws an exception to the caller"], "answer": 2, "explain": "When the server responds with 401, 403, or 410 during the close request, it means the lease was already revoked or expired server-side. The handler treats this as a successful teardown, calls `teardownLease()`, sets the proof badge to visually confirm the lease is inactive, and updates the status to indicate the server reported revocation.", "ref": "hunk-11"}, {"id": "vault-proof-hud-woc-02_f3_b3-q1", "afterStepId": "hunk-12", "spiralFrom": "", "q": "Why was the value text in `proofKv` wrapped in its own `<span class=\"val\">` rather than being appended as a bare text node?", "options": ["To allow CSS font-size overrides on the value independently", "To prevent the copy button from being included when the user selects the value text", "To enable the value to contain HTML markup", "To make the value selectable without selecting the label"], "answer": 1, "explain": "The comment in the diff explains that the value lives in its own span so the copy button—a sibling element—can't be swept into a text selection of the value. Without the wrapper, a drag-select over the value text could accidentally include the copy button.", "ref": "hunk-12"}, {"id": "vault-proof-hud-woc-02_f3_b3-q2", "afterStepId": "hunk-14", "spiralFrom": "hunk-12", "q": "In the updated polling guard, which additional condition was added alongside 401 and 403 to detect a dead lease?", "options": ["r.status === 429 or r.status === 503", "r.status === 410 or j.revoked", "r.status === 404 or j.expired", "r.status === 500 or j.error"], "answer": 1, "explain": "The diff widens the terminal-state check to include `r.status === 410` (Gone) and `j.revoked` (server-side revocation flag in a 200 response), ensuring the client stops polling and renewal immediately when the lease is confirmed dead.", "ref": "hunk-14"}, {"id": "vault-proof-hud-woc-02_f3_b3-q3", "afterStepId": "hunk-15", "spiralFrom": "hunk-14", "q": "What is the key behavioral change introduced by extracting `applyDocFromUrl()` in hunk-15?", "options": ["It adds a new URL parameter format for document IDs", "It allows the doc-ID field to be populated even when no lease token is present", "It makes the doc-ID field editable by default", "It moves the doc-ID parsing into a Web Worker"], "answer": 1, "explain": "Previously the doc-ID parsing was inline inside the `if (leaseLinkToken)` block, so the field was only filled when a lease token existed. By extracting it into a standalone function called unconditionally at boot, the doc-ID field is now pre-filled regardless of lease-token availability.", "ref": "hunk-15"}]}], "finalQuiz": [{"q": "In ownership_ledger.py, why does the SQL UPDATE in finalize_batch use `merkle_root = COALESCE(?, merkle_root)` rather than simply `merkle_root = ?`?", "options": ["Because the column has a DEFAULT constraint that COALESCE overrides", "Because passing NULL for merkle_root would otherwise overwrite an already-persisted value with NULL, so COALESCE preserves the existing row value", "Because COALESCE is required by the SQLite WAL journal mode to avoid write contention", "Because the merkle_root parameter is always a Python tuple and COALESCE flattens it"], "answer": 1, "explain": "The COALESCE pattern ensures that when the caller passes merkle_root=None (e.g., when no Merkle root is available at finalization time), the existing value in the database row is preserved rather than being overwritten with NULL. This makes the parameter safely optional.", "ref": "hunk-2"}, {"q": "In tile_viewer.html, what specific problem does the `teardownLease()` function solve that the previous inline cleanup code did not?", "options": ["It adds a new CSS animation for the canvas teardown transition", "It centralizes lease invalidation logic (stop timers, clear state, update proof badge) that was previously duplicated across multiple call sites with subtle differences", "It replaces the synchronous fetch calls with WebSocket-based teardown notifications", "It introduces a retry mechanism for lease teardown network failures"], "answer": 1, "explain": "Before this change, the lease-teardown logic (nulling the token, stopping renewal, clearing the canvas) was duplicated inline in the renewal handler, the probe loop, and the tile-drawing fetch. Each copy had slightly different behavior. Centralizing into teardownLease() ensures consistent behavior across all call sites and also adds the setProofBadge(true) call that was previously missing from some paths.", "ref": "hunk-6"}, {"q": "In the proof drawer's anchor section, under what condition does the code create a clickable WhatsOnChain link for the anchor_txid?", "options": ["Whenever the anchor_txid field is non-empty and the backend is any BSV-related service", "Only when the txid matches a 64-character hex string AND the anchor_backend is 'bsv_testnet' or 'testnet'", "Only when the user has explicitly enabled 'explorer links' in a settings panel", "Whenever the proof drawer is opened and the anchor section is visible, regardless of backend"], "answer": 1, "explain": "The code checks two conditions before creating the WhatsOnChain link: (1) the txid must match the regex /^[0-9a-f]{64}$/i (a valid 64-char hex transaction id), and (2) the anchor_backend must be 'bsv_testnet' or 'testnet' (case-insensitive). This prevents linking to a testnet explorer for mainnet or non-BSV backends.", "ref": "hunk-12"}, {"q": "In the pollProof() function, what new terminal condition was added that causes the polling loop to stop and mark the badge as REVOKED, beyond the previously-handled 401 and 403 status codes?", "options": ["A 500 Internal Server Error response", "A 410 Gone status code OR a 200 response with j.revoked set to true", "A 429 Too Many Requests response indicating rate limiting", "A timeout on the fetch request"], "answer": 1, "explain": "The original pollProof only treated 401 and 403 as terminal lease states. The updated code adds 410 (Gone) and also checks for a 200 response where the JSON body contains `revoked: true`. Both of these now trigger stopProofPolling(), stopRenewal(), and setProofBadge(true), ensuring the UI accurately reflects server-side revocation.", "ref": "hunk-14"}, {"q": "Why was the document-ID-from-URL logic extracted into standalone functions (hasDocFromUrl and applyDocFromUrl) rather than remaining inline in the lease-link boot branch?", "options": ["To improve performance by caching the URL parsing result in a module-level variable", "To allow the doc-ID field to be populated from the URL independently of whether a valid lease token exists, and to let openDoc() use hasDocFromUrl() for a more helpful error message", "To convert the URL parsing from synchronous to asynchronous using a Promise", "To add support for additional URL parameters beyond doc and doc_id"], "answer": 1, "explain": "Previously the doc-ID-from-URL logic was buried inside the lease-link boot branch, meaning it only ran when a valid lease token was present. By extracting it into applyDocFromUrl() (called unconditionally on load) and hasDocFromUrl() (called in openDoc's error path), the doc-ID field can be populated without a lease, and the error message when 'demo-user' is used can give a more specific hint about the missing #token= fragment.", "ref": "hunk-15"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::vault-proof-hud-woc';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+const sidebarEl = document.getElementById('sidebar');
+const hudHideBtn = document.getElementById('hudHideBtn');
+const hudShowBtn = document.getElementById('hudShowBtn');
+
+function setSidebarHidden(hidden) {
+  sidebarEl.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('sidebar-collapsed', hidden);
+
+  // Re-measure the 3D viewport when the stage width changes
+  if (threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+
+hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
+hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
+
+// --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
+const backTutorialsBtn = document.getElementById('backTutorialsBtn');
+if (backTutorialsBtn) {
+  try {
+    const backParam = new URLSearchParams(window.location.search).get('back');
+    if (backParam) {
+      const u = new URL(backParam);
+      if (u.protocol === 'https:' && u.hostname === 'stevokeano.github.io') {
+        backTutorialsBtn.href = u.href;
+      }
+    }
+  } catch (_) {}
+  backTutorialsBtn.addEventListener('click', (e) => {
+    if (backTutorialsBtn.getAttribute('href') !== 'tutorials.html') return;
+    try {
+      if (document.referrer && new URL(document.referrer).href !== window.location.href && window.history.length > 1) {
+        e.preventDefault();
+        window.history.back();
+      }
+    } catch (_) {}
+  });
+}
+
+// --- 3D viewport hide/show toggle ---
+const threeToggleBtn = document.getElementById('threeToggleBtn');
+let threeHidden = true;
+function setThreeHidden(hidden) {
+  threeHidden = hidden;
+  if (threeHost) threeHost.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('three-collapsed', hidden);
+  if (threeToggleBtn) {
+    threeToggleBtn.textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    threeToggleBtn.setAttribute('aria-pressed', String(!hidden));
+  }
+  if (!hidden && threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+if (threeToggleBtn) threeToggleBtn.addEventListener('click', () => setThreeHidden(!threeHidden));
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { ...prev, box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function _fmtSrTs(ms) {
+  try { return new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch (_) { return String(ms); }
+}
+function saveSrAnswer(card, idx) {
+  const prev = srState[card.id] || { box: 0, reps: 0 };
+  srState[card.id] = { ...prev, lastAnswer: idx, answeredAt: Date.now() };
+  saveSr();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const _savedSr = srState[card.id] || {};
+  if (_savedSr.answeredAt) { el.title = `Answered: ${_fmtSrTs(_savedSr.answeredAt)}`; }
+  el.addEventListener('click', (ev) => {
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const idx = btns.indexOf(ev.target.closest('button'));
+    if (idx < 0 || idx >= (card.options || []).length) return;
+    saveSrAnswer(card, idx);
+    const tsLabel = `Answered: ${_fmtSrTs(srState[card.id].answeredAt)}`;
+    el.title = tsLabel;
+    btns.forEach((b, bi) => {
+      b.classList.toggle('quiz-answered-saved', bi === idx);
+      if (bi === idx) b.title = tsLabel; else b.removeAttribute('title');
+    });
+  }, true);
+  setTimeout(() => {
+    const s = srState[card.id];
+    if (!s || s.lastAnswer == null) return;
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const b = btns[s.lastAnswer];
+    if (b) {
+      b.classList.add('quiz-answered-saved');
+      if (s.answeredAt) b.title = `Answered: ${_fmtSrTs(s.answeredAt)}`;
+    }
+  }, 0);
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || '286d3e6';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      // HUD removed: Architecture Overview (H = sum h_i)
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); if (trayToggleBtn) trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+if (trayToggleBtn) trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+setThreeHidden(true);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
