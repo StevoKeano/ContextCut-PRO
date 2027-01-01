@@ -1049,6 +1049,11 @@ def _ledger_anchor_for_doc(doc_id: str) -> dict | None:
     observer_allow_access = False
     observer_b_configured = False
     min_conf = 0
+    try:
+        import chain_observer
+        observer_b_configured = bool(chain_observer.observer_b_configured())
+    except Exception:
+        observer_b_configured = False
     if anchor_txid:
         try:
             import os
@@ -1075,7 +1080,6 @@ def _ledger_anchor_for_doc(doc_id: str) -> dict | None:
             observer_status = gate["status"]
             observer_state = gate["state"]
             observer_allow_access = bool(gate["allow_access"])
-            observer_b_configured = bool(chain_observer.observer_b_configured())
         except Exception:
             verified = False
             observer_status = "STATE_UNCERTAIN"

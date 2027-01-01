@@ -314,3 +314,158 @@ def fetch_observer_b_stub():
     if not observer_b_configured():
         return _observer_b_error("BSV_OBSERVER_B_URL_TEMPLATE not configured")
     return _observer_b_error("observer B fetch not implemented")
+
+
+def _template_url(env_var: str, placeholder: str, value: str) -> str | None:
+    """Return the URL template substituted with value, or None if invalid."""
+    template = os.getenv(env_var, "").strip()
+    if not template:
+        return None
+    if not (template.startswith("http://") or template.startswith("https://")):
+        return None
+    if placeholder not in template:
+        return None
+    return template.replace(placeholder, value)
+
+
+def _get_url(url: str, timeout: int) -> bytes:
+    """GET a URL with the module retry convention. Never raises."""
+    last_error = "fetch failed"
+    for attempt in range(RETRY_ATTEMPTS):
+        try:
+            request = urllib.request.Request(url, method="GET")
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            if is_transient_http_status(exc.code) and attempt < RETRY_ATTEMPTS - 1:
+                time.sleep(retry_delay(attempt))
+                last_error = f"HTTP {exc.code}"
+                continue
+            last_error = f"HTTP {exc.code}"
+            break
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if attempt < RETRY_ATTEMPTS - 1:
+                time.sleep(retry_delay(attempt))
+                last_error = str(exc) or exc.__class__.__name__
+                continue
+            last_error = str(exc) or exc.__class__.__name__
+            break
+    raise RuntimeError(last_error)
+
+
+def fetch_block_header_hex(blockhash_hex: str, *,
+                           timeout: int = HTTP_TIMEOUT_SECONDS) -> tuple[str | None, str | None]:
+    """Fetch a raw 80-byte block header via BSV_HEADER_URL_TEMPLATE.
+
+    Returns (header_hex.lower(), None) on success, else (None, error).
+    Never raises.
+    """
+    url = _template_url("BSV_HEADER_URL_TEMPLATE", "{blockhash}", blockhash_hex)
+    if url is None:
+        return None, "BSV_HEADER_URL_TEMPLATE not configured or invalid"
+    try:
+        body = _get_url(url, timeout)
+    except RuntimeError as exc:
+        return None, str(exc)
+
+    text = body.decode("utf-8", errors="replace").strip()
+    if text.startswith("{"):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return None, "header: malformed JSON response body"
+        if not isinstance(data, dict):
+            return None, "header: response is not a JSON object"
+        header_hex = _norm_hex(data.get("header")) or _norm_hex(data.get("hex"))
+        if header_hex is None:
+            return None, "header: response missing 'header'/'hex' key"
+    else:
+        header_hex = _norm_hex(text)
+        if header_hex is None:
+            return None, "header: empty response body"
+
+    if len(header_hex) != 160:
+        return None, "header: expected 160-char hex header"
+    return header_hex, None
+
+
+def fetch_merkle_proof(txid_hex: str, *,
+                       timeout: int = HTTP_TIMEOUT_SECONDS) -> tuple[dict | None, str | None]:
+    """Fetch a Merkle proof via BSV_MERKLE_PROOF_URL_TEMPLATE.
+
+    Returns (normalized_dict, None) on success, else (None, error). Never raises.
+    """
+    url = _template_url("BSV_MERKLE_PROOF_URL_TEMPLATE", "{txid}", txid_hex)
+    if url is None:
+        return None, "BSV_MERKLE_PROOF_URL_TEMPLATE not configured or invalid"
+    try:
+        body = _get_url(url, timeout)
+    except RuntimeError as exc:
+        return None, str(exc)
+
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None, "merkle_proof: malformed JSON response body"
+    if not isinstance(data, dict):
+        return None, "merkle_proof: response is not a JSON object"
+
+    tx_index = data.get("index")
+    if tx_index is None:
+        tx_index = data.get("tx_index")
+    if not isinstance(tx_index, int) or isinstance(tx_index, bool) or tx_index < 0:
+        return None, "merkle_proof: missing/invalid 'index'/'tx_index'"
+
+    siblings = data.get("nodes")
+    if siblings is None:
+        siblings = data.get("siblings")
+    if not isinstance(siblings, list):
+        return None, "merkle_proof: missing/invalid 'nodes'/'siblings'"
+
+    merkle_root = _norm_hex(data.get("merkle_root"))
+    blockhash = _norm_hex(data.get("blockhash"))
+    return {"tx_index": tx_index, "siblings": siblings,
+            "merkle_root": merkle_root, "blockhash": blockhash}, None
+
+
+def verify_tx_spv_via_templates(txid_hex: str, expected_blockhash_hex: str, *,
+                                 timeout: int = HTTP_TIMEOUT_SECONDS) -> dict:
+    """Full SPV check: fetch header + Merkle proof via URL templates.
+
+    Always fails closed on missing config or errors. Never raises.
+    """
+    result = {"spv_verified": False, "header_ok": False, "merkle_ok": False,
+              "error": None}
+
+    header_hex, header_error = fetch_block_header_hex(
+        expected_blockhash_hex, timeout=timeout)
+    if header_hex is None:
+        result["error"] = header_error
+        return result
+    result["header_ok"] = verify_block_header_hash(
+        header_hex, expected_blockhash_hex)
+    if not result["header_ok"]:
+        result["error"] = "header hash mismatch"
+        return result
+
+    proof, proof_error = fetch_merkle_proof(txid_hex, timeout=timeout)
+    if proof is None:
+        result["error"] = proof_error
+        return result
+
+    try:
+        header_bytes = bytes.fromhex(header_hex)
+        if len(header_bytes) != 80:
+            result["error"] = "header: expected 80 bytes"
+            return result
+        merkle_root_hex = header_bytes[36:68].hex()
+    except ValueError:
+        result["error"] = "header: invalid hex"
+        return result
+
+    result["merkle_ok"] = verify_merkle_branch(
+        txid_hex, proof["siblings"], proof["tx_index"], merkle_root_hex)
+    result["spv_verified"] = result["header_ok"] and result["merkle_ok"]
+    if not result["merkle_ok"]:
+        result["error"] = "merkle branch verification failed"
+    return result
