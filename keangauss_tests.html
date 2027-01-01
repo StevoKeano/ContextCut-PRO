@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KEANGAUSS Endpoint Test Suite</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --pass: #22c55e;
+      --fail: #ef4444;
+      --warn: #f59e0b;
+      --code-bg: #0b1220;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1020px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+    .controls input[type="text"] {
+      flex: 1 1 240px;
+      background: var(--code-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.88rem;
+    }
+    button {
+      background: var(--accent);
+      color: #062133;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.88rem;
+    }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.small { padding: 4px 10px; font-size: 0.8rem; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .summary {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+      font-size: 0.9rem;
+    }
+    .pill {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 12px;
+    }
+    .pill strong { margin-left: 4px; }
+    .pill.pass { border-color: rgba(34,197,94,.45); color: #86efac; }
+    .pill.fail { border-color: rgba(239,68,68,.45); color: #fca5a5; }
+    .section-title {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 20px 0 8px;
+    }
+    .test-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .test-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .test-name { font-weight: 600; font-size: 0.95rem; }
+    .test-desc { color: var(--muted); font-size: 0.84rem; margin-top: 2px; }
+    .badge {
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .badge.pass { color: #86efac; border-color: var(--pass); background: rgba(34,197,94,.12); }
+    .badge.fail { color: #fca5a5; border-color: var(--fail); background: rgba(239,68,68,.12); }
+    .badge.run  { color: #fde68a; border-color: var(--warn); background: rgba(245,158,11,.12); }
+    .actions { display: flex; align-items: center; gap: 8px; }
+    details.output { margin-top: 8px; }
+    details.output summary {
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 0.8rem;
+      user-select: none;
+    }
+    details.bash-drawer {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-top: 22px;
+    }
+    details.bash-drawer summary {
+      cursor: pointer;
+      font-weight: 600;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      user-select: none;
+    }
+    details.bash-drawer summary::before {
+      content: "▸";
+      color: var(--accent);
+      margin-right: 8px;
+      transition: transform 0.15s ease;
+      display: inline-block;
+    }
+    details.bash-drawer[open] summary::before { transform: rotate(90deg); }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      margin: 10px 0 0;
+      color: #cbd5e1;
+    }
+    .copy-row {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>KEANGAUSS Voting Endpoint Test Suite</h1>
+        <div class="sub">Actionable browser checks covering health, route isolation, guards, crypto, and homomorphic tally.</div>
+      </div>
+    </header>
+
+    <div class="controls">
+      <input id="baseUrl" type="text" placeholder="Base URL (blank = same origin)" />
+      <input id="electionId" type="text" value="keangauss-preview-001" style="flex:0 1 210px;" />
+      <button id="runAllBtn" onclick="runAllTests()">&#9654; Launch All Tests</button>
+      <button class="secondary" onclick="resetResults()">Clear</button>
+    </div>
+
+    <div class="summary">
+      <div class="pill">Total:<strong id="sumTotal">0</strong></div>
+      <div class="pill pass">Pass:<strong id="sumPass">0</strong></div>
+      <div class="pill fail">Fail:<strong id="sumFail">0</strong></div>
+      <div class="pill">Pending:<strong id="sumPending">0</strong></div>
+    </div>
+
+    <div id="testList"></div>
+
+    <details class="bash-drawer">
+      <summary>
+        <span>Bash Script (<code>curl</code> + <code>python3</code> CLI Equivalent)</span>
+      </summary>
+      <div class="copy-row">
+        <button class="secondary small" onclick="copyBash()">Copy Bash Script</button>
+      </div>
+      <pre id="bashScript">#!/usr/bin/env bash
+set -euo pipefail
+
+BASE="http://127.0.0.1:8790"
+ELECTION_ID="keangauss-preview-001"
+
+echo "=== 1. Health &amp; Route Isolation ==="
+curl -sf "$BASE/api/health" | python3 -m json.tool
+for r in / /keangauss-preview /keangauss-admin; do
+  printf "%-22s -> HTTP %s\n" "$r" "$(curl -s -o /dev/null -w "%{http_code}" "$BASE$r")"
+done
+
+echo -e "\n=== 2. GET /api/keangauss/state ==="
+curl -sf "$BASE/api/keangauss/state" | python3 -m json.tool
+
+echo -e "\n=== 3. Guard: POST /api/keangauss/token/redeem (empty body -> 400) ==="
+curl -sS -w "\nHTTP %{http_code}\n" -X POST "$BASE/api/keangauss/token/redeem" \
+  -H "Content-Type: application/json" -d "{\"election_id\":\"$ELECTION_ID\"}"
+
+echo -e "\n=== 4. Guard: GET /api/keangauss/tally (-> 405) ==="
+curl -sS -o /dev/null -w "HTTP %{http_code}\n" "$BASE/api/keangauss/tally"
+
+echo -e "\n=== 5. Guard: POST /api/keangauss/tally (empty -> 400) ==="
+curl -sS -w "\nHTTP %{http_code}\n" -X POST "$BASE/api/keangauss/tally" \
+  -H "Content-Type: application/json" -d '{}'
+
+echo -e "\n=== 6. Guard: POST /api/keangauss/tally (invalid JSON -> 400) ==="
+curl -sS -w "\nHTTP %{http_code}\n" -X POST "$BASE/api/keangauss/tally" \
+  -H "Content-Type: application/json" -d '{bad-json'
+
+echo -e "\n=== 7. Cast [1, 1, 0] &amp; Homomorphic Tally (expect tally=2) ==="
+cast() {
+  curl -sf -X POST "$BASE/api/keangauss/ballot/cast" \
+    -H "Content-Type: application/json" \
+    -d "{\"election_id\":\"$ELECTION_ID\",\"bit\":$1}"
+}
+B1=$(cast 1)
+B2=$(cast 1)
+B3=$(cast 0)
+
+PAYLOAD=$(B1="$B1" B2="$B2" B3="$B3" ELECTION_ID="$ELECTION_ID" python3 - &lt;&lt;'PY'
+import json, os
+cts = [
+    {"c1": b["c1"], "c2": b["c2"], "proof": b["proof"]}
+    for k in ("B1", "B2", "B3")
+    for b in [json.loads(os.environ[k])]
+]
+print(json.dumps({"election_id": os.environ["ELECTION_ID"], "ciphertexts": cts}))
+PY
+)
+RESP=$(curl -sf -X POST "$BASE/api/keangauss/tally" -H "Content-Type: application/json" -d "$PAYLOAD")
+echo "$RESP" | python3 -m json.tool
+RESP="$RESP" python3 - &lt;&lt;'PY'
+import json, os
+r = json.loads(os.environ["RESP"])
+assert r["tally"] == 2 and r["valid_count"] == 3 and r["excluded_count"] == 0 and r["proof_valid"] is True
+print("PASS: [1,1,0] -> tally=2, proof_valid=true")
+PY
+
+echo -e "\n=== 8. Malformed Ciphertext Handling (expect excluded_count=1) ==="
+BAD_PAYLOAD=$(B1="$B1" B2="$B2" B3="$B3" ELECTION_ID="$ELECTION_ID" python3 - &lt;&lt;'PY'
+import json, os
+cts = [
+    {"c1": b["c1"], "c2": b["c2"], "proof": b["proof"]}
+    for k in ("B1", "B2", "B3")
+    for b in [json.loads(os.environ[k])]
+]
+cts.append({"c1": "not-an-int", "c2": "bad"})
+print(json.dumps({"election_id": os.environ["ELECTION_ID"], "ciphertexts": cts}))
+PY
+)
+curl -sf -X POST "$BASE/api/keangauss/tally" -H "Content-Type: application/json" -d "$BAD_PAYLOAD" | python3 -m json.tool
+
+echo -e "\n=== 9. Cloudflare Access Check (expect 302) ==="
+for r in / /keangauss-preview /keangauss-admin; do
+  printf "vault%-22s -> HTTP %s\n" "$r" "$(curl -s -o /dev/null -w "%{http_code}" "https://vault.contextcut-pro.com$r")"
+done</pre>
+    </details>
+  </div>
+
+  <script>
+    const baseInput = document.getElementById("baseUrl");
+    const eidInput = document.getElementById("electionId");
+    baseInput.value = window.location.protocol === "file:" ? "http://127.0.0.1:8790" : window.location.origin;
+
+    function url(path) {
+      return baseInput.value.replace(/\/+$/, "") + path;
+    }
+
+    async function castBallot(bit) {
+      const res = await fetch(url("/api/keangauss/ballot/cast"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ election_id: eidInput.value, bit })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(`cast(${bit}) HTTP ${res.status}: ${JSON.stringify(data)}`);
+      return data;
+    }
+
+    async function postTally(payload) {
+      const res = await fetch(url("/api/keangauss/tally"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: typeof payload === "string" ? payload : JSON.stringify(payload)
+      });
+      let data;
+      try { data = await res.json(); } catch { data = await res.text(); }
+      return { status: res.status, data };
+    }
+
+    const TESTS = [
+      {
+        id: "health",
+        group: "Core Health & Route Isolation",
+        name: "GET /api/health",
+        desc: "Confirms tile_gate service, vault, and audit_db are healthy.",
+        run: async () => {
+          const r = await fetch(url("/api/health"));
+          const d = await r.json();
+          const ok = r.status === 200 && d.ok === true && d.service === "tile_gate";
+          return { ok, detail: { status: r.status, body: d } };
+        }
+      },
+      {
+        id: "routes",
+        group: "Core Health & Route Isolation",
+        name: "UI routes return 200 (/, /keangauss-preview, /keangauss-admin)",
+        desc: "Verifies production view and both KEANGAUSS views are reachable.",
+        run: async () => {
+          const results = {};
+          let ok = true;
+          for (const p of ["/", "/keangauss-preview", "/keangauss-admin"]) {
+            const r = await fetch(url(p));
+            results[p] = r.status;
+            if (r.status !== 200) ok = false;
+          }
+          return { ok, detail: results };
+        }
+      },
+      {
+        id: "state",
+        group: "Core Health & Route Isolation",
+        name: "GET /api/keangauss/state",
+        desc: "Returns election_id, phase, version, and 64-char state_hash.",
+        run: async () => {
+          const r = await fetch(url("/api/keangauss/state"));
+          const d = await r.json();
+          const ok = r.status === 200 && !!d.election_id && !!d.phase && /^[0-9a-f]{64}$/i.test(d.state_hash || "");
+          return { ok, detail: { status: r.status, body: d } };
+        }
+      },
+      {
+        id: "token-guard",
+        group: "Input & Method Guards",
+        name: "POST /api/keangauss/token/redeem rejects empty body",
+        desc: "Expects HTTP 400 with token_hex/signature_hex error.",
+        run: async () => {
+          const r = await fetch(url("/api/keangauss/token/redeem"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ election_id: eidInput.value })
+          });
+          const d = await r.json();
+          return { ok: r.status === 400 && String(d.error || "").includes("token_hex"), detail: { status: r.status, body: d } };
+        }
+      },
+      {
+        id: "tally-get-405",
+        group: "Input & Method Guards",
+        name: "GET /api/keangauss/tally returns 405 Method Not Allowed",
+        desc: "Ensures tally endpoint only accepts POST.",
+        run: async () => {
+          const r = await fetch(url("/api/keangauss/tally"));
+          const d = await r.json();
+          return { ok: r.status === 405, detail: { status: r.status, allow: r.headers.get("allow"), body: d } };
+        }
+      },
+      {
+        id: "tally-empty-400",
+        group: "Input & Method Guards",
+        name: "POST /api/keangauss/tally with {} returns 400",
+        desc: "Expects 'no valid ciphertexts' error when list is empty.",
+        run: async () => {
+          const { status, data } = await postTally({});
+          return { ok: status === 400 && data.error === "no valid ciphertexts", detail: { status, body: data } };
+        }
+      },
+      {
+        id: "tally-bad-json",
+        group: "Input & Method Guards",
+        name: "POST /api/keangauss/tally rejects malformed JSON",
+        desc: "Expects HTTP 400 'invalid JSON body'.",
+        run: async () => {
+          const { status, data } = await postTally("{bad-json");
+          return { ok: status === 400 && data.error === "invalid JSON body", detail: { status, body: data } };
+        }
+      },
+      {
+        id: "cast-single",
+        group: "Ballot Crypto & Homomorphic Tally",
+        name: "POST /api/keangauss/ballot/cast (bit=1) returns ciphertext + OR-proof",
+        desc: "Checks c1, c2, and proof keys (a0..z1) are present and bit echoes 1.",
+        run: async () => {
+          const b = await castBallot(1);
+          const keys = ["a0","b0","c0","z0","a1","b1","c1","z1"];
+          const ok = b.bit === 1 && !!b.c1 && !!b.c2 && b.proof && keys.every(k => k in b.proof);
+          return { ok, detail: { bit: b.bit, has_c1: !!b.c1, has_c2: !!b.c2, proof_keys: Object.keys(b.proof || {}) } };
+        }
+      },
+      {
+        id: "tally-110",
+        group: "Ballot Crypto & Homomorphic Tally",
+        name: "Homomorphic tally [1, 1, 0] -> tally=2, proof_valid=true",
+        desc: "End-to-end check that cast and tally share the same ElGamal keypair.",
+        run: async () => {
+          const bs = await Promise.all([castBallot(1), castBallot(1), castBallot(0)]);
+          const cts = bs.map(b => ({ c1: b.c1, c2: b.c2, proof: b.proof }));
+          const { status, data } = await postTally({ election_id: eidInput.value, ciphertexts: cts });
+          const ok = status === 200 && data.tally === 2 && data.valid_count === 3 && data.excluded_count === 0 && data.proof_valid === true;
+          return { ok, detail: { bits: bs.map(b => b.bit), status, body: data } };
+        }
+      },
+      {
+        id: "tally-00",
+        group: "Ballot Crypto & Homomorphic Tally",
+        name: "All-zero tally [0, 0] -> tally=0, proof_valid=true",
+        desc: "Verifies boundary case when no YES votes are cast.",
+        run: async () => {
+          const bs = await Promise.all([castBallot(0), castBallot(0)]);
+          const cts = bs.map(b => ({ c1: b.c1, c2: b.c2, proof: b.proof }));
+          const { status, data } = await postTally({ election_id: eidInput.value, ciphertexts: cts });
+          const ok = status === 200 && data.tally === 0 && data.valid_count === 2 && data.excluded_count === 0 && data.proof_valid === true;
+          return { ok, detail: { bits: bs.map(b => b.bit), status, body: data } };
+        }
+      },
+      {
+        id: "tally-111",
+        group: "Ballot Crypto & Homomorphic Tally",
+        name: "All-one tally [1, 1, 1] -> tally=3, proof_valid=true",
+        desc: "Verifies upper boundary where tally equals valid_count.",
+        run: async () => {
+          const bs = await Promise.all([castBallot(1), castBallot(1), castBallot(1)]);
+          const cts = bs.map(b => ({ c1: b.c1, c2: b.c2, proof: b.proof }));
+          const { status, data } = await postTally({ election_id: eidInput.value, ciphertexts: cts });
+          const ok = status === 200 && data.tally === 3 && data.valid_count === 3 && data.excluded_count === 0 && data.proof_valid === true;
+          return { ok, detail: { bits: bs.map(b => b.bit), status, body: data } };
+        }
+      },
+      {
+        id: "tally-excluded",
+        group: "Edge Cases & Resilience",
+        name: "Malformed ciphertext increments excluded_count without breaking tally",
+        desc: "Sends [1, 1, 0] plus one non-integer entry; expects tally=2, valid=3, excluded=1.",
+        run: async () => {
+          const bs = await Promise.all([castBallot(1), castBallot(1), castBallot(0)]);
+          const cts = bs.map(b => ({ c1: b.c1, c2: b.c2, proof: b.proof }));
+          cts.push({ c1: "not-an-int", c2: "bad" });
+          const { status, data } = await postTally({ election_id: eidInput.value, ciphertexts: cts });
+          const ok = status === 200 && data.tally === 2 && data.valid_count === 3 && data.excluded_count === 1 && data.proof_valid === true;
+          return { ok, detail: { status, body: data } };
+        }
+      },
+      {
+        id: "tally-batch-10",
+        group: "Edge Cases & Resilience",
+        name: "10-ballot mixed batch [1,0,1,1,0,1,0,0,1,1] -> tally=6",
+        desc: "Light load check on discrete-log recovery and DLOG proof verification.",
+        run: async () => {
+          const bits = [1, 0, 1, 1, 0, 1, 0, 0, 1, 1];
+          const bs = await Promise.all(bits.map(castBallot));
+          const cts = bs.map(b => ({ c1: b.c1, c2: b.c2, proof: b.proof }));
+          const { status, data } = await postTally({ election_id: eidInput.value, ciphertexts: cts });
+          const ok = status === 200 && data.tally === 6 && data.valid_count === 10 && data.excluded_count === 0 && data.proof_valid === true;
+          return { ok, detail: { bits, status, body: data } };
+        }
+      }
+    ];
+
+    const state = {};
+
+    function renderTests() {
+      const container = document.getElementById("testList");
+      container.innerHTML = "";
+      let lastGroup = "";
+      for (const t of TESTS) {
+        if (t.group !== lastGroup) {
+          lastGroup = t.group;
+          const h = document.createElement("div");
+          h.className = "section-title";
+          h.textContent = t.group;
+          container.appendChild(h);
+        }
+        const st = state[t.id] || { status: "pending", detail: null, ms: null };
+        const card = document.createElement("div");
+        card.className = "test-card";
+        const badgeCls = st.status === "pass" ? "pass" : st.status === "fail" ? "fail" : st.status === "running" ? "run" : "";
+        const badgeTxt = st.status === "running" ? "RUNNING" : st.status.toUpperCase();
+        const msTxt = st.ms != null ? `<span style="color:var(--muted);font-size:0.78rem;">${st.ms} ms</span>` : "";
+        const outHtml = st.detail != null
+          ? `<details class="output"><summary>Inspect response JSON</summary><pre>${escapeHtml(JSON.stringify(st.detail, null, 2))}</pre></details>`
+          : "";
+        card.innerHTML = `
+          <div class="test-row">
+            <div>
+              <div class="test-name">${escapeHtml(t.name)}</div>
+              <div class="test-desc">${escapeHtml(t.desc)}</div>
+            </div>
+            <div class="actions">
+              ${msTxt}
+              <span class="badge ${badgeCls}">${badgeTxt}</span>
+              <button class="secondary small" onclick="runOne('${t.id}')">Run</button>
+            </div>
+          </div>
+          ${outHtml}
+        `;
+        container.appendChild(card);
+      }
+      updateSummary();
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
+    }
+
+    function updateSummary() {
+      let pass = 0, fail = 0;
+      for (const t of TESTS) {
+        const s = (state[t.id] || {}).status;
+        if (s === "pass") pass++;
+        else if (s === "fail") fail++;
+      }
+      document.getElementById("sumTotal").textContent = TESTS.length;
+      document.getElementById("sumPass").textContent = pass;
+      document.getElementById("sumFail").textContent = fail;
+      document.getElementById("sumPending").textContent = TESTS.length - pass - fail;
+    }
+
+    async function runOne(id) {
+      const t = TESTS.find(x => x.id === id);
+      if (!t) return;
+      state[id] = { status: "running", detail: null, ms: null };
+      renderTests();
+      const t0 = performance.now();
+      try {
+        const res = await t.run();
+        state[id] = { status: res.ok ? "pass" : "fail", detail: res.detail, ms: Math.round(performance.now() - t0) };
+      } catch (err) {
+        state[id] = { status: "fail", detail: { error: String(err) }, ms: Math.round(performance.now() - t0) };
+      }
+      renderTests();
+    }
+
+    async function runAllTests() {
+      const btn = document.getElementById("runAllBtn");
+      btn.disabled = true;
+      for (const t of TESTS) {
+        await runOne(t.id);
+      }
+      btn.disabled = false;
+    }
+
+    function resetResults() {
+      for (const k of Object.keys(state)) delete state[k];
+      renderTests();
+    }
+
+    function copyBash() {
+      const text = document.getElementById("bashScript").textContent;
+      navigator.clipboard.writeText(text);
+    }
+
+    renderTests();
+  </script>
+</body>
+</html>

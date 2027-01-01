@@ -30,7 +30,7 @@ import jwt
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image, ImageDraw, ImageFont
 
 import ownership_ledger
@@ -1411,3 +1411,11 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+@app.get("/keangauss-tests")
+async def keangauss_tests():
+    html = Path(__file__).resolve().parent / "keangauss_tests.html"
+    if not html.is_file():
+        return JSONResponse({"error": "keangauss_tests.html not found"}, status_code=404)
+    return FileResponse(html)
