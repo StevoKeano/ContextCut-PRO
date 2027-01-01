@@ -381,20 +381,10 @@ def _issue_token(user_id: str, doc_id: str, session_id: str,
     return jwt.encode(payload, _secret(), algorithm="HS256")
 
 
-def _decode_token(token: str) -> dict | None:
-    """Strict lease decode: requires a dict payload with explicit exp, a
-    non-empty doc, and an explicit read/lease scope. Tokens missing scope or
+def _validate_lease_payload(payload: object) -> dict | None:
+    """Shared lease payload validation: requires a dict payload with a
+    non-empty doc and an explicit read/lease scope. Tokens missing scope or
     carrying write/transfer/freeze/mint authority are rejected."""
-    try:
-        payload = jwt.decode(
-            token, _secret(), algorithms=["HS256"],
-            options={"require_exp": True, "require_iat": True,
-                     "verify_exp": True, "verify_nbf": True},
-        )
-    except jwt.ExpiredSignatureError:
-        return None
-    except jwt.InvalidTokenError:
-        return None
     if not isinstance(payload, dict):
         return None
     doc = payload.get("doc")
@@ -410,6 +400,49 @@ def _decode_token(token: str) -> dict | None:
     if not isinstance(sub, str) or not sub.strip():
         return None
     return payload
+
+
+def _record_expired_lease(token: str) -> None:
+    """Audit-trail parity for silent JWT expiry: re-decode the expired token
+    without exp enforcement and record a LEASE_EXPIRED audit event once per
+    session. Never raises."""
+    try:
+        payload = jwt.decode(
+            token, _secret(), algorithms=["HS256"],
+            options={"require_exp": True, "require_iat": True,
+                     "verify_exp": False, "verify_nbf": True},
+        )
+    except jwt.InvalidTokenError:
+        return
+    payload = _validate_lease_payload(payload)
+    if payload is None:
+        return
+    sid = payload["sid"]
+    try:
+        if any(row[0] == "LEASE_EXPIRED" for row in _audit_events(sid)):
+            return
+        _audit("LEASE_EXPIRED", sid, payload["sub"], payload["doc"],
+               auth_mode="lease_token")
+    except sqlite3.Error:
+        return
+
+
+def _decode_token(token: str) -> dict | None:
+    """Strict lease decode: requires a dict payload with explicit exp, a
+    non-empty doc, and an explicit read/lease scope. Tokens missing scope or
+    carrying write/transfer/freeze/mint authority are rejected."""
+    try:
+        payload = jwt.decode(
+            token, _secret(), algorithms=["HS256"],
+            options={"require_exp": True, "require_iat": True,
+                     "verify_exp": True, "verify_nbf": True},
+        )
+    except jwt.ExpiredSignatureError:
+        _record_expired_lease(token)
+        return None
+    except jwt.InvalidTokenError:
+        return None
+    return _validate_lease_payload(payload)
 
 
 def _bearer(request: Request) -> str | None:

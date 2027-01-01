@@ -21,6 +21,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -134,9 +135,58 @@ def main() -> int:
             finally:
                 con.close()
             events = [e for e, _ts in rows]
-            auto_return_recorded = (
+            lease_issued_and_served = (
                 "LEASE_ISSUED" in events and "TILE_SERVED" in events
             )
+            lease_expired_recorded = "LEASE_EXPIRED" in events
+
+            # 6. Expired JWT signed with a wrong secret must be ignored:
+            # 401 and zero LEASE_EXPIRED rows for the forged sid.
+            forged_sid = uuid.uuid4().hex
+            now = int(time.time())
+            forged_token = jwt.encode(
+                {
+                    "sub": OWNER_PUB,
+                    "doc": DOC_ID,
+                    "sid": forged_sid,
+                    "scope": "lease",
+                    "iat": now - 120,
+                    "exp": now - 60,
+                },
+                "wrong-secret-0123456789abcdef",
+                algorithm="HS256",
+            )
+            r_forged = client.get(f"/api/vault/tile/{DOC_ID}/0",
+                                  headers={"Authorization": f"Bearer {forged_token}"})
+            con = sqlite3.connect(os.environ["CC_AUDIT_DB"])
+            try:
+                forged_rows = con.execute(
+                    "SELECT COUNT(*) FROM lease_log WHERE session_id = ? "
+                    "AND event = 'LEASE_EXPIRED'",
+                    (forged_sid,),
+                ).fetchone()
+            finally:
+                con.close()
+            forged_expired_ignored = (
+                r_forged.status_code == 401 and forged_rows[0] == 0
+            )
+
+            # 7. Second post-expiry GET with the same expired token must also
+            # be denied 401, and LEASE_EXPIRED must stay deduped to exactly
+            # one row per sid.
+            r_post2 = client.get(f"/api/vault/tile/{DOC_ID}/0",
+                                 headers={"Authorization": f"Bearer {token}"})
+            post_expiry_denied_again = r_post2.status_code == 401
+            con = sqlite3.connect(os.environ["CC_AUDIT_DB"])
+            try:
+                dedup_rows = con.execute(
+                    "SELECT COUNT(*) FROM lease_log WHERE session_id = ? "
+                    "AND event = 'LEASE_EXPIRED'",
+                    (payload.get("sid", ""),),
+                ).fetchone()
+            finally:
+                con.close()
+            lease_expired_deduped = dedup_rows[0] == 1
 
     timestamps["finished_utc"] = _now()
 
@@ -145,10 +195,17 @@ def main() -> int:
         "timestamps": timestamps,
         "pre_expiry_allowed": bool(pre_expiry_allowed),
         "post_expiry_denied": bool(post_expiry_denied),
-        "auto_return_recorded": bool(auto_return_recorded),
+        "lease_issued_and_served": bool(lease_issued_and_served),
+        "lease_expired_recorded": bool(lease_expired_recorded),
+        "lease_expired_deduped": bool(lease_expired_deduped),
+        "forged_expired_ignored": bool(forged_expired_ignored),
+        "auto_return_implemented": False,
         "audit_events": events,
         "all_passed": bool(pre_expiry_allowed and post_expiry_denied
-                           and auto_return_recorded and ok),
+                           and lease_issued_and_served
+                           and lease_expired_recorded
+                           and lease_expired_deduped
+                           and forged_expired_ignored and ok),
     }
     print(json.dumps(report, separators=(",", ":")))
     return 0 if report["all_passed"] else 1
