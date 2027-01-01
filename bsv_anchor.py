@@ -25,6 +25,12 @@ import threading
 import time
 
 import requests
+from chain_observer import (
+    HTTP_TIMEOUT_SECONDS,
+    RETRY_ATTEMPTS,
+    is_transient_http_status,
+    retry_delay,
+)
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import (
@@ -553,6 +559,106 @@ class BsvTestnetAnchor:
         except Exception:
             return False
 
+    def observe_anchor_v2(
+        self,
+        anchor_txid: str,
+        expected_root_hex: str | None = None,
+        min_confirmations: int = 1,
+    ) -> dict:
+        """Fetch and evaluate the v2-tagged anchor transaction.
+
+        Returns {root_hex, blockhash, blockheight, confirmations,
+        op_return_contains_root, error}. Retries transient HTTP failures
+        (429/5xx), connection errors, and timeouts with jittered backoff.
+        Never raises.
+        """
+        result = {
+            "root_hex": None,
+            "blockhash": None,
+            "blockheight": None,
+            "confirmations": None,
+            "op_return_contains_root": False,
+            "error": None,
+        }
+        needle_hex = (PROTOCOL_PREFIX + b"\x00" + PROTOCOL_VERSION_V2 + b"\x00").hex()
+        expected = expected_root_hex.lower().strip() if expected_root_hex else None
+
+        last_error = "observer unavailable"
+        for attempt in range(RETRY_ATTEMPTS):
+            try:
+                resp = requests.get(
+                    f"{self._base_url}/tx/hash/{anchor_txid}",
+                    timeout=HTTP_TIMEOUT_SECONDS,
+                )
+                if is_transient_http_status(resp.status_code):
+                    last_error = f"HTTP {resp.status_code}"
+                    if attempt < RETRY_ATTEMPTS - 1:
+                        time.sleep(retry_delay(attempt))
+                        continue
+                    result["error"] = last_error
+                    return result
+                resp.raise_for_status()
+                body = resp.json()
+                break
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                last_error = str(exc) or exc.__class__.__name__
+                if attempt < RETRY_ATTEMPTS - 1:
+                    time.sleep(retry_delay(attempt))
+                    continue
+                result["error"] = last_error
+                return result
+            except Exception as exc:
+                result["error"] = str(exc) or exc.__class__.__name__
+                return result
+
+        if not isinstance(body, dict):
+            result["error"] = "malformed response body"
+            return result
+
+        confs = body.get("confirmations")
+        if isinstance(confs, int) and not isinstance(confs, bool):
+            result["confirmations"] = confs
+        blockhash = body.get("blockhash")
+        if isinstance(blockhash, str) and blockhash.strip():
+            result["blockhash"] = blockhash.strip().lower()
+        blockheight = body.get("blockheight") or body.get("height")
+        if isinstance(blockheight, int) and not isinstance(blockheight, bool):
+            result["blockheight"] = blockheight
+
+        script_hexes: list[str] = []
+        for out in body.get("scriptPubKeys") or []:
+            if isinstance(out, dict) and out.get("scriptHex"):
+                script_hexes.append(str(out["scriptHex"]).lower())
+        if not script_hexes:
+            for out in body.get("vout") or []:
+                spk = out.get("scriptPubKey") if isinstance(out, dict) else None
+                if isinstance(spk, dict) and spk.get("hex"):
+                    script_hexes.append(str(spk["hex"]).lower())
+
+        for hex_script in script_hexes:
+            if needle_hex not in hex_script:
+                continue
+            if expected is None:
+                result["op_return_contains_root"] = True
+                break
+            idx = hex_script.rfind(expected)
+            if idx != -1 and len(hex_script) - (idx + len(expected)) in (0, 2):
+                result["op_return_contains_root"] = True
+                result["root_hex"] = expected
+                break
+
+        if min_confirmations > 0:
+            if result["confirmations"] is None or result["confirmations"] < min_confirmations:
+                result["error"] = "insufficient confirmations"
+            elif not result["blockhash"]:
+                result["error"] = "missing blockhash"
+            elif not result["op_return_contains_root"]:
+                result["error"] = "v2 anchor output not found"
+        elif not result["op_return_contains_root"]:
+            result["error"] = "v2 anchor output not found"
+
+        return result
+
     def verify_anchor_v2(
         self,
         anchor_txid: str,
@@ -562,40 +668,9 @@ class BsvTestnetAnchor:
         """Phase 2 (D1): confirm the OP_RETURN output carries the v2-tagged
         Merkle-root preimage ``CC_VAULT\x00v2\x00<32-byte root>`` and, if
         ``expected_root_hex`` is given, matches that 32-byte digest."""
-        try:
-            resp = requests.get(
-                f"{self._base_url}/tx/hash/{anchor_txid}",
-                timeout=30,
-            )
-            resp.raise_for_status()
-            body = resp.json()
-            if min_confirmations > 0:
-                confs = body.get("confirmations")
-                if not isinstance(confs, int) or isinstance(confs, bool) or confs < min_confirmations:
-                    return False
-                if not body.get("blockhash"):
-                    return False
-            needle_hex = (PROTOCOL_PREFIX + b"\x00" + PROTOCOL_VERSION_V2 + b"\x00").hex()
-
-            script_hexes: list[str] = []
-            for out in body.get("scriptPubKeys") or []:
-                if isinstance(out, dict) and out.get("scriptHex"):
-                    script_hexes.append(str(out["scriptHex"]).lower())
-            if not script_hexes:
-                for out in body.get("vout") or []:
-                    spk = out.get("scriptPubKey") if isinstance(out, dict) else None
-                    if isinstance(spk, dict) and spk.get("hex"):
-                        script_hexes.append(str(spk["hex"]).lower())
-
-            expected = expected_root_hex.lower().strip() if expected_root_hex else None
-            for hex_script in script_hexes:
-                if needle_hex not in hex_script:
-                    continue
-                if expected is None:
-                    return True
-                idx = hex_script.rfind(expected)
-                if idx != -1 and len(hex_script) - (idx + len(expected)) in (0, 2):
-                    return True
-            return False
-        except Exception:
-            return False
+        result = self.observe_anchor_v2(
+            anchor_txid,
+            expected_root_hex=expected_root_hex,
+            min_confirmations=min_confirmations,
+        )
+        return bool(result.get("op_return_contains_root")) and result.get("error") is None

@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import requests
@@ -31,8 +32,42 @@ import requests
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_ROOT))
 
-WOC_BASE_URL = "https://api.whatsonchain.com/v1/bsv/test"
-TIMEOUT = 30
+import chain_observer  # noqa: E402
+from chain_observer import (  # noqa: E402
+    HTTP_TIMEOUT_SECONDS,
+    RETRY_ATTEMPTS,
+    is_transient_http_status,
+    retry_delay,
+)
+
+WOC_BASE_URL = os.environ.get(
+    "BSV_WOC_BASE_URL", "https://api.whatsonchain.com/v1/bsv/test")
+TIMEOUT = HTTP_TIMEOUT_SECONDS
+
+
+def _woc_get(url: str) -> requests.Response:
+    """GET with jittered retry on transient HTTP failures, connection errors,
+    and timeouts, reusing chain_observer's retry convention."""
+    last_error: Exception | None = None
+    for attempt in range(RETRY_ATTEMPTS):
+        try:
+            resp = requests.get(url, timeout=TIMEOUT)
+            if is_transient_http_status(resp.status_code):
+                last_error = requests.HTTPError(
+                    f"HTTP {resp.status_code}")
+                if attempt < RETRY_ATTEMPTS - 1:
+                    time.sleep(retry_delay(attempt))
+                    continue
+                raise last_error
+            resp.raise_for_status()
+            return resp
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            last_error = exc
+            if attempt < RETRY_ATTEMPTS - 1:
+                time.sleep(retry_delay(attempt))
+                continue
+            raise
+    raise last_error
 
 PROTOCOL_PREFIX = b"CC_VAULT"
 PROTOCOL_VERSION_V2 = b"v2"
@@ -73,8 +108,7 @@ def _provider_a_whats_on_chain(txid: str, expected_root_hex: str,
               "confirmations": None, "blockheight": None, "blockhash": None,
               "op_return_contains_root": False}
     try:
-        resp = requests.get(f"{WOC_BASE_URL}/tx/hash/{txid}", timeout=TIMEOUT)
-        resp.raise_for_status()
+        resp = _woc_get(f"{WOC_BASE_URL}/tx/hash/{txid}")
         body = resp.json()
         confs = body.get("confirmations")
         result["confirmations"] = confs if isinstance(confs, int) else None
@@ -184,8 +218,7 @@ def _provider_b_whats_on_chain_hex(txid: str, expected_root_hex: str,
               "confirmations": None, "blockheight": None, "blockhash": None,
               "op_return_contains_root": False}
     try:
-        resp = requests.get(f"{WOC_BASE_URL}/tx/{txid}/hex", timeout=TIMEOUT)
-        resp.raise_for_status()
+        resp = _woc_get(f"{WOC_BASE_URL}/tx/{txid}/hex")
         raw_hex = resp.text.strip()
         if not raw_hex:
             result["error"] = "empty_raw_hex"
@@ -245,6 +278,9 @@ def main() -> int:
     parser.add_argument("--require-local-anchor-v2", action="store_true",
                         help="also run BsvTestnetAnchor.verify_anchor_v2 "
                              "when BSV_TESTNET_WIF is present")
+    parser.add_argument("--require-observer-b", action="store_true",
+                        help="exit 1 unless the dual-observer gate "
+                             "(observer A + observer B) allows access")
     args = parser.parse_args()
 
     provider_a = _provider_a_whats_on_chain(
@@ -260,6 +296,18 @@ def main() -> int:
     )
     all_passed = agreement
 
+    obs_a = {
+        "root_hex": (args.expected_root_hex.lower()
+                     if provider_a["op_return_contains_root"] else None),
+        "blockhash": provider_a["blockhash"],
+        "confirmations": provider_a["confirmations"],
+        "error": provider_a["error"],
+    }
+    obs_b = chain_observer.fetch_observer_b(
+        args.txid, args.expected_root_hex)
+    gate = chain_observer.evaluate_observers(
+        obs_a, obs_b, min_confirmations=max(1, args.min_confirmations))
+
     report = {
         "txid": args.txid,
         "expected_root_hex": args.expected_root_hex,
@@ -267,6 +315,8 @@ def main() -> int:
         "providers": [provider_a, provider_b],
         "agreement": agreement,
         "all_passed": all_passed,
+        "observer_b_configured": bool(chain_observer.observer_b_configured()),
+        "observer_gate": gate,
     }
 
     if args.require_local_anchor_v2:
@@ -275,6 +325,10 @@ def main() -> int:
         report["providers"].append(local)
         report["local_anchor_v2"] = local
         all_passed = all_passed and local["ok"]
+        report["all_passed"] = all_passed
+
+    if args.require_observer_b:
+        all_passed = all_passed and gate["allow_access"] is True
         report["all_passed"] = all_passed
 
     print(json.dumps(report, separators=(",", ":")))

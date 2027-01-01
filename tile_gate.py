@@ -1044,19 +1044,43 @@ def _ledger_anchor_for_doc(doc_id: str) -> dict | None:
         return None
     batch_id, merkle_root, anchor_txid, anchored_at_utc, anchor_network = row
     verified = False
+    observer_status = "STATE_UNCERTAIN"
+    observer_state = "observer_unavailable"
+    observer_allow_access = False
+    observer_b_configured = False
+    min_conf = 0
     if anchor_txid:
         try:
             import os
             import bsv_anchor
+            import chain_observer
             raw_min_conf = os.getenv("CC_ANCHOR_MIN_CONFIRMATIONS", "0").strip()
             try:
                 min_conf = max(0, int(raw_min_conf))
             except ValueError:
                 min_conf = 0
-            verified = bool(bsv_anchor.BsvTestnetAnchor().verify_anchor_v2(
-                anchor_txid, merkle_root, min_confirmations=min_conf))
+            obs_a = bsv_anchor.BsvTestnetAnchor().observe_anchor_v2(
+                anchor_txid, merkle_root, min_confirmations=min_conf)
+            confs = obs_a.get("confirmations")
+            verified = (obs_a.get("error") is None
+                        and bool(obs_a.get("op_return_contains_root"))
+                        and (min_conf == 0 or (
+                            isinstance(confs, int)
+                            and not isinstance(confs, bool)
+                            and confs >= min_conf
+                            and bool(obs_a.get("blockhash")))))
+            obs_b = chain_observer.fetch_observer_b(anchor_txid, merkle_root)
+            gate = chain_observer.evaluate_observers(
+                obs_a, obs_b, min_confirmations=max(1, min_conf))
+            observer_status = gate["status"]
+            observer_state = gate["state"]
+            observer_allow_access = bool(gate["allow_access"])
+            observer_b_configured = bool(chain_observer.observer_b_configured())
         except Exception:
             verified = False
+            observer_status = "STATE_UNCERTAIN"
+            observer_state = "observer_unavailable"
+            observer_allow_access = False
     return {
         "batch_id": batch_id,
         "merkle_root": merkle_root,
@@ -1064,6 +1088,11 @@ def _ledger_anchor_for_doc(doc_id: str) -> dict | None:
         "anchor_backend": anchor_network,
         "anchored_at_utc": anchored_at_utc,
         "verified": verified,
+        "observer_status": observer_status,
+        "observer_state": observer_state,
+        "observer_allow_access": observer_allow_access,
+        "observer_b_configured": observer_b_configured,
+        "min_confirmations": min_conf,
     }
 
 
