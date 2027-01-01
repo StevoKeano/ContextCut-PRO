@@ -761,3 +761,56 @@ def test_ttl_clamped_to_maximum(client, monkeypatch):
                           "ttl": 5})
     assert r.status_code == 200
     assert r.json()["expires_in"] == 5
+
+def test_vault_tile_epoch_store_retired_device_and_stale_epoch(client, vault, monkeypatch, tmp_path):
+    """Verify /api/vault/tile enforces 403 DEVICE_RETIRED and 403 STALE_EPOCH via CC_EPOCH_STORE_PATH."""
+    import fitz
+
+    from epoch_store import EpochStore
+    from key_epoch_draft import EpochPolicyState
+
+    doc_id = "seller.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((72, 100), "Seller test page", fontsize=14)
+    doc.save(vault / doc_id)
+    doc.close()
+
+    lease = client.post(
+        "/api/vault/lease",
+        json={"user_id": "alice", "doc_id": doc_id},
+    )
+    assert lease.status_code == 200
+    lease_body = lease.json()
+    token = lease_body["lease_token"]
+    payload = jwt.decode(token, "test-secret", algorithms=["HS256"])
+
+    db_path = tmp_path / "key_epochs_test.sqlite3"
+    store = EpochStore(db_path)
+    store.save(
+        EpochPolicyState(
+            doc_id=doc_id,
+            key_epoch=2,
+            active_owner_pubkey=payload["sub"],
+            recovery_pubkey=None,
+            quarantined=False,
+            retired_devices={"dev-retired-1"},
+        )
+    )
+    monkeypatch.setenv("CC_EPOCH_STORE_PATH", str(db_path))
+
+    # Inject device_id / key_epoch into decoded token if _lease_identity_ok reads them
+    # from the decoded lease payload; if the route re-decodes the JWT, verify 401 vs 403.
+    def _signed_token(device_id: str, key_epoch: int) -> str:
+        mutated = dict(payload)
+        mutated["device_id"] = device_id
+        mutated["key_epoch"] = key_epoch
+        return jwt.encode(mutated, "test-secret", algorithm="HS256")
+
+    resp_retired = _tile(client, _signed_token("dev-retired-1", 2), doc_id=doc_id)
+    assert resp_retired.status_code == 403, resp_retired.text
+    assert resp_retired.json().get("error") == "DEVICE_RETIRED"
+
+    resp_stale = _tile(client, _signed_token("dev-active-1", 1), doc_id=doc_id)
+    assert resp_stale.status_code == 403, resp_stale.text
+    assert resp_stale.json().get("error") == "STALE_EPOCH"
