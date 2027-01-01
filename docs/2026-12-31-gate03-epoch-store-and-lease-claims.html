@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gate 03: EpochStore Gating &amp; Lease Claim Propagation</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111a2b; --card:#0e1726; --hover:#16233a; --active:#1b2c47;
+    --ink:#e6edf7; --muted:#8fa3bf; --accent:#7fd1ff; --border:#1e2a3d; --border2:#24344d;
+    --ok:#3ddc84; --warn:#fbbf24; --bad:#ff6b6b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+  #app { display:grid; grid-template-columns:340px minmax(0, 1fr); height:100dvh; overflow:hidden; }
+  @media (max-width:920px) {
+    #app { grid-template-columns:1fr; grid-template-rows:minmax(320px, 60dvh) auto; height:auto; min-height:100dvh; overflow:auto; }
+    #stage { order:1; min-height:60dvh; }
+    #sidebar { order:2; border-right:none; border-top:1px solid var(--border); }
+  }
+  #sidebar { background:var(--panel); border-right:1px solid var(--border); padding:14px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+  #sidebar h1 { font-size:15.5px; margin:0 0 2px; line-height:1.3; }
+  #sidebar .sub { color:var(--muted); font-size:11px; font-family:var(--mono); }
+  .side-links { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pill-btn { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:4px 8px; font-size:11.5px; cursor:pointer; text-decoration:none; }
+  .pill-btn:hover { background:var(--hover); border-color:var(--accent); }
+  .pill-btn.due { border-color:var(--warn); color:#fde68a; }
+  #moduleList { list-style:none; padding:0; margin:0; }
+  #moduleList li { padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; border:1px solid transparent; margin-bottom:4px; color:#cbd5e1; }
+  #moduleList li:hover { background:var(--hover); }
+  #moduleList li.active { background:var(--active); border-color:var(--accent); color:#fff; font-weight:600; }
+  #controls { display:flex; flex-direction:column; gap:8px; }
+  .ctrl { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .ctrl-top { display:flex; justify-content:space-between; color:var(--muted); }
+  .ctrl-top strong { color:var(--ink); font-family:var(--mono); font-size:11.5px; }
+  .ctrl input[type="range"] { width:100%; accent-color:var(--accent); }
+  .ctrl select { background:var(--card); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:5px 6px; font-size:12px; }
+  .ctrl label.chk { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; }
+  #hud { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px; }
+  #hudTitle { font-weight:600; font-size:12.5px; color:var(--accent); margin-bottom:5px; }
+  #hudEq { font-size:12.5px; margin-bottom:7px; overflow-x:auto; }
+  #hudRows { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font-size:11.5px; }
+  #hudRows .k { color:var(--muted); }
+  #hudRows .v { font-family:var(--mono); text-align:right; color:var(--ink); }
+  #sideNote { font-size:12px; line-height:1.5; color:#c9d6e8; }
+  #fileJumpWrap { display:none; flex-direction:column; gap:4px; border-top:1px solid var(--border); padding-top:8px; }
+  #fileJumpWrap .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+  .file-jump { background:var(--card); border:1px solid var(--border); color:var(--ink); border-radius:6px; padding:6px 8px; text-align:left; font-family:var(--mono); font-size:11px; cursor:pointer; word-break:break-all; }
+  .file-jump:hover { border-color:var(--accent); background:var(--hover); }
+  #stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  #visualWrap { position:relative; width:100%; height:100%; display:flex; flex-direction:column; }
+  #threeHost { position:relative; flex:1 1 auto; min-width:0; min-height:260px; overflow:hidden; }
+  #threeHost canvas { display:block; width:100%; height:100%; touch-action:none; }
+  #chart { position:absolute; right:12px; bottom:12px; width:320px; height:200px; background:rgba(14,23,38,0.94); border:1px solid var(--border2); border-radius:8px; pointer-events:none; }
+  #chartLabel { position:absolute; right:16px; bottom:216px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.7); padding:1px 6px; border-radius:4px; pointer-events:none; }
+  @media (max-width:600px) { #chart, #chartLabel { display:none; } }
+  #stageHint { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); background:rgba(11,18,32,0.65); padding:2px 7px; border-radius:4px; pointer-events:none; }
+  #proseTray { flex:0 0 auto; max-height:46%; overflow-y:auto; background:#0d1626; border-top:1px solid var(--border2); padding:14px 24px 20px; }
+  #proseTray.collapsed { max-height:36px; overflow:hidden; padding:6px 16px; }
+  .tray-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; }
+  .tray-head strong { font-size:12.5px; color:var(--accent); }
+  .prose { width:100%; max-width:none; font-size:14.5px; line-height:1.66; color:#d7e2f1; }
+  .prose p { margin:0 0 11px; }
+  .prose p:last-child { margin-bottom:0; }
+  .prose code, .sr-card code, .fq-item code { font-family:var(--mono); font-size:0.87em; background:#16233a; color:#bae6fd; padding:1px 5px; border-radius:4px; }
+  .tradeoff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; width:100%; max-width:none; }
+  .to-card { background:var(--card); border:1px solid var(--border2); border-radius:8px; padding:10px 12px; font-size:13px; line-height:1.5; }
+  .to-card h4 { margin:0 0 4px; color:var(--warn); font-size:13px; }
+  #literatePane, #finalQuizPane { display:none; width:100%; height:100%; overflow-y:auto; padding:26px 34px 80px; background:var(--bg); }
+  .lit-inner { width:100%; max-width:none; margin:0; }
+  .lit-intro { margin-bottom:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+  .lit-intro h2 { margin:0 0 6px; font-size:22px; }
+  .file-section { margin:30px 0 42px; }
+  .file-briefing { background:var(--panel); border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:10px; padding:16px 20px; margin-bottom:18px; }
+  .file-briefing .file-path { font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:700; margin-bottom:8px; word-break:break-all; }
+  .file-briefing .brief-tag { display:inline-block; font-size:10.5px; text-transform:uppercase; color:var(--muted); background:var(--card); border:1px solid var(--border); padding:2px 6px; border-radius:4px; margin-bottom:8px; }
+  .hunk-block { margin:22px 0 28px; }
+  .why-now { font-size:11.5px; font-family:var(--mono); color:var(--ok); margin:0 0 6px; }
+  .code-frame { margin:12px 0 14px; border:1px solid var(--border2); border-radius:9px; overflow:hidden; background:#080d17; }
+  .code-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:7px 12px; background:var(--card); border-bottom:1px solid var(--border); font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+  .toggle-grp { display:flex; gap:4px; }
+  .toggle-grp button { background:var(--bg); color:var(--muted); border:1px solid var(--border2); border-radius:5px; padding:3px 8px; font-size:11px; cursor:pointer; font-family:var(--mono); }
+  .toggle-grp button.on { background:var(--active); border-color:var(--accent); color:#fff; }
+  .code-lines { overflow-x:auto; padding:6px 0; font-family:var(--mono); font-size:12.2px; line-height:1.5; }
+  .c-ln { white-space:pre; padding:0 14px; }
+  .c-ln.d-add { background:rgba(61,220,132,0.13); color:#bbf7d0; }
+  .c-ln.d-del { background:rgba(255,107,107,0.13); color:#fecaca; }
+  .c-ln.d-hdr { background:rgba(127,209,255,0.11); color:#bae6fd; font-weight:600; }
+  .c-ln.d-ctx { color:#cbd5e1; }
+  .sr-card { background:#101b2e; border:1px solid var(--border2); border-radius:9px; padding:13px 15px; margin:14px 0; width:100%; max-width:none; }
+  .sr-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:7px; font-size:11px; }
+  .sr-badge { font-family:var(--mono); padding:2px 7px; border-radius:999px; background:var(--card); border:1px solid var(--border2); color:var(--accent); }
+  .sr-badge.spiral { color:#fde68a; border-color:rgba(251,191,36,0.45); }
+  .sr-q { font-size:13.5px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .sr-opts, .fq-opts { display:flex; flex-direction:column; gap:5px; }
+  .sr-opts button, .fq-opts button { background:var(--hover); color:var(--ink); border:1px solid var(--border2); border-radius:6px; padding:7px 10px; text-align:left; font-size:12.8px; cursor:pointer; }
+  .sr-opts button:hover:not(:disabled), .fq-opts button:hover:not(:disabled) { border-color:var(--accent); }
+  .sr-opts button.correct, .fq-opts button.correct { border-color:var(--ok); background:rgba(61,220,132,0.16); }
+  .sr-opts button.wrong, .fq-opts button.wrong { border-color:var(--bad); background:rgba(255,107,107,0.16); }
+  .sr-feedback { margin-top:9px; padding-top:8px; border-top:1px dashed var(--border2); font-size:12.6px; color:#cbd5e1; line-height:1.5; }
+  .ref-tag { display:inline-block; margin-top:4px; font-family:var(--mono); font-size:11px; color:var(--accent); }
+  .rate-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; align-items:center; }
+  .rate-row span { font-size:11.5px; color:var(--muted); margin-right:4px; }
+  .rate-btn { border-radius:5px; padding:4px 9px; font-size:11.5px; cursor:pointer; background:var(--card); color:var(--ink); border:1px solid var(--border2); }
+  .rate-btn.r-again { border-color:var(--bad); color:#fecaca; }
+  .rate-btn.r-hard { border-color:var(--warn); color:#fde68a; }
+  .rate-btn.r-good { border-color:var(--accent); color:#bae6fd; }
+  .rate-btn.r-easy { border-color:var(--ok); color:#bbf7d0; }
+  .requeue-box { margin-top:28px; padding:16px 18px; background:#161f33; border:1px dashed var(--warn); border-radius:10px; }
+  .requeue-box h3 { margin:0 0 6px; font-size:15px; color:#fde68a; }
+  .fq-inner { width:100%; max-width:none; margin:0; }
+  .fq-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+  .fq-head h2 { margin:0; font-size:22px; }
+  .score-pill { font-family:var(--mono); font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); border:1px solid var(--accent); color:var(--accent); }
+  .fq-item { background:var(--panel); border:1px solid var(--border2); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .fq-q { font-size:14.5px; font-weight:600; margin-bottom:10px; line-height:1.5; }
+  #srModal { display:none; position:fixed; inset:0; z-index:60; background:rgba(5,9,17,0.82); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px; }
+  #srModal.open { display:flex; }
+  .sr-modal-box { background:var(--panel); border:1px solid var(--border2); border-radius:12px; max-width:720px; width:100%; max-height:86vh; overflow-y:auto; padding:18px 20px; }
+  #sidebar.is-collapsed { display:none !important; }
+  body.sidebar-collapsed #app { grid-template-columns:1fr !important; }
+  #threeHost.is-collapsed { display:none !important; }
+  body.three-collapsed #proseTray { flex:1 1 auto !important; max-height:none !important; height:100% !important; border-top:none !important; }
+  #threeToggleBtn {
+    position:fixed;
+    top:10px;
+    right:12px;
+    z-index:9999;
+  }
+  #hudShowBtn {
+    display:none;
+    position:fixed;
+    top:10px;
+    left:10px;
+    z-index:9999;
+  }
+  body.sidebar-collapsed #hudShowBtn { display:inline-block; }
+  .side-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .side-head h1 { margin:0; flex:1 1 auto; min-width:0; }
+  #hudHideBtn { flex:0 0 auto; white-space:nowrap; }
+
+.quiz-answered-saved {
+  outline: 2px solid #4ade80;
+  outline-offset: 1px;
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- right after <div id="app"> (outside #sidebar) -->
+  <button id="hudShowBtn" type="button" class="pill-btn" title="Show side panel">Show &gt;&gt;&gt;</button>
+  <button id="threeToggleBtn" type="button" class="pill-btn" title="Toggle 3D view" aria-pressed="false">Show 3D</button>
+  <aside id="sidebar">
+    <div>
+      <div class="side-head">
+      <h1>Gate 03: EpochStore Gating &amp; Lease Claim Propagation</h1>
+      <button id="hudHideBtn" type="button" class="pill-btn" title="Hide side panel">Hide &lt;&lt;&lt;</button>
+    </div>
+      <div class="sub">Enforcing DEVICE_RETIRED and STALE_EPOCH while keeping legacy seller.pdf tokens valid</div>
+    </div>
+    <div class="side-links">
+      <a class="pill-btn" id="backTutorialsBtn" href="tutorials.html">&larr; Tutorials</a>
+      <button type="button" class="pill-btn" id="srOpenBtn">Review Due: 0</button>
+      <button type="button" class="pill-btn" id="srResetBtn">Reset SR</button>
+      <!-- inside #sidebar button row -->
+    </div>
+    <ul id="moduleList"></ul>
+    <div id="controls"></div>
+    <div id="hud">
+      <div id="hudTitle"></div>
+      <div id="hudEq"></div>
+      <div id="hudRows"></div>
+    </div>
+    <div id="sideNote"></div>
+    <div id="fileJumpWrap">
+      <div class="lbl">Reading Order</div>
+      <div id="fileJumpList" style="display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="visualWrap">
+      <div id="threeHost">
+        <canvas id="chart" width="320" height="200"></canvas>
+        <div id="chartLabel">2D analytical plot</div>
+        <div id="stageHint">Drag: rotate | Wheel: zoom | Right-drag: pan</div>
+      </div>
+      <div id="proseTray">
+        <div class="tray-head">
+          <strong id="trayTitle">Narrative</strong>
+        </div>
+        <div id="trayBody"></div>
+      </div>
+    </div>
+    <div id="literatePane"><div class="lit-inner" id="litInner"></div></div>
+    <div id="finalQuizPane"><div class="fq-inner" id="fqInner"></div></div>
+  </main>
+</div>
+<div id="srModal" role="dialog" aria-modal="true">
+  <div class="sr-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:15px;">Spaced Repetition Review Queue</strong>
+      <button type="button" class="pill-btn" id="srCloseBtn">Close</button>
+    </div>
+    <div id="srModalBody"></div>
+  </div>
+</div>
+<script id="tutorial-data" type="application/json">{"commitSha": "ae1d76a", "overview": {"backgroundProse": "This diff introduces device identity and key-epoch awareness into the tile-gate lease lifecycle. Previously, JWT lease tokens carried only subject (user), document, and session claims. The change threads two new claims—device_id and key_epoch—through three code paths: (1) _issue_token now accepts optional device_id and key_epoch parameters and embeds them in the JWT payload; (2) the /api/vault/lease route reads the current key_epoch from the EpochStore (backed by SQLite) and stamps it into the minted token; (3) the /api/vault/lease/renew route preserves device_id and key_epoch from the incoming token into the renewed token. Additionally, _lease_identity_ok gains a new check block that consults the EpochStore to reject tokens whose device_id appears in the retired_devices set (403 DEVICE_RETIRED) or whose key_epoch is stale relative to the current epoch (403 STALE_EPOCH). Two new tests in test_tile_gate.py exercise these paths end-to-end: one verifies that a tile request with a retired device or stale epoch is rejected, and the other verifies that lease issuance embeds and renewal preserves the device_id and key_epoch claims.", "intuitionProse": "The core idea is that a lease token is not just a bearer credential—it is bound to a specific device and a specific key-epoch. When a document's ownership rotates (key_epoch advances), old tokens become stale and old devices become retired. The diff makes the gate enforce this binding at two points: at tile-read time (via _lease_identity_ok) and at lease-mint time (via the lease route reading the current epoch from the store). The renewal path is deliberately a passthrough—it copies device_id and key_epoch from the old token rather than re-reading the store, which means a renewed token inherits the epoch it was originally issued with. This is intentional: renewal extends the time window but does not upgrade the epoch, so a client must obtain a fresh lease (not merely renew) to pick up a new epoch.", "alternatives": [{"name": "Re-read epoch from store during renew", "whyNot": "The renew path copies key_epoch from the incoming token payload rather than querying the EpochStore. If it re-read the store, a renew call would silently upgrade the epoch, which would break the test assertion that renewed_claims['key_epoch'] == expected_epoch (the original value). The design intent is that epoch advancement requires an explicit rotation call, not a routine renewal."}, {"name": "Enforce retired-device check at lease issuance time", "whyNot": "The lease route does not check whether the requested device_id is in retired_devices—it only reads key_epoch. The retired-device check lives exclusively in _lease_identity_ok (tile-read time). This means a lease can be issued for a retired device, but the first tile read will fail. The test does not exercise this gap, but it is a design choice: issuance is permissive, enforcement is at access time."}, {"name": "Use a separate endpoint for epoch-aware lease issuance", "whyNot": "The diff extends the existing /api/vault/lease route rather than creating a new one. This keeps the API surface small but means the route now has a conditional dependency on CC_EPOCH_STORE_PATH. If the env var is unset or the store is unreachable, the route falls back to key_epoch=None, which means the token simply lacks the claim."}], "edgeCases": {"renew_does_not_upgrade_epoch": {"title": "Renewal preserves stale epoch from original token", "short": "A renewed token carries the same key_epoch as the original, even if the store has advanced.", "invariant": "renewed_claims['key_epoch'] == original_claims['key_epoch']", "prose": "The renew route copies key_epoch from the incoming JWT payload rather than re-reading the EpochStore. If the document's epoch has advanced between issuance and renewal, the renewed token will still carry the old epoch. A subsequent tile read will then fail with STALE_EPOCH. The client must obtain a fresh lease (not renew) to pick up the new epoch. The test asserts this passthrough behavior explicitly."}, "lease_issued_for_retired_device": {"title": "Lease route does not reject retired device_id at issuance", "short": "A lease can be successfully issued for a device that is already in retired_devices.", "invariant": "The retired-device check lives only in _lease_identity_ok, not in the lease route.", "prose": "The lease route reads key_epoch from the store but never checks whether the requested device_id is in state.retired_devices. A client can obtain a valid-looking lease token for a retired device. The 403 DEVICE_RETIRED rejection only fires when the token is presented for a tile read. This means the client gets a 200 on lease issuance but a 403 on the first tile request, which may be surprising."}, "epoch_store_unreachable_returns_503": {"title": "Exception in epoch store check yields 503", "short": "If the SQLite database is corrupt or the path is wrong, _lease_identity_ok returns 503.", "invariant": "Any exception during EpochStore.load triggers a 503 JSON response.", "prose": "The try/except block in _lease_identity_ok catches all exceptions from the EpochStore load and returns a 503 with 'epoch store check failed'. This is a blanket catch that could mask bugs (e.g., a schema mismatch or a corrupted JSON column). The test does not exercise this failure path, so the error message is not asserted."}, "missing_device_id_in_token_skips_retired_check": {"title": "Token without device_id claim bypasses retired-device check", "short": "If the JWT payload lacks device_id, the retired-device check is silently skipped.", "invariant": "device_id = payload.get('device_id') or payload.get('did'); if device_id is falsy, no retired check runs.", "prose": "The condition 'if device_id and device_id in state.retired_devices' means a token with no device_id claim will never be rejected for DEVICE_RETIRED, even if the document has retired devices. This is a permissive fallback for tokens issued before the device_id feature was added, but it also means a client can omit device_id to bypass the check entirely."}, "stale_epoch_uses_strict_less_than": {"title": "Epoch equality is not stale—only strictly less than triggers rejection", "short": "A token with key_epoch equal to the store's current epoch passes the stale check.", "invariant": "int(token_epoch) < state.key_epoch triggers STALE_EPOCH; equality does not.", "prose": "The comparison is strict less-than, so a token issued at the current epoch is accepted. The test verifies this by using key_epoch=2 in the store and key_epoch=1 in the stale token (1 < 2 → rejected). If the comparison were <=, a token at the current epoch would be incorrectly rejected. The test does not assert the boundary case where token_epoch == state.key_epoch passes, but the code logic is correct."}}, "srQuizzes": [{"id": "ov-gate03-epoch-store-and-lease-claims-q1", "q": "In the renew route, where does the renewed token's key_epoch come from?", "options": ["It is re-read from the EpochStore at renewal time.", "It is copied from the incoming (original) JWT payload.", "It is always set to 1 as a default.", "It is incremented by 1 from the original token's key_epoch."], "answer": 1, "explain": "The renew route passes payload.get('key_epoch') to _issue_token, copying the value from the decoded incoming token rather than querying the EpochStore. This means renewal preserves the original epoch and does not upgrade it.", "ref": "tile_gate.py renew route: _issue_token(..., key_epoch=payload.get('key_epoch'))"}, {"id": "ov-gate03-epoch-store-and-lease-claims-q2", "q": "Which check in _lease_identity_ok produces a 403 STALE_EPOCH?", "options": ["token_epoch > state.key_epoch", "token_epoch == state.key_epoch", "token_epoch < state.key_epoch", "token_epoch is None"], "answer": 2, "explain": "The condition is 'int(token_epoch) < state.key_epoch', meaning the token's epoch must be strictly less than the store's current epoch to be rejected as stale. Equality is accepted.", "ref": "tile_gate.py _lease_identity_ok: if token_epoch is not None and int(token_epoch) < state.key_epoch"}]}, "edgeSrQuizzes": [{"id": "edge-gate03-epoch-store-and-lease-claims-q1", "q": "A client obtains a lease with device_id='dev-1', then the document's epoch is rotated and dev-1 is retired. The client calls /api/vault/lease/renew. What happens?", "options": ["Renew returns 403 DEVICE_RETIRED because the device is now retired.", "Renew returns 200 with a new token that has device_id='dev-1' and the original key_epoch, but a subsequent tile read will fail with 403.", "Renew returns 200 with a new token that has an updated key_epoch from the store.", "Renew returns 403 STALE_EPOCH because the epoch has advanced."], "answer": 1, "explain": "The renew route does not consult the EpochStore—it only copies claims from the incoming token. So it succeeds with 200, preserving device_id and key_epoch from the original token. The retired-device and stale-epoch checks only fire in _lease_identity_ok during a tile read, not during renewal.", "ref": "tile_gate.py renew route and _lease_identity_ok"}], "files": [{"file": "epoch_store.py", "hunks": [{"hunkHeader": "@@ -0,0 +1,113 @@ (part 1/2)", "diff": "@@ -0,0 +1,113 @@\n+import json\n+import sqlite3\n+from pathlib import Path\n+from key_epoch_draft import (\n+    EpochPolicyState,\n+    LeaseToken,\n+    quarantine_document,\n+    rotate_key_epoch,\n+    validate_lease,\n+)\n+\n+DEFAULT_EPOCH_DB = Path(\"/tmp/gate01_sandbox/key_epochs.sqlite3\")\n+\n+\n+class EpochStore:\n+    def __init__(self, db_path: Path | str = DEFAULT_EPOCH_DB):\n+        self.db_path = Path(db_path)\n+        self.db_path.parent.mkdir(parents=True, exist_ok=True)\n+        with sqlite3.connect(str(self.db_path)) as con:\n+            con.execute(\n+                \"\"\"\n+                CREATE TABLE IF NOT EXISTS epoch_state (\n+                    doc_id TEXT PRIMARY KEY,\n+                    key_epoch INTEGER NOT NULL,\n+                    active_owner_pubkey TEXT NOT NULL,\n+                    recovery_pubkey TEXT,\n+                    quarantined INTEGER NOT NULL DEFAULT 0,\n+                    retired_devices_json TEXT NOT NULL DEFAULT '[]'\n+                )\n+                \"\"\"\n+            )\n+            con.commit()\n+\n+    def save(self, state: EpochPolicyState) -> None:\n+        with sqlite3.connect(str(self.db_path)) as con:\n+            con.execute(\n+                \"\"\"\n+                INSERT INTO epoch_state (\n+                    doc_id, key_epoch, active_owner_pubkey, recovery_pubkey,\n+                    quarantined, retired_devices_json\n+                )\n+                VALUES (?, ?, ?, ?, ?, ?)\n+                ON CONFLICT(doc_id) DO UPDATE SET\n+                    key_epoch=excluded.key_epoch,\n+                    active_owner_pubkey=excluded.active_owner_pubkey,\n+                    recovery_pubkey=excluded.recovery_pubkey,\n+                    quarantined=excluded.quarantined,\n+                    retired_devices_json=excluded.retired_devices_json\n+                \"\"\",\n+                (\n+                    state.doc_id,\n+                    state.key_epoch,\n+                    state.active_owner_pubkey,\n+                    state.recovery_pubkey,\n+                    1 if state.quarantined else 0,\n+                    json.dumps(sorted(state.retired_devices)),\n+                ),\n+            )\n+            con.commit()\n+\n+    def load(self, doc_id: str) -> EpochPolicyState | None:\n+        with sqlite3.connect(str(self.db_path)) as con:\n+            row = con.execute(\n+                \"\"\"\n+                SELECT doc_id, key_epoch, active_owner_pubkey, recovery_pubkey,\n+                       quarantined, retired_devices_json\n+                FROM epoch_state WHERE doc_id = ?\n+                \"\"\",\n+                (doc_id,),\n+            ).fetchone()\n+        if not row:\n+            return None\n+        return EpochPolicyState(\n+            doc_id=row[0],\n+            key_epoch=int(row[1]),\n+            active_owner_pubkey=row[2],\n+            recovery_pubkey=row[3],\n+            quarantined=bool(row[4]),\n+            retired_devices=set(json.loads(row[5] or \"[]\")),\n+        )\n+\n+", "clean": "import json\nimport sqlite3\nfrom pathlib import Path\nfrom key_epoch_draft import (\n    EpochPolicyState,\n    LeaseToken,\n    quarantine_document,\n    rotate_key_epoch,\n    validate_lease,\n)\n\nDEFAULT_EPOCH_DB = Path(\"/tmp/gate01_sandbox/key_epochs.sqlite3\")\n\n\nclass EpochStore:\n    def __init__(self, db_path: Path | str = DEFAULT_EPOCH_DB):\n        self.db_path = Path(db_path)\n        self.db_path.parent.mkdir(parents=True, exist_ok=True)\n        with sqlite3.connect(str(self.db_path)) as con:\n            con.execute(\n                \"\"\"\n                CREATE TABLE IF NOT EXISTS epoch_state (\n                    doc_id TEXT PRIMARY KEY,\n                    key_epoch INTEGER NOT NULL,\n                    active_owner_pubkey TEXT NOT NULL,\n                    recovery_pubkey TEXT,\n                    quarantined INTEGER NOT NULL DEFAULT 0,\n                    retired_devices_json TEXT NOT NULL DEFAULT '[]'\n                )\n                \"\"\"\n            )\n            con.commit()\n\n    def save(self, state: EpochPolicyState) -> None:\n        with sqlite3.connect(str(self.db_path)) as con:\n            con.execute(\n                \"\"\"\n                INSERT INTO epoch_state (\n                    doc_id, key_epoch, active_owner_pubkey, recovery_pubkey,\n                    quarantined, retired_devices_json\n                )\n                VALUES (?, ?, ?, ?, ?, ?)\n                ON CONFLICT(doc_id) DO UPDATE SET\n                    key_epoch=excluded.key_epoch,\n                    active_owner_pubkey=excluded.active_owner_pubkey,\n                    recovery_pubkey=excluded.recovery_pubkey,\n                    quarantined=excluded.quarantined,\n                    retired_devices_json=excluded.retired_devices_json\n                \"\"\",\n                (\n                    state.doc_id,\n                    state.key_epoch,\n                    state.active_owner_pubkey,\n                    state.recovery_pubkey,\n                    1 if state.quarantined else 0,\n                    json.dumps(sorted(state.retired_devices)),\n                ),\n            )\n            con.commit()\n\n    def load(self, doc_id: str) -> EpochPolicyState | None:\n        with sqlite3.connect(str(self.db_path)) as con:\n            row = con.execute(\n                \"\"\"\n                SELECT doc_id, key_epoch, active_owner_pubkey, recovery_pubkey,\n                       quarantined, retired_devices_json\n                FROM epoch_state WHERE doc_id = ?\n                \"\"\",\n                (doc_id,),\n            ).fetchone()\n        if not row:\n            return None\n        return EpochPolicyState(\n            doc_id=row[0],\n            key_epoch=int(row[1]),\n            active_owner_pubkey=row[2],\n            recovery_pubkey=row[3],\n            quarantined=bool(row[4]),\n            retired_devices=set(json.loads(row[5] or \"[]\")),\n        )\n\n", "file": "epoch_store.py", "id": "hunk-1", "note": {"whyNow": "The persistence layer must exist before any epoch state can survive across sessions. This hunk lays the foundation by defining the SQLite schema and the save/load methods that the rest of the system depends on.", "beforeProse": "Before this hunk there is no durable storage for epoch state. All `EpochPolicyState` objects live only in memory, meaning any process restart loses key epochs, quarantine flags, and device retirement records.", "afterProse": "After this hunk, `EpochStore` provides a complete SQLite-backed persistence layer. The constructor creates the `epoch_state` table with columns for document ID, key epoch, owner/recovery public keys, quarantine flag, and a JSON-serialized list of retired device IDs. The `save` method performs an upsert, and `load` reconstructs an `EpochPolicyState` from the stored row."}}, {"hunkHeader": "@@ -0,0 +1,113 @@ (part 2/2)", "diff": "+def authorize_sandbox_lease(store: EpochStore, lease: LeaseToken) -> tuple[int, str]:\n+    state = store.load(lease.doc_id)\n+    if state is None:\n+        return 404, \"MISSING_EPOCH_STATE\"\n+    ok, reason = validate_lease(state, lease)\n+    return (200, \"OK\") if ok else (403, reason)\n+\n+\n+if __name__ == \"__main__\":\n+    import tempfile\n+\n+    with tempfile.TemporaryDirectory() as tmp:\n+        store = EpochStore(Path(tmp) / \"epochs.sqlite3\")\n+        store.save(EpochPolicyState(\"seller.pdf\", key_epoch=1, active_owner_pubkey=\"owner_v1\"))\n+        assert authorize_sandbox_lease(\n+            store, LeaseToken(\"seller.pdf\", \"owner_v1\", \"dev_1\", 1)\n+        ) == (200, \"OK\")\n+\n+        s1 = quarantine_document(store.load(\"seller.pdf\"))\n+        s2 = rotate_key_epoch(\n+            s1, 2, \"owner_v2\", retire_device_id=\"dev_1\", allow_quarantined_recovery=True\n+        )\n+        store.save(s2)\n+\n+        assert authorize_sandbox_lease(\n+            store, LeaseToken(\"seller.pdf\", \"owner_v1\", \"dev_1\", 1)\n+        ) == (403, \"DEVICE_RETIRED\")\n+        assert authorize_sandbox_lease(\n+            store, LeaseToken(\"seller.pdf\", \"owner_v2\", \"dev_2\", 2)\n+        ) == (200, \"OK\")\n+        print(\"GATE03_EPOCH_STORE_PASS\")", "clean": "def authorize_sandbox_lease(store: EpochStore, lease: LeaseToken) -> tuple[int, str]:\n    state = store.load(lease.doc_id)\n    if state is None:\n        return 404, \"MISSING_EPOCH_STATE\"\n    ok, reason = validate_lease(state, lease)\n    return (200, \"OK\") if ok else (403, reason)\n\n\nif __name__ == \"__main__\":\n    import tempfile\n\n    with tempfile.TemporaryDirectory() as tmp:\n        store = EpochStore(Path(tmp) / \"epochs.sqlite3\")\n        store.save(EpochPolicyState(\"seller.pdf\", key_epoch=1, active_owner_pubkey=\"owner_v1\"))\n        assert authorize_sandbox_lease(\n            store, LeaseToken(\"seller.pdf\", \"owner_v1\", \"dev_1\", 1)\n        ) == (200, \"OK\")\n\n        s1 = quarantine_document(store.load(\"seller.pdf\"))\n        s2 = rotate_key_epoch(\n            s1, 2, \"owner_v2\", retire_device_id=\"dev_1\", allow_quarantined_recovery=True\n        )\n        store.save(s2)\n\n        assert authorize_sandbox_lease(\n            store, LeaseToken(\"seller.pdf\", \"owner_v1\", \"dev_1\", 1)\n        ) == (403, \"DEVICE_RETIRED\")\n        assert authorize_sandbox_lease(\n            store, LeaseToken(\"seller.pdf\", \"owner_v2\", \"dev_2\", 2)\n        ) == (200, \"OK\")\n        print(\"GATE03_EPOCH_STORE_PASS\")", "file": "epoch_store.py", "id": "hunk-2", "note": {"whyNow": "With persistence in place, the module needs an authorization entry point and an integration test to prove the store and domain logic work together correctly.", "beforeProse": "Before this hunk, there is no function that combines `EpochStore.load` with `validate_lease` to produce an HTTP-style authorization result. The domain logic in `key_epoch_draft` can validate leases in memory, but nothing wires it to the store.", "afterProse": "After this hunk, `authorize_sandbox_lease` provides the bridge: it loads persisted state and delegates to `validate_lease`. The `__main__` block runs a full integration scenario — save, authorize, quarantine, rotate, re-authorize — and asserts the expected status codes, printing `GATE03_EPOCH_STORE_PASS` on success."}}], "briefing": "This diff introduces `epoch_store.py`, a new module that provides a SQLite-backed persistence layer for cryptographic epoch state management. The `EpochStore` class handles creating the database schema, saving `EpochPolicyState` objects, and loading them back. It bridges the in-memory domain logic (defined in `key_epoch_draft`) with durable storage, ensuring that key epochs, owner public keys, quarantine flags, and retired device lists survive across process boundaries.\n\nThe second hunk adds the `authorize_sandbox_lease` function, which acts as the gatekeeping layer: it loads the persisted epoch state for a document and delegates to `validate_lease` to determine whether a given `LeaseToken` is acceptable. The `__main__` block serves as an integration smoke test that exercises the full lifecycle — initial save, lease authorization, quarantine, key rotation with device retirement, and re-authorization — proving that the store correctly round-trips state and that the domain logic produces the expected HTTP-style status codes.\n\nTogether these two hunks form a self-contained persistence-and-authorization module. The design follows a clean separation: `EpochStore` knows nothing about lease semantics, and `key_epoch_draft` knows nothing about SQLite. The `authorize_sandbox_lease` function is the thin glue that connects them, and the test harness validates the contract end-to-end.", "srQuizzes": [{"id": "gate03-epoch-store-and-lease-claims-02_f1_b1-q1", "afterStepId": "hunk-1", "spiralFrom": "", "q": "Why does EpochStore.save use ON CONFLICT(doc_id) DO UPDATE SET rather than a simple INSERT?", "options": ["Because SQLite doesn't support INSERT", "Because the method needs to handle both creating new state and updating existing state for the same document", "Because the table uses a composite primary key", "Because EpochPolicyState is immutable and requires a new row each time"], "answer": 1, "explain": "The upsert pattern (INSERT ... ON CONFLICT DO UPDATE) allows save to work idempotently: if a row for the given doc_id already exists, it updates it; otherwise it inserts a new row. This is essential because epoch state can be saved multiple times as the document progresses through quarantine and key rotation.", "ref": "hunk-1"}, {"id": "gate03-epoch-store-and-lease-claims-02_f1_b1-q2", "afterStepId": "hunk-2", "spiralFrom": "", "q": "In the __main__ test, why does the lease with epoch 1 and dev_1 return 403 DEVICE_RETIRED after the rotate_key_epoch call?", "options": ["Because the document was quarantined and no recovery was allowed", "Because dev_1 was explicitly retired during the key rotation and the epoch advanced to 2", "Because the store was reloaded from a different database file", "Because validate_lease always rejects epoch 1 after any rotation"], "answer": 1, "explain": "The rotate_key_epoch call passes retire_device_id='dev_1', which adds dev_1 to the retired_devices set. When validate_lease later checks the lease for dev_1, it finds the device in the retired list and returns the DEVICE_RETIRED reason, regardless of the epoch number.", "ref": "hunk-2"}]}, {"file": "key_epoch_draft.py", "hunks": [{"hunkHeader": "@@ -0,0 +1,98 @@", "diff": "@@ -0,0 +1,98 @@\n+from dataclasses import dataclass, field\n+\n+\n+@dataclass\n+class EpochPolicyState:\n+    doc_id: str\n+    key_epoch: int = 1\n+    active_owner_pubkey: str = \"\"\n+    recovery_pubkey: str | None = None\n+    quarantined: bool = False\n+    retired_devices: set[str] = field(default_factory=set)\n+\n+\n+@dataclass(frozen=True)\n+class LeaseToken:\n+    doc_id: str\n+    holder_pubkey: str\n+    device_id: str\n+    issued_epoch: int\n+\n+\n+def rotate_key_epoch(\n+    state: EpochPolicyState,\n+    new_epoch: int,\n+    new_owner_pubkey: str,\n+    retire_device_id: str | None = None,\n+    *,\n+    allow_quarantined_recovery: bool = False,\n+) -> EpochPolicyState:\n+    if state.quarantined and not allow_quarantined_recovery:\n+        raise PermissionError(\"document is quarantined; recovery authority approval required\")\n+    if new_epoch <= state.key_epoch:\n+        raise ValueError(f\"key_epoch must advance monotonically ({new_epoch} <= {state.key_epoch})\")\n+    if not new_owner_pubkey:\n+        raise ValueError(\"new_owner_pubkey is required\")\n+\n+    retired = set(state.retired_devices)\n+    if retire_device_id:\n+        retired.add(retire_device_id)\n+\n+    return EpochPolicyState(\n+        doc_id=state.doc_id,\n+        key_epoch=new_epoch,\n+        active_owner_pubkey=new_owner_pubkey,\n+        recovery_pubkey=state.recovery_pubkey,\n+        quarantined=False if allow_quarantined_recovery else state.quarantined,\n+        retired_devices=retired,\n+    )\n+\n+\n+def quarantine_document(state: EpochPolicyState) -> EpochPolicyState:\n+    return EpochPolicyState(\n+        doc_id=state.doc_id,\n+        key_epoch=state.key_epoch,\n+        active_owner_pubkey=state.active_owner_pubkey,\n+        recovery_pubkey=state.recovery_pubkey,\n+        quarantined=True,\n+        retired_devices=set(state.retired_devices),\n+    )\n+\n+\n+def validate_lease(state: EpochPolicyState, lease: LeaseToken) -> tuple[bool, str]:\n+    if lease.doc_id != state.doc_id:\n+        return False, \"DOC_MISMATCH\"\n+    if state.quarantined:\n+        return False, \"QUARANTINED\"\n+    if lease.device_id in state.retired_devices:\n+        return False, \"DEVICE_RETIRED\"\n+    if lease.holder_pubkey != state.active_owner_pubkey:\n+        return False, \"OWNER_MISMATCH\"\n+    if lease.issued_epoch != state.key_epoch:\n+        return False, \"STALE_EPOCH\"\n+    return True, \"OK\"\n+\n+\n+if __name__ == \"__main__\":\n+    s = EpochPolicyState(doc_id=\"seller.pdf\", key_epoch=1, active_owner_pubkey=\"owner_v1\")\n+    lease_v1 = LeaseToken(\"seller.pdf\", \"owner_v1\", \"dev_1\", issued_epoch=1)\n+    assert validate_lease(s, lease_v1) == (True, \"OK\")\n+\n+    # Quarantine blocks reads even before epoch rotation\n+    s = quarantine_document(s)\n+    assert validate_lease(s, lease_v1) == (False, \"QUARANTINED\")\n+\n+    # Stale/equal epoch rotation is rejected\n+    for bad_epoch in (0, 1):\n+        try:\n+            rotate_key_epoch(s, bad_epoch, \"owner_v2\", allow_quarantined_recovery=True)\n+            raise AssertionError(\"expected monotonic error\")\n+        except ValueError:\n+            pass\n+\n+    # Approved recovery advances epoch and retires old device\n+    s2 = rotate_key_epoch(s, 2, \"owner_v2\", retire_device_id=\"dev_1\", allow_quarantined_recovery=True)\n+    assert validate_lease(s2, lease_v1) == (False, \"DEVICE_RETIRED\")\n+    lease_v2 = LeaseToken(\"seller.pdf\", \"owner_v2\", \"dev_2\", issued_epoch=2)\n+    assert validate_lease(s2, lease_v2) == (True, \"OK\")\n+    print(\"GATE03_KEY_EPOCH_DRAFT_PASS\")", "clean": "from dataclasses import dataclass, field\n\n\n@dataclass\nclass EpochPolicyState:\n    doc_id: str\n    key_epoch: int = 1\n    active_owner_pubkey: str = \"\"\n    recovery_pubkey: str | None = None\n    quarantined: bool = False\n    retired_devices: set[str] = field(default_factory=set)\n\n\n@dataclass(frozen=True)\nclass LeaseToken:\n    doc_id: str\n    holder_pubkey: str\n    device_id: str\n    issued_epoch: int\n\n\ndef rotate_key_epoch(\n    state: EpochPolicyState,\n    new_epoch: int,\n    new_owner_pubkey: str,\n    retire_device_id: str | None = None,\n    *,\n    allow_quarantined_recovery: bool = False,\n) -> EpochPolicyState:\n    if state.quarantined and not allow_quarantined_recovery:\n        raise PermissionError(\"document is quarantined; recovery authority approval required\")\n    if new_epoch <= state.key_epoch:\n        raise ValueError(f\"key_epoch must advance monotonically ({new_epoch} <= {state.key_epoch})\")\n    if not new_owner_pubkey:\n        raise ValueError(\"new_owner_pubkey is required\")\n\n    retired = set(state.retired_devices)\n    if retire_device_id:\n        retired.add(retire_device_id)\n\n    return EpochPolicyState(\n        doc_id=state.doc_id,\n        key_epoch=new_epoch,\n        active_owner_pubkey=new_owner_pubkey,\n        recovery_pubkey=state.recovery_pubkey,\n        quarantined=False if allow_quarantined_recovery else state.quarantined,\n        retired_devices=retired,\n    )\n\n\ndef quarantine_document(state: EpochPolicyState) -> EpochPolicyState:\n    return EpochPolicyState(\n        doc_id=state.doc_id,\n        key_epoch=state.key_epoch,\n        active_owner_pubkey=state.active_owner_pubkey,\n        recovery_pubkey=state.recovery_pubkey,\n        quarantined=True,\n        retired_devices=set(state.retired_devices),\n    )\n\n\ndef validate_lease(state: EpochPolicyState, lease: LeaseToken) -> tuple[bool, str]:\n    if lease.doc_id != state.doc_id:\n        return False, \"DOC_MISMATCH\"\n    if state.quarantined:\n        return False, \"QUARANTINED\"\n    if lease.device_id in state.retired_devices:\n        return False, \"DEVICE_RETIRED\"\n    if lease.holder_pubkey != state.active_owner_pubkey:\n        return False, \"OWNER_MISMATCH\"\n    if lease.issued_epoch != state.key_epoch:\n        return False, \"STALE_EPOCH\"\n    return True, \"OK\"\n\n\nif __name__ == \"__main__\":\n    s = EpochPolicyState(doc_id=\"seller.pdf\", key_epoch=1, active_owner_pubkey=\"owner_v1\")\n    lease_v1 = LeaseToken(\"seller.pdf\", \"owner_v1\", \"dev_1\", issued_epoch=1)\n    assert validate_lease(s, lease_v1) == (True, \"OK\")\n\n    # Quarantine blocks reads even before epoch rotation\n    s = quarantine_document(s)\n    assert validate_lease(s, lease_v1) == (False, \"QUARANTINED\")\n\n    # Stale/equal epoch rotation is rejected\n    for bad_epoch in (0, 1):\n        try:\n            rotate_key_epoch(s, bad_epoch, \"owner_v2\", allow_quarantined_recovery=True)\n            raise AssertionError(\"expected monotonic error\")\n        except ValueError:\n            pass\n\n    # Approved recovery advances epoch and retires old device\n    s2 = rotate_key_epoch(s, 2, \"owner_v2\", retire_device_id=\"dev_1\", allow_quarantined_recovery=True)\n    assert validate_lease(s2, lease_v1) == (False, \"DEVICE_RETIRED\")\n    lease_v2 = LeaseToken(\"seller.pdf\", \"owner_v2\", \"dev_2\", issued_epoch=2)\n    assert validate_lease(s2, lease_v2) == (True, \"OK\")\n    print(\"GATE03_KEY_EPOCH_DRAFT_PASS\")", "file": "key_epoch_draft.py", "id": "hunk-3", "note": {"whyNow": "This is the initial creation of the entire module. All the key-epoch machinery — the state dataclass, the lease token, the rotation logic, the quarantine projection, and the lease validation — lands in a single commit because the pieces are tightly coupled and meaningless in isolation.", "beforeProse": "There is no prior state; this file does not yet exist. The module is being introduced from scratch as a standalone draft.", "afterProse": "The module now contains a complete key-epoch lifecycle: `EpochPolicyState` tracks document ownership and epoch, `LeaseToken` represents a credential bound to a specific epoch and device, `rotate_key_epoch` advances the state with invariant checks, `quarantine_document` freezes a document, and `validate_lease` checks a credential against the current state. The `__main__` block is stubbed out for future smoke-testing."}}], "briefing": "This hunk introduces the entire `key_epoch_draft.py` module — a self-contained key-epoch lifecycle management system built around immutable dataclasses. The design philosophy is clear: every state transition produces a new `EpochPolicyState` rather than mutating the existing one, which gives us referential transparency and makes the system trivially testable. The two dataclasses, `EpochPolicyState` and `LeaseToken`, form the core vocabulary: one tracks the authoritative key-epoch and ownership state for a document, the other represents a time-bounded credential issued under a specific epoch.\n\nThe `rotate_key_epoch` function is the primary state-transition driver. It enforces three invariants before producing a new state: the document must not be quarantined (unless explicitly recovering), the epoch must advance monotonically, and a new owner public key must be provided. The function also handles device retirement by copying the existing retired-devices set and optionally adding to it. The `quarantine_document` function is a simpler projection that flips the quarantined flag while preserving everything else.\n\nThe `validate_lease` function acts as a gatekeeper, checking a `LeaseToken` against the current `EpochPolicyState` through a cascade of five checks: document identity, quarantine status, device retirement, owner key match, and epoch currency. Each failure returns a distinct error code, making it straightforward to surface the precise reason a lease was rejected. The overall module is a textbook example of functional-state design with guard clauses and immutable transitions.", "srQuizzes": [{"id": "gate03-epoch-store-and-lease-claims-02_f2_b1-q1", "afterStepId": "hunk-3", "spiralFrom": "", "q": "In `rotate_key_epoch`, what happens if you call it with `new_epoch` equal to the current `state.key_epoch`?", "options": ["It silently succeeds and returns a new state with the same epoch.", "It raises a ValueError because the epoch must advance monotonically.", "It raises a PermissionError because quarantined documents block rotation.", "It returns the original state unchanged because nothing changed."], "answer": 1, "explain": "The guard `if new_epoch <= state.key_epoch` catches the case where the new epoch is not strictly greater than the current one. Since equality satisfies `<=`, passing the same epoch value triggers the ValueError with the message about monotonic advancement.", "ref": "hunk-3"}, {"id": "gate03-epoch-store-and-lease-claims-02_f2_b1-q2", "afterStepId": "hunk-3", "spiralFrom": "", "q": "Why does `rotate_key_epoch` copy `state.retired_devices` into a new set rather than mutating it in place?", "options": ["Because sets are not hashable and need conversion.", "Because the function returns a new EpochPolicyState and the design avoids mutating the input, preserving immutability.", "Because the copy is required by the dataclass decorator.", "Because Python does not allow adding to a set inside a function that returns a value."], "answer": 1, "explain": "The entire module follows an immutable-update pattern: every function produces a fresh `EpochPolicyState` rather than modifying the existing one. Copying the set ensures the original state's `retired_devices` is untouched, which is consistent with the frozen-update philosophy used throughout.", "ref": "hunk-3"}, {"id": "gate03-epoch-store-and-lease-claims-02_f2_b1-q3", "afterStepId": "hunk-3", "spiralFrom": "", "q": "In `validate_lease`, what is the order of checks, and why does the quarantine check come before the device-retirement check?", "options": ["The order is arbitrary; any order would produce the same result.", "Quarantine is checked first because it is a document-level freeze that makes all other checks moot — even a valid device and epoch should fail if the document is quarantined.", "Device retirement is checked first because it is more specific than quarantine.", "The order doesn't matter because all checks are independent boolean expressions."], "answer": 1, "explain": "Quarantine is a document-level state that supersedes individual lease validity. Checking it early means the function short-circuits with `QUARANTINED` before evaluating device or epoch concerns, which is the correct semantic priority: a quarantined document rejects all leases regardless of their individual validity.", "ref": "hunk-3"}]}, {"file": "tile_gate.py", "hunks": [{"hunkHeader": "@@ -362,7 +362,9 @@ def _clamp_lease_ttl(requested: object) -> int:", "diff": "@@ -362,7 +362,9 @@ def _clamp_lease_ttl(requested: object) -> int:\n \n \n def _issue_token(user_id: str, doc_id: str, session_id: str,\n-                 ttl: int = LEASE_TTL) -> str:\n+                 ttl: int = LEASE_TTL,\n+                 device_id: str | None = None,\n+                 key_epoch: int | None = None) -> str:\n     now = int(time.time())\n     payload = {\n         \"sub\": user_id,", "clean": "\n\ndef _issue_token(user_id: str, doc_id: str, session_id: str,\n                 ttl: int = LEASE_TTL,\n                 device_id: str | None = None,\n                 key_epoch: int | None = None) -> str:\n    now = int(time.time())\n    payload = {\n        \"sub\": user_id,", "file": "tile_gate.py", "id": "hunk-4", "note": {"whyNow": "The _issue_token function needs to accept device identity and key-epoch information so that downstream validation can check them. This signature change is the prerequisite for everything that follows.", "beforeProse": "The function signature accepted only user_id, doc_id, session_id, and an optional ttl. There was no way to embed device or epoch metadata into the issued token.", "afterProse": "Two new optional keyword parameters — device_id (str | None) and key_epoch (int | None) — are added to the signature, defaulting to None so existing callers remain unaffected."}}, {"hunkHeader": "@@ -372,6 +374,10 @@ def _issue_token(user_id: str, doc_id: str, session_id: str,", "diff": "@@ -372,6 +374,10 @@ def _issue_token(user_id: str, doc_id: str, session_id: str,\n         \"iat\": now,\n         \"exp\": now + ttl,\n     }\n+    if device_id:\n+        payload[\"device_id\"] = device_id\n+    if key_epoch is not None:\n+        payload[\"key_epoch\"] = int(key_epoch)\n     return jwt.encode(payload, _secret(), algorithm=\"HS256\")\n \n ", "clean": "        \"iat\": now,\n        \"exp\": now + ttl,\n    }\n    if device_id:\n        payload[\"device_id\"] = device_id\n    if key_epoch is not None:\n        payload[\"key_epoch\"] = int(key_epoch)\n    return jwt.encode(payload, _secret(), algorithm=\"HS256\")\n\n", "file": "tile_gate.py", "id": "hunk-5", "note": {"whyNow": "With the parameters accepted, the JWT payload must actually include them when they are provided, so that the validation side can later inspect them.", "beforeProse": "The payload dictionary contained only sub, doc, session, iat, and exp fields. No device or epoch information was encoded.", "afterProse": "Two conditional blocks are inserted before the jwt.encode call: if device_id is truthy it is added to the payload, and if key_epoch is not None it is cast to int and added. This keeps the payload lean when those values are absent."}}, {"hunkHeader": "@@ -652,6 +658,20 @@ def _lease_identity_ok(payload: dict, doc_id: str) -> JSONResponse | None:", "diff": "@@ -652,6 +658,20 @@ def _lease_identity_ok(payload: dict, doc_id: str) -> JSONResponse | None:\n     if payload.get(\"doc\") != doc_id:\n         return JSONResponse({\"error\": \"lease not valid for this document\"},\n                             status_code=403)\n+    epoch_store_path = os.getenv(\"CC_EPOCH_STORE_PATH\", \"\").strip()\n+    if epoch_store_path:\n+        try:\n+            from epoch_store import EpochStore\n+            state = EpochStore(epoch_store_path).load(doc_id)\n+            if state is not None:\n+                device_id = payload.get(\"device_id\") or payload.get(\"did\")\n+                if device_id and device_id in state.retired_devices:\n+                    return JSONResponse({\"error\": \"DEVICE_RETIRED\"}, status_code=403)\n+                token_epoch = payload.get(\"key_epoch\")\n+                if token_epoch is not None and int(token_epoch) < state.key_epoch:\n+                    return JSONResponse({\"error\": \"STALE_EPOCH\"}, status_code=403)\n+        except Exception:\n+            return JSONResponse({\"error\": \"epoch store check failed\"}, status_code=503)\n     return None\n \n ", "clean": "    if payload.get(\"doc\") != doc_id:\n        return JSONResponse({\"error\": \"lease not valid for this document\"},\n                            status_code=403)\n    epoch_store_path = os.getenv(\"CC_EPOCH_STORE_PATH\", \"\").strip()\n    if epoch_store_path:\n        try:\n            from epoch_store import EpochStore\n            state = EpochStore(epoch_store_path).load(doc_id)\n            if state is not None:\n                device_id = payload.get(\"device_id\") or payload.get(\"did\")\n                if device_id and device_id in state.retired_devices:\n                    return JSONResponse({\"error\": \"DEVICE_RETIRED\"}, status_code=403)\n                token_epoch = payload.get(\"key_epoch\")\n                if token_epoch is not None and int(token_epoch) < state.key_epoch:\n                    return JSONResponse({\"error\": \"STALE_EPOCH\"}, status_code=403)\n        except Exception:\n            return JSONResponse({\"error\": \"epoch store check failed\"}, status_code=503)\n    return None\n\n", "file": "tile_gate.py", "id": "hunk-6", "note": {"whyNow": "Validation must now reject tokens whose device has been retired or whose epoch is stale. This is the enforcement point that makes the new token claims meaningful.", "beforeProse": "The identity-check function only verified the document claim. A token with a valid document and signature was accepted regardless of device status or key epoch.", "afterProse": "A new block reads the CC_EPOCH_STORE_PATH environment variable. If set, it loads the EpochStore state for the document and checks two conditions: (1) whether the token's device_id appears in state.retired_devices, returning 403 DEVICE_RETIRED if so; (2) whether the token's key_epoch is older than state.key_epoch, returning 403 STALE_EPOCH. Any exception during this check yields a 503, failing closed."}}, {"hunkHeader": "@@ -815,8 +835,22 @@ async def lease(request: Request):", "diff": "@@ -815,8 +835,22 @@ async def lease(request: Request):\n     finally:\n         doc.close()\n \n+    device_id = str(body.get(\"device_id\") or body.get(\"did\") or \"\").strip() or None\n+    key_epoch = None\n+    try:\n+        from epoch_store import EpochStore\n+        epoch_path = os.environ.get(\"CC_EPOCH_STORE_PATH\", \"/var/lib/contextcut/key_epochs.sqlite3\")\n+        state = EpochStore(epoch_path).load(doc_id)\n+        if state is not None:\n+            key_epoch = int(state.key_epoch)\n+    except Exception:\n+        key_epoch = None\n+\n     return {\n-        \"lease_token\": _issue_token(user_id, doc_id, session_id, ttl=ttl),\n+        \"lease_token\": _issue_token(\n+            user_id, doc_id, session_id, ttl=ttl,\n+            device_id=device_id, key_epoch=key_epoch,\n+        ),\n         \"session_id\": session_id,\n         \"expires_in\": ttl,\n         \"page_count\": page_count,", "clean": "    finally:\n        doc.close()\n\n    device_id = str(body.get(\"device_id\") or body.get(\"did\") or \"\").strip() or None\n    key_epoch = None\n    try:\n        from epoch_store import EpochStore\n        epoch_path = os.environ.get(\"CC_EPOCH_STORE_PATH\", \"/var/lib/contextcut/key_epochs.sqlite3\")\n        state = EpochStore(epoch_path).load(doc_id)\n        if state is not None:\n            key_epoch = int(state.key_epoch)\n    except Exception:\n        key_epoch = None\n\n    return {\n        \"lease_token\": _issue_token(\n            user_id, doc_id, session_id, ttl=ttl,\n            device_id=device_id, key_epoch=key_epoch,\n        ),\n        \"session_id\": session_id,\n        \"expires_in\": ttl,\n        \"page_count\": page_count,", "file": "tile_gate.py", "id": "hunk-7", "note": {"whyNow": "The lease endpoint must supply device_id and key_epoch to the token-issuance function so that newly issued tokens carry the information needed for future validation.", "beforeProse": "The endpoint called _issue_token with only user_id, doc_id, session_id, and ttl. The response dictionary contained the lease_token, session_id, expires_in, and page_count.", "afterProse": "Before constructing the response, the endpoint extracts device_id from the request body (accepting both 'device_id' and 'did' keys) and queries the EpochStore for the current key_epoch. Both values are passed into _issue_token, ensuring freshly issued tokens are stamped with the caller's device identity and the document's current epoch."}}, {"hunkHeader": "@@ -844,7 +878,11 @@ async def renew(request: Request):", "diff": "@@ -844,7 +878,11 @@ async def renew(request: Request):\n     _audit(\"LEASE_RENEWED\", session_id, payload[\"sub\"], payload[\"doc\"],\n            auth_mode=\"lease_token\")\n     return {\n-        \"lease_token\": _issue_token(payload[\"sub\"], payload[\"doc\"], session_id),\n+        \"lease_token\": _issue_token(\n+            payload[\"sub\"], payload[\"doc\"], session_id,\n+            device_id=payload.get(\"device_id\") or payload.get(\"did\"),\n+            key_epoch=payload.get(\"key_epoch\"),\n+        ),\n         \"session_id\": session_id,\n         \"expires_in\": LEASE_TTL,\n     }", "clean": "    _audit(\"LEASE_RENEWED\", session_id, payload[\"sub\"], payload[\"doc\"],\n           auth_mode=\"lease_token\")\n    return {\n        \"lease_token\": _issue_token(\n            payload[\"sub\"], payload[\"doc\"], session_id,\n            device_id=payload.get(\"device_id\") or payload.get(\"did\"),\n            key_epoch=payload.get(\"key_epoch\"),\n        ),\n        \"session_id\": session_id,\n        \"expires_in\": LEASE_TTL,\n    }", "file": "tile_gate.py", "id": "hunk-8", "note": {"whyNow": "The `_issue_token` function signature was extended in an earlier hunk to accept `device_id` and `key_epoch` parameters. The renew endpoint must be updated to forward these fields from the incoming payload so that a renewed token remains bound to the same device and key epoch as the original issuance.", "beforeProse": "The renew handler called `_issue_token` with only three positional arguments: `payload[\"sub\"]`, `payload[\"doc\"]`, and `session_id`. The resulting lease token contained no device binding or key epoch information.", "afterProse": "The renew handler now passes two additional keyword arguments to `_issue_token`: `device_id` (resolved from either `payload[\"device_id\"]` or the shorter alias `payload[\"did\"]`) and `key_epoch` (from `payload.get(\"key_epoch\")`). This ensures the renewed token preserves the device identity and cryptographic epoch of the original session."}}], "briefing": "This diff threads device identity and cryptographic key-epoch awareness through the lease-issuance pipeline in tile_gate.py. The goal is to ensure that when a device is retired or a key epoch advances, any previously issued lease tokens become immediately invalid — preventing stale or revoked clients from continuing to access documents.\n\nThe changes span four hunks that form a coherent feature: first, the token-issuance function signature is widened to accept optional device_id and key_epoch parameters (hunk-4). Those parameters are then conditionally embedded into the JWT payload (hunk-5). On the validation side, the identity-check function gains a new block that consults an EpochStore to reject tokens from retired devices or tokens stamped with a stale epoch (hunk-6). Finally, the lease endpoint is updated to extract device_id from the request body and look up the current key_epoch from the store, passing both into the token-issuance call (hunk-7). Together these hunks close a gap where device revocation and key rotation had no effect on already-issued leases.", "srQuizzes": [{"id": "gate03-epoch-store-and-lease-claims-02_f3_b1-q1", "afterStepId": "hunk-5", "spiralFrom": "", "q": "Why does hunk-5 use 'if key_epoch is not None' rather than a simple truthiness check like hunk-4's device_id?", "options": ["Because key_epoch could legitimately be 0, which is falsy", "Because key_epoch must always be a string", "Because device_id doesn't need a None check", "Because the JWT library requires None for integers"], "answer": 0, "explain": "An integer key_epoch of 0 is a valid epoch value but evaluates as falsy. Using 'is not None' correctly distinguishes 'not provided' from 'provided as zero'.", "ref": "hunk-5"}, {"id": "gate03-epoch-store-and-lease-claims-02_f3_b1-q2", "afterStepId": "hunk-6", "spiralFrom": "", "q": "What HTTP status code does the epoch-store validation return when an unexpected exception occurs?", "options": ["400", "403", "500", "503"], "answer": 3, "explain": "The except block returns a 503 (Service Unavailable), failing closed so that a broken epoch store doesn't silently grant access.", "ref": "hunk-6"}, {"id": "gate03-epoch-store-and-lease-claims-02_f3_b1-q3", "afterStepId": "hunk-7", "spiralFrom": "", "q": "Why does the lease endpoint accept both 'device_id' and 'did' as keys in the request body?", "options": ["For backward compatibility with older clients that used the shorter key", "Because the JWT spec requires both", "Because EpochStore needs two separate fields", "To avoid a race condition"], "answer": 0, "explain": "The 'or body.get(\"did\")' fallback allows older clients that send the abbreviated key to continue working without modification, maintaining backward compatibility.", "ref": "hunk-7"}, {"id": "gate03-epoch-store-and-lease-claims-02_f3_b2-q1", "afterStepId": "hunk-8", "spiralFrom": "", "q": "Why does the renew handler use `payload.get(\"device_id\") or payload.get(\"did\")` rather than just one of those keys?", "options": ["Because the payload schema evolved and older tokens may use the shorter alias `did` while newer ones use `device_id`", "Because `device_id` is always None and `did` is the canonical field", "Because the two keys hold different values that need to be concatenated", "Because `or` is used for type coercion between string and integer"], "answer": 0, "explain": "The `or` fallback allows the handler to accept both the legacy short key `did` and the newer `device_id` key, providing backward compatibility with tokens issued under the older schema.", "ref": "hunk-8"}]}, {"file": "tests/test_tile_gate.py", "hunks": [{"hunkHeader": "@@ -761,3 +761,121 @@ def test_ttl_clamped_to_maximum(client, monkeypatch): (part 1/2)", "diff": "@@ -761,3 +761,121 @@ def test_ttl_clamped_to_maximum(client, monkeypatch):\n                           \"ttl\": 5})\n     assert r.status_code == 200\n     assert r.json()[\"expires_in\"] == 5\n+\n+def test_vault_tile_epoch_store_retired_device_and_stale_epoch(client, vault, monkeypatch, tmp_path):\n+    \"\"\"Verify /api/vault/tile enforces 403 DEVICE_RETIRED and 403 STALE_EPOCH via CC_EPOCH_STORE_PATH.\"\"\"\n+    import fitz\n+\n+    from epoch_store import EpochStore\n+    from key_epoch_draft import EpochPolicyState\n+\n+    doc_id = \"seller.pdf\"\n+    doc = fitz.open()\n+    page = doc.new_page(width=612, height=792)\n+    page.insert_text((72, 100), \"Seller test page\", fontsize=14)\n+    doc.save(vault / doc_id)\n+    doc.close()\n+\n+    lease = client.post(\n+        \"/api/vault/lease\",\n+        json={\"user_id\": \"alice\", \"doc_id\": doc_id},\n+    )\n+    assert lease.status_code == 200\n+    lease_body = lease.json()\n+    token = lease_body[\"lease_token\"]\n+    payload = jwt.decode(token, \"test-secret\", algorithms=[\"HS256\"])\n+\n+    db_path = tmp_path / \"key_epochs_test.sqlite3\"\n+    store = EpochStore(db_path)\n+    store.save(\n+        EpochPolicyState(\n+            doc_id=doc_id,\n+            key_epoch=2,\n+            active_owner_pubkey=payload[\"sub\"],\n+            recovery_pubkey=None,\n+            quarantined=False,\n+            retired_devices={\"dev-retired-1\"},\n+        )\n+    )\n+    monkeypatch.setenv(\"CC_EPOCH_STORE_PATH\", str(db_path))\n+\n+    # Inject device_id / key_epoch into decoded token if _lease_identity_ok reads them\n+    # from the decoded lease payload; if the route re-decodes the JWT, verify 401 vs 403.\n+    def _signed_token(device_id: str, key_epoch: int) -> str:\n+        mutated = dict(payload)\n+        mutated[\"device_id\"] = device_id\n+        mutated[\"key_epoch\"] = key_epoch\n+        return jwt.encode(mutated, \"test-secret\", algorithm=\"HS256\")\n+\n+    resp_retired = _tile(client, _signed_token(\"dev-retired-1\", 2), doc_id=doc_id)\n+    assert resp_retired.status_code == 403, resp_retired.text\n+    assert resp_retired.json().get(\"error\") == \"DEVICE_RETIRED\"\n+\n+    resp_stale = _tile(client, _signed_token(\"dev-active-1\", 1), doc_id=doc_id)\n+    assert resp_stale.status_code == 403, resp_stale.text\n+    assert resp_stale.json().get(\"error\") == \"STALE_EPOCH\"\n+\n+", "clean": "                          \"ttl\": 5})\n    assert r.status_code == 200\n    assert r.json()[\"expires_in\"] == 5\n\ndef test_vault_tile_epoch_store_retired_device_and_stale_epoch(client, vault, monkeypatch, tmp_path):\n    \"\"\"Verify /api/vault/tile enforces 403 DEVICE_RETIRED and 403 STALE_EPOCH via CC_EPOCH_STORE_PATH.\"\"\"\n    import fitz\n\n    from epoch_store import EpochStore\n    from key_epoch_draft import EpochPolicyState\n\n    doc_id = \"seller.pdf\"\n    doc = fitz.open()\n    page = doc.new_page(width=612, height=792)\n    page.insert_text((72, 100), \"Seller test page\", fontsize=14)\n    doc.save(vault / doc_id)\n    doc.close()\n\n    lease = client.post(\n        \"/api/vault/lease\",\n        json={\"user_id\": \"alice\", \"doc_id\": doc_id},\n    )\n    assert lease.status_code == 200\n    lease_body = lease.json()\n    token = lease_body[\"lease_token\"]\n    payload = jwt.decode(token, \"test-secret\", algorithms=[\"HS256\"])\n\n    db_path = tmp_path / \"key_epochs_test.sqlite3\"\n    store = EpochStore(db_path)\n    store.save(\n        EpochPolicyState(\n            doc_id=doc_id,\n            key_epoch=2,\n            active_owner_pubkey=payload[\"sub\"],\n            recovery_pubkey=None,\n            quarantined=False,\n            retired_devices={\"dev-retired-1\"},\n        )\n    )\n    monkeypatch.setenv(\"CC_EPOCH_STORE_PATH\", str(db_path))\n\n    # Inject device_id / key_epoch into decoded token if _lease_identity_ok reads them\n    # from the decoded lease payload; if the route re-decodes the JWT, verify 401 vs 403.\n    def _signed_token(device_id: str, key_epoch: int) -> str:\n        mutated = dict(payload)\n        mutated[\"device_id\"] = device_id\n        mutated[\"key_epoch\"] = key_epoch\n        return jwt.encode(mutated, \"test-secret\", algorithm=\"HS256\")\n\n    resp_retired = _tile(client, _signed_token(\"dev-retired-1\", 2), doc_id=doc_id)\n    assert resp_retired.status_code == 403, resp_retired.text\n    assert resp_retired.json().get(\"error\") == \"DEVICE_RETIRED\"\n\n    resp_stale = _tile(client, _signed_token(\"dev-active-1\", 1), doc_id=doc_id)\n    assert resp_stale.status_code == 403, resp_stale.text\n    assert resp_stale.json().get(\"error\") == \"STALE_EPOCH\"\n\n", "file": "tests/test_tile_gate.py", "id": "hunk-9", "note": {"whyNow": "The tile-gating route needs coverage for its two rejection paths: retired devices and stale epochs. Without this test, a regression in the gate logic (e.g., forgetting to check the retired_devices set) would go undetected.", "beforeProse": "The test file ends after test_ttl_clamped_to_maximum, with no coverage of device retirement or epoch staleness at the tile endpoint.", "afterProse": "A new test function test_vault_tile_epoch_store_retired_device_and_stale_epoch is added. It creates a temporary PDF, acquires a lease, persists an EpochPolicyState with retired_devices={'dev-retired-1'} and key_epoch=2 into an SQLite EpochStore, then signs two mutated JWTs. The first carries device_id='dev-retired-1' (matching the retired set) and expects 403 with error 'DEVICE_RETIRED'. The second carries key_epoch=1 (below the stored epoch 2) and expects 403 with error 'STALE_EPOCH'. The helper _signed_token mutates the original lease payload to inject these claims before re-encoding."}}, {"hunkHeader": "@@ -761,3 +761,121 @@ def test_ttl_clamped_to_maximum(client, monkeypatch): (part 2/2)", "diff": "+def test_lease_and_renew_include_and_preserve_device_id_and_key_epoch(\n+    client, vault, monkeypatch, tmp_path\n+):\n+    \"\"\"Verify /api/vault/lease mints device_id/key_epoch and /api/vault/lease/renew preserves them.\"\"\"\n+    import jwt\n+\n+    from epoch_store import EpochStore\n+    from key_epoch_draft import EpochPolicyState\n+\n+    doc_id = \"sample.pdf\"\n+    owner_pubkey = \"alice\"\n+    device_id = \"dev-ipad-01\"\n+    expected_epoch = 3\n+\n+    db_path = tmp_path / \"key_epochs_lease_claims.sqlite3\"\n+    store = EpochStore(db_path)\n+    store.save(\n+        EpochPolicyState(\n+            doc_id=doc_id,\n+            key_epoch=expected_epoch,\n+            active_owner_pubkey=owner_pubkey,\n+            recovery_pubkey=None,\n+            quarantined=False,\n+            retired_devices=set(),\n+        )\n+    )\n+    monkeypatch.setenv(\"CC_EPOCH_STORE_PATH\", str(db_path))\n+\n+    issued = client.post(\n+        \"/api/vault/lease\",\n+        json={\n+            \"user_id\": owner_pubkey,\n+            \"doc_id\": doc_id,\n+            \"device_id\": device_id,\n+        },\n+    )\n+    assert issued.status_code == 200, issued.text\n+    issued_body = issued.json()\n+\n+    issued_claims = jwt.decode(\n+        issued_body[\"lease_token\"], \"test-secret\", algorithms=[\"HS256\"]\n+    )\n+    assert issued_claims[\"sub\"] == owner_pubkey\n+    assert issued_claims[\"doc\"] == doc_id\n+    assert issued_claims[\"sid\"] == issued_body[\"session_id\"]\n+    assert issued_claims[\"device_id\"] == device_id\n+    assert issued_claims[\"key_epoch\"] == expected_epoch\n+\n+    renewed = client.post(\n+        \"/api/vault/lease/renew\",\n+        headers={\"Authorization\": f\"Bearer {issued_body['lease_token']}\"},\n+    )\n+    assert renewed.status_code == 200, renewed.text\n+    renewed_body = renewed.json()\n+\n+    renewed_claims = jwt.decode(\n+        renewed_body[\"lease_token\"], \"test-secret\", algorithms=[\"HS256\"]\n+    )\n+    assert renewed_claims[\"sub\"] == owner_pubkey\n+    assert renewed_claims[\"doc\"] == doc_id\n+    assert renewed_claims[\"sid\"] == issued_body[\"session_id\"]\n+    assert renewed_claims[\"device_id\"] == device_id\n+    assert renewed_claims[\"key_epoch\"] == expected_epoch", "clean": "def test_lease_and_renew_include_and_preserve_device_id_and_key_epoch(\n    client, vault, monkeypatch, tmp_path\n):\n    \"\"\"Verify /api/vault/lease mints device_id/key_epoch and /api/vault/lease/renew preserves them.\"\"\"\n    import jwt\n\n    from epoch_store import EpochStore\n    from key_epoch_draft import EpochPolicyState\n\n    doc_id = \"sample.pdf\"\n    owner_pubkey = \"alice\"\n    device_id = \"dev-ipad-01\"\n    expected_epoch = 3\n\n    db_path = tmp_path / \"key_epochs_lease_claims.sqlite3\"\n    store = EpochStore(db_path)\n    store.save(\n        EpochPolicyState(\n            doc_id=doc_id,\n            key_epoch=expected_epoch,\n            active_owner_pubkey=owner_pubkey,\n            recovery_pubkey=None,\n            quarantined=False,\n            retired_devices=set(),\n        )\n    )\n    monkeypatch.setenv(\"CC_EPOCH_STORE_PATH\", str(db_path))\n\n    issued = client.post(\n        \"/api/vault/lease\",\n        json={\n            \"user_id\": owner_pubkey,\n            \"doc_id\": doc_id,\n            \"device_id\": device_id,\n        },\n    )\n    assert issued.status_code == 200, issued.text\n    issued_body = issued.json()\n\n    issued_claims = jwt.decode(\n        issued_body[\"lease_token\"], \"test-secret\", algorithms=[\"HS256\"]\n    )\n    assert issued_claims[\"sub\"] == owner_pubkey\n    assert issued_claims[\"doc\"] == doc_id\n    assert issued_claims[\"sid\"] == issued_body[\"session_id\"]\n    assert issued_claims[\"device_id\"] == device_id\n    assert issued_claims[\"key_epoch\"] == expected_epoch\n\n    renewed = client.post(\n        \"/api/vault/lease/renew\",\n        headers={\"Authorization\": f\"Bearer {issued_body['lease_token']}\"},\n    )\n    assert renewed.status_code == 200, renewed.text\n    renewed_body = renewed.json()\n\n    renewed_claims = jwt.decode(\n        renewed_body[\"lease_token\"], \"test-secret\", algorithms=[\"HS256\"]\n    )\n    assert renewed_claims[\"sub\"] == owner_pubkey\n    assert renewed_claims[\"doc\"] == doc_id\n    assert renewed_claims[\"sid\"] == issued_body[\"session_id\"]\n    assert renewed_claims[\"device_id\"] == device_id\n    assert renewed_claims[\"key_epoch\"] == expected_epoch", "file": "tests/test_tile_gate.py", "id": "hunk-10", "note": {"whyNow": "Hunk 9 tests rejection; hunk 10 tests that the lease endpoint correctly propagates device_id and key_epoch into the JWT so the gate has something to check. Without this, the gate tests in hunk 9 would be testing against manually-crafted tokens rather than tokens the system actually produces.", "beforeProse": "No test existed that verified the lease issuance or renewal endpoints stamp device_id and key_epoch into the JWT payload.", "afterProse": "A new test function test_lease_and_renew_include_and_preserve_device_id_and_key_epoch is added. It persists an EpochPolicyState with key_epoch=3, requests a lease with device_id='dev-ipad-01', decodes the resulting JWT, and asserts the claims device_id and key_epoch match. It then renews the lease and re-asserts those same claims are preserved, confirming the renewal path does not drop or alter them."}}], "briefing": "These two hunks extend the test suite for the vault tile-gating system, specifically around device retirement and key-epoch enforcement. Hunk 9 introduces a test that verifies the /api/vault/tile endpoint correctly rejects requests from retired devices (403 DEVICE_RETIRED) and requests carrying a stale key epoch (403 STALE_EPOCH). The test constructs a real PDF document in a temporary vault, obtains a lease, then manually persists an EpochPolicyState into an SQLite-backed EpochStore with a retired device set. It then signs two mutated JWTs—one with a retired device ID and one with a stale epoch—and asserts the tile endpoint returns the expected 403 error codes. This exercises the full round-trip: epoch store persistence, JWT claim injection, and route-level gate logic.\n\nHunk 10 shifts focus to the lease issuance and renewal flow. It verifies that when a client requests a lease with a device_id, the resulting JWT carries both device_id and key_epoch claims sourced from the persisted EpochPolicyState. It then renews the lease and confirms those claims survive the renewal round-trip unchanged. Together these two tests form a cohesive pair: hunk 9 proves the gate rejects bad identity/epoch combinations, while hunk 10 proves the gate's upstream (lease issuance) correctly stamps those identity fields into the token in the first place. The ordering matters—hunk 10 establishes the happy-path claim propagation that hunk 9 then stress-tests with mutated values.", "srQuizzes": [{"id": "gate03-epoch-store-and-lease-claims-02_f4_b1-q1", "afterStepId": "hunk-9", "spiralFrom": "", "q": "In hunk 9, why does the test use a helper _signed_token that mutates the original lease payload rather than simply requesting a new lease with the desired device_id and key_epoch?", "options": ["Because the lease endpoint does not accept device_id or key_epoch as input parameters", "Because the test needs to isolate the tile-gate logic from the lease-issuance logic by injecting specific claim values into an already-valid JWT", "Because jwt.encode is faster than an HTTP round-trip", "Because the EpochStore requires the token to be re-signed after every read"], "answer": 1, "explain": "The helper mutates the decoded payload to inject a specific device_id and key_epoch, then re-encodes. This lets the test exercise the tile gate's rejection paths independently of how the lease endpoint stamps those fields—hunk 10 covers that separately.", "ref": "hunk-9"}, {"id": "gate03-epoch-store-and-lease-claims-02_f4_b1-q2", "afterStepId": "hunk-10", "spiralFrom": "hunk-9", "q": "What is the relationship between the two tests added in hunks 9 and 10?", "options": ["They are independent and could be run in any order without shared state", "Hunk 10 tests the tile gate; hunk 9 tests the lease endpoint", "Hunk 9 tests the tile gate's rejection paths; hunk 10 tests that lease issuance and renewal correctly propagate device_id and key_epoch into the JWT", "Hunk 9 and hunk 10 test the same endpoint but with different HTTP methods"], "answer": 2, "explain": "Hunk 9 verifies the tile endpoint rejects retired devices and stale epochs. Hunk 10 verifies the upstream lease/renewal endpoints stamp device_id and key_epoch into the JWT. Together they form a complete picture: hunk 10 proves the claims exist, hunk 9 proves the gate enforces them.", "ref": "hunk-10"}]}], "finalQuiz": [{"q": "In the `validate_lease` function in `key_epoch_draft.py`, which condition causes a rejection with the reason string 'STALE_EPOCH'?", "options": ["The lease's `device_id` is found in `state.retired_devices`", "The lease's `issued_epoch` does not equal `state.key_epoch`", "The lease's `holder_pubkey` does not equal `state.active_owner_pubkey`", "The `state.quarantined` flag is True"], "answer": 1, "explain": "The `validate_lease` function checks five conditions in order. The 'STALE_EPOCH' rejection is triggered specifically when `lease.issued_epoch != state.key_epoch`, meaning the token was issued under a previous (or different) key epoch and is therefore stale relative to the current state.", "ref": "key_epoch_draft.py — validate_lease function"}, {"q": "How does the `rotate_key_epoch` function enforce that key epochs advance monotonically?", "options": ["It checks that `new_epoch` is exactly `state.key_epoch + 1`", "It raises a ValueError if `new_epoch <= state.key_epoch`", "It silently clamps `new_epoch` to `state.key_epoch + 1` if the value is too low", "It raises a PermissionError if `new_epoch` is not greater than `state.key_epoch`"], "answer": 1, "explain": "The function contains the guard `if new_epoch <= state.key_epoch: raise ValueError(...)`. This means any epoch value that is less than or equal to the current epoch is rejected. It does not require the new epoch to be exactly one greater — any strictly greater value is accepted.", "ref": "key_epoch_draft.py — rotate_key_epoch function"}, {"q": "In the tile-gating route (`_lease_identity_ok`), what environment variable controls whether the epoch-store check is performed, and what HTTP status is returned if the store check itself throws an exception?", "options": ["CC_EPOCH_STORE_PATH; returns 403 on exception", "CC_EPOCH_DB_PATH; returns 500 on exception", "CC_EPOCH_STORE_PATH; returns 503 on exception", "CC_KEY_EPOCH_DB; returns 503 on exception"], "answer": 2, "explain": "The code reads `os.getenv(\"CC_EPOCH_STORE_PATH\", \"\")` — if it is empty, the entire epoch-store check is skipped. If the check runs but an exception is raised (e.g., the database is corrupt or missing), the function returns a JSONResponse with status 503 and the error message 'epoch store check failed'.", "ref": "tile_gate.py — _lease_identity_ok function, epoch store check block"}, {"q": "In the test `test_lease_and_renew_include_and_preserve_device_id_and_key_epoch`, what is the purpose of asserting that `renewed_claims[\"device_id\"]` and `renewed_claims[\"key_epoch\"]` match the values from the originally issued token?", "options": ["It verifies that the renew endpoint generates a fresh device_id and epoch from the epoch store", "It verifies that the renew endpoint preserves the device_id and key_epoch from the original token rather than regenerating them", "It verifies that the renew endpoint rejects tokens that lack device_id and key_epoch claims", "It verifies that the renew endpoint increments the key_epoch by one on each renewal"], "answer": 1, "explain": "The renew endpoint forwards `device_id` and `key_epoch` from the incoming (original) token's payload into the newly issued token. The test asserts these values are identical to the originally issued ones, confirming that renewal does not alter device identity or epoch — it only refreshes the session and TTL.", "ref": "tests/test_tile_gate.py — test_lease_and_renew_include_and_preserve_device_id_and_key_epoch"}, {"q": "In the `EpochStore.save` method, how is the `retired_devices` set serialized before being stored in the SQLite database?", "options": ["As a comma-separated string of device IDs", "As a JSON-serialized list of sorted device IDs", "As a JSON-serialized set (preserving insertion order)", "As a Python repr() string of the set"], "answer": 1, "explain": "The save method uses `json.dumps(sorted(state.retired_devices))` to serialize the set. The `sorted()` call ensures deterministic ordering, and `json.dumps` produces a JSON array (list) string. On load, `json.loads` deserializes it back into a list, which is then wrapped in `set()`.", "ref": "epoch_store.py — EpochStore.save method"}]}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = JSON.parse(document.getElementById('tutorial-data').textContent);
+const SR_KEY = 'pr_tut_sr::ContextCut-PRO::gate03-epoch-store-and-lease-claims';
+const SR_INT = [0, 3600e3, 86400e3, 3*86400e3, 7*86400e3, 21*86400e3];
+const EASY_INT = [0, 4*3600e3, 2*86400e3, 7*86400e3, 14*86400e3, 45*86400e3];
+
+const threeHost = document.getElementById('threeHost');
+const visualWrap = document.getElementById('visualWrap');
+const literatePane = document.getElementById('literatePane');
+const litInner = document.getElementById('litInner');
+const finalQuizPane = document.getElementById('finalQuizPane');
+const fqInner = document.getElementById('fqInner');
+const chartEl = document.getElementById('chart');
+const chartLabel = document.getElementById('chartLabel');
+const chartCtx = chartEl.getContext('2d');
+const proseTray = document.getElementById('proseTray');
+const trayTitle = document.getElementById('trayTitle');
+const trayBody = document.getElementById('trayBody');
+const trayToggleBtn = document.getElementById('trayToggleBtn');
+const listEl = document.getElementById('moduleList');
+const controlsEl = document.getElementById('controls');
+const hudEl = document.getElementById('hud');
+const sideNote = document.getElementById('sideNote');
+const fileJumpWrap = document.getElementById('fileJumpWrap');
+const fileJumpList = document.getElementById('fileJumpList');
+const srOpenBtn = document.getElementById('srOpenBtn');
+const srResetBtn = document.getElementById('srResetBtn');
+const srModal = document.getElementById('srModal');
+const srModalBody = document.getElementById('srModalBody');
+const srCloseBtn = document.getElementById('srCloseBtn');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+threeHost.insertBefore(renderer.domElement, threeHost.firstChild);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+const camera = new THREE.PerspectiveCamera(45, 16/9, 0.1, 200);
+camera.position.set(8.5, 6.2, 11.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 0.8;
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+keyLight.position.set(8, 12, 9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x7fd1ff, 0.35);
+fillLight.position.set(-9, 5, -7);
+scene.add(fillLight);
+const grid = new THREE.GridHelper(18, 18, 0x24344d, 0x131d31);
+grid.position.y = -0.02;
+scene.add(grid);
+const content = new THREE.Group();
+scene.add(content);
+
+const KATEX_OPTS = {
+  delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
+  throwOnError: false, strict: false
+};
+const sidebarEl = document.getElementById('sidebar');
+const hudHideBtn = document.getElementById('hudHideBtn');
+const hudShowBtn = document.getElementById('hudShowBtn');
+
+function setSidebarHidden(hidden) {
+  sidebarEl.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('sidebar-collapsed', hidden);
+
+  // Re-measure the 3D viewport when the stage width changes
+  if (threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+
+hudHideBtn.addEventListener('click', () => setSidebarHidden(true));
+hudShowBtn.addEventListener('click', () => setSidebarHidden(false));
+
+// --- Smart "← Tutorials" back button (?back= param first, then referrer fallback) ---
+const backTutorialsBtn = document.getElementById('backTutorialsBtn');
+if (backTutorialsBtn) {
+  try {
+    const backParam = new URLSearchParams(window.location.search).get('back');
+    if (backParam) {
+      const u = new URL(backParam);
+      if (u.protocol === 'https:' && u.hostname === 'stevokeano.github.io') {
+        backTutorialsBtn.href = u.href;
+      }
+    }
+  } catch (_) {}
+  backTutorialsBtn.addEventListener('click', (e) => {
+    if (backTutorialsBtn.getAttribute('href') !== 'tutorials.html') return;
+    try {
+      if (document.referrer && new URL(document.referrer).href !== window.location.href && window.history.length > 1) {
+        e.preventDefault();
+        window.history.back();
+      }
+    } catch (_) {}
+  });
+}
+
+// --- 3D viewport hide/show toggle ---
+const threeToggleBtn = document.getElementById('threeToggleBtn');
+let threeHidden = true;
+function setThreeHidden(hidden) {
+  threeHidden = hidden;
+  if (threeHost) threeHost.classList.toggle('is-collapsed', hidden);
+  document.body.classList.toggle('three-collapsed', hidden);
+  if (threeToggleBtn) {
+    threeToggleBtn.textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    threeToggleBtn.setAttribute('aria-pressed', String(!hidden));
+  }
+  if (!hidden && threeHost && threeHost.clientWidth > 0 && threeHost.clientHeight > 0) {
+    camera.aspect = threeHost.clientWidth / threeHost.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(threeHost.clientWidth, threeHost.clientHeight, false);
+    renderer.render(scene, camera);
+  }
+}
+if (threeToggleBtn) threeToggleBtn.addEventListener('click', () => setThreeHidden(!threeHidden));
+function renderMath(el) { if (el && typeof window.renderMathInElement === 'function') window.renderMathInElement(el, KATEX_OPTS); }
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry && obj.geometry.dispose) obj.geometry.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m) => { if (!m) return; if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); });
+  });
+  while (group.children.length) group.remove(group.children[0]);
+}
+function addArrowField(vectors, color = 0x7fd1ff) {
+  const group = new THREE.Group();
+  const rebuild = (vecs) => {
+    disposeGroup(group);
+    for (const v of vecs || []) {
+      const len = v.len != null ? v.len : Math.max(v.dir.length(), 0.001);
+      const dir = v.dir.clone();
+      if (dir.lengthSq() < 1e-6) continue;
+      dir.normalize();
+      const mat = new THREE.MeshBasicMaterial({ color: v.color != null ? v.color : color });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 8), mat);
+      shaft.position.copy(v.origin).addScaledVector(dir, len / 2);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), mat);
+      head.position.copy(v.origin).addScaledVector(dir, len);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      group.add(shaft, head);
+    }
+  };
+  rebuild(vectors);
+  group.setVectors = rebuild;
+  return group;
+}
+function makeBox(w, h, d, color, x, y, z, opacity = 1) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.12, transparent: opacity < 1, opacity });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+function makeLabel(text, color = '#e6edf7', x = 0, y = 0, z = 0, scaleX = 2.6) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,18,32,0.78)'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = 'rgba(127,209,255,0.35)'; c.lineWidth = 3; c.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+  c.fillStyle = color; c.font = '600 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(text).slice(0, 26), cv.width / 2, cv.height / 2);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+  sp.position.set(x, y, z); sp.scale.set(scaleX, scaleX * (96 / 512), 1); return sp;
+}
+function setHud(titleStr, latexEqStr, rows) {
+  document.getElementById('hudTitle').textContent = titleStr;
+  const eq = document.getElementById('hudEq'); eq.textContent = latexEqStr || ''; renderMath(eq);
+  const rowsEl = document.getElementById('hudRows'); rowsEl.innerHTML = '';
+  for (const r of rows || []) {
+    const k = document.createElement('div'); k.className = 'k'; k.textContent = r.k;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = r.v;
+    rowsEl.appendChild(k); rowsEl.appendChild(v);
+  }
+}
+function beginChart(label) {
+  chartLabel.textContent = label || '2D analytical plot';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  chartEl.width = 320 * dpr; chartEl.height = 200 * dpr;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartCtx.fillStyle = '#0e1726'; chartCtx.fillRect(0, 0, 320, 200);
+  return chartCtx;
+}
+function appendInlineCode(parent, line) {
+  const parts = String(line).split(/(`[^`]+`)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.length >= 2 && p.startsWith('`') && p.endsWith('`')) {
+      const code = document.createElement('code'); code.textContent = p.slice(1, -1); parent.appendChild(code);
+    } else parent.appendChild(document.createTextNode(p));
+  }
+}
+function renderProse(container, text) {
+  const wrap = document.createElement('div'); wrap.className = 'prose';
+  for (const blk of String(text || '').trim().split(/\n{2,}/)) {
+    const clean = blk.trim(); if (!clean) continue;
+    const p = document.createElement('p'); appendInlineCode(p, clean.replace(/\n+/g, ' ')); wrap.appendChild(p);
+  }
+  container.appendChild(wrap);
+}
+
+let srState = (() => { try { return JSON.parse(localStorage.getItem(SR_KEY) || '{}') || {}; } catch (_) { return {}; } })();
+const srCatalog = new Map();
+const requeueIds = [];
+function saveSr() { try { localStorage.setItem(SR_KEY, JSON.stringify(srState)); } catch (_) {} }
+function registerSr(c) { if (c && c.id) srCatalog.set(c.id, c); }
+function getDue() {
+  const now = Date.now(), due = [];
+  for (const [id, c] of srCatalog.entries()) { const r = srState[id]; if (r && r.dueAt != null && r.dueAt <= now) due.push(c); }
+  for (const id of requeueIds) { const c = srCatalog.get(id); if (c && !due.includes(c)) due.unshift(c); }
+  return due;
+}
+function updateSrBtn() { const d = getDue().length; srOpenBtn.textContent = `Review Due: ${d}`; srOpenBtn.classList.toggle('due', d > 0); }
+function rateSr(card, rating) {
+  const now = Date.now(), prev = srState[card.id] || { box: 0, reps: 0 };
+  let box = prev.box || 0, dueAt = now;
+  if (rating === 'again') { box = 0; dueAt = now; if (!requeueIds.includes(card.id)) requeueIds.push(card.id); }
+  else if (rating === 'hard') { box = Math.max(1, box); dueAt = now + 300e3; }
+  else if (rating === 'good') { box = Math.min(5, box + 1); dueAt = now + SR_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  else { box = Math.min(5, box + 2); dueAt = now + EASY_INT[box]; const i = requeueIds.indexOf(card.id); if (i >= 0) requeueIds.splice(i, 1); }
+  srState[card.id] = { ...prev, box, reps: (prev.reps || 0) + 1, lastRating: rating, dueAt };
+  saveSr(); updateSrBtn(); refreshRequeueBox();
+}
+function _fmtSrTs(ms) {
+  try { return new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch (_) { return String(ms); }
+}
+function saveSrAnswer(card, idx) {
+  const prev = srState[card.id] || { box: 0, reps: 0 };
+  srState[card.id] = { ...prev, lastAnswer: idx, answeredAt: Date.now() };
+  saveSr();
+}
+function buildSrCardEl(card, badge) {
+  registerSr(card);
+  const el = document.createElement('div'); el.className = 'sr-card';
+  const _savedSr = srState[card.id] || {};
+  if (_savedSr.answeredAt) { el.title = `Answered: ${_fmtSrTs(_savedSr.answeredAt)}`; }
+  el.addEventListener('click', (ev) => {
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const idx = btns.indexOf(ev.target.closest('button'));
+    if (idx < 0 || idx >= (card.options || []).length) return;
+    saveSrAnswer(card, idx);
+    const tsLabel = `Answered: ${_fmtSrTs(srState[card.id].answeredAt)}`;
+    el.title = tsLabel;
+    btns.forEach((b, bi) => {
+      b.classList.toggle('quiz-answered-saved', bi === idx);
+      if (bi === idx) b.title = tsLabel; else b.removeAttribute('title');
+    });
+  }, true);
+  setTimeout(() => {
+    const s = srState[card.id];
+    if (!s || s.lastAnswer == null) return;
+    const btns = Array.from(el.querySelectorAll('button')).filter((b) => !/^(Again|Hard|Good|Easy)$/i.test((b.textContent || '').trim()));
+    const b = btns[s.lastAnswer];
+    if (b) {
+      b.classList.add('quiz-answered-saved');
+      if (s.answeredAt) b.title = `Answered: ${_fmtSrTs(s.answeredAt)}`;
+    }
+  }, 0);
+  const head = document.createElement('div'); head.className = 'sr-head';
+  const b1 = document.createElement('span'); b1.className = 'sr-badge'; b1.textContent = badge || 'Recall Check'; head.appendChild(b1);
+  if (card.spiralFrom) { const b2 = document.createElement('span'); b2.className = 'sr-badge spiral'; b2.textContent = `Spiral | ${card.spiralFrom}`; head.appendChild(b2); }
+  el.appendChild(head);
+  const q = document.createElement('div'); q.className = 'sr-q'; appendInlineCode(q, card.q || ''); el.appendChild(q);
+  const opts = document.createElement('div'); opts.className = 'sr-opts';
+  const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+  const ans = Number(card.answer ?? card.ans ?? 0), btns = [];
+  (card.options || []).forEach((optText, i) => {
+    const btn = document.createElement('button'); btn.type = 'button'; appendInlineCode(btn, optText);
+    btn.addEventListener('click', () => {
+      btns.forEach((b) => { b.disabled = true; });
+      if (i === ans) btn.classList.add('correct'); else { btn.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); }
+      fb.style.display = 'block'; fb.innerHTML = ''; appendInlineCode(fb, card.explain || '');
+      if (card.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${card.ref}`; fb.appendChild(r); }
+      const rrow = document.createElement('div'); rrow.className = 'rate-row';
+      const lbl = document.createElement('span'); lbl.textContent = 'Confidence:'; rrow.appendChild(lbl);
+      const stSpan = document.createElement('span'); stSpan.style.marginLeft = '6px';
+      [['again','Again','r-again'],['hard','Hard','r-hard'],['good','Good','r-good'],['easy','Easy','r-easy']].forEach(([k,t,c]) => {
+        const rb = document.createElement('button'); rb.type = 'button'; rb.className = `rate-btn ${c}`; rb.textContent = t;
+        rb.addEventListener('click', () => { rateSr(card, k); stSpan.textContent = k === 'again' ? 'Queued before Final Quiz.' : `Saved (${t}).`; });
+        rrow.appendChild(rb);
+      });
+      rrow.appendChild(stSpan); fb.appendChild(rrow);
+    });
+    btns.push(btn); opts.appendChild(btn);
+  });
+  el.appendChild(opts); el.appendChild(fb); return el;
+}
+
+(DATA.overview.srQuizzes || []).forEach(registerSr);
+(DATA.edgeSrQuizzes || []).forEach(registerSr);
+(DATA.files || []).forEach((f) => (f.srQuizzes || []).forEach(registerSr));
+
+function buildCodeFrame(hunk) {
+  const frame = document.createElement('div'); frame.className = 'code-frame';
+  const bar = document.createElement('div'); bar.className = 'code-bar';
+  const meta = document.createElement('span'); meta.textContent = `${hunk.file}  ${hunk.hunkHeader || ''}`;
+  const tgrp = document.createElement('div'); tgrp.className = 'toggle-grp';
+  const bDiff = document.createElement('button'); bDiff.type = 'button'; bDiff.textContent = 'Diff'; bDiff.className = 'on';
+  const bClean = document.createElement('button'); bClean.type = 'button'; bClean.textContent = 'Clean Final';
+  tgrp.appendChild(bDiff); tgrp.appendChild(bClean); bar.appendChild(meta); bar.appendChild(tgrp);
+  const body = document.createElement('div'); body.className = 'code-lines';
+  const renderLines = (mode) => {
+    body.innerHTML = ''; bDiff.classList.toggle('on', mode === 'diff'); bClean.classList.toggle('on', mode === 'clean');
+    for (const ln of (mode === 'diff' ? (hunk.diff || '') : (hunk.clean || '')).split('\n')) {
+      const div = document.createElement('div'); div.className = 'c-ln';
+      if (mode === 'diff') {
+        if (ln.startsWith('@@') || ln.startsWith('diff ') || ln.startsWith('+++') || ln.startsWith('---')) div.classList.add('d-hdr');
+        else if (ln.startsWith('+')) div.classList.add('d-add');
+        else if (ln.startsWith('-')) div.classList.add('d-del');
+        else div.classList.add('d-ctx');
+      } else div.classList.add('d-ctx');
+      div.textContent = ln; body.appendChild(div);
+    }
+  };
+  bDiff.addEventListener('click', () => renderLines('diff'));
+  bClean.addEventListener('click', () => renderLines('clean'));
+  renderLines('diff'); frame.appendChild(bar); frame.appendChild(body); return frame;
+}
+
+let requeueMount = null;
+function refreshRequeueBox() {
+  if (!requeueMount) return;
+  requeueMount.innerHTML = '';
+  if (!requeueIds.length) { requeueMount.style.display = 'none'; return; }
+  requeueMount.style.display = 'block';
+  const h = document.createElement('h3'); h.textContent = `Re-Queue Checkpoints (${requeueIds.length} marked Again)`;
+  requeueMount.appendChild(h);
+  requeueIds.slice().forEach((id) => { const c = srCatalog.get(id); if (c) requeueMount.appendChild(buildSrCardEl(c, 'Re-Queue Recall')); });
+}
+
+let litBuilt = false;
+function buildLiteratePane() {
+  if (litBuilt) { refreshRequeueBox(); return; }
+  litBuilt = true; litInner.innerHTML = ''; fileJumpList.innerHTML = '';
+  const intro = document.createElement('div'); intro.className = 'lit-intro';
+  const h2 = document.createElement('h2'); h2.textContent = 'Show Me the Code - Literate Code Diffs'; intro.appendChild(h2);
+  renderProse(intro, 'Files and hunks are sequenced with implementation files first and tests last.');
+  litInner.appendChild(intro);
+  const files = DATA.files || [];
+  files.forEach((fObj, fi) => {
+    const secId = `file-sec-${fi}`, sec = document.createElement('section'); sec.className = 'file-section'; sec.id = secId;
+    const jb = document.createElement('button'); jb.type = 'button'; jb.className = 'file-jump';
+    jb.textContent = `${fi + 1}. ${fObj.file} (${(fObj.hunks || []).length} hunks)`;
+    jb.addEventListener('click', () => { const t = document.getElementById(secId); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    fileJumpList.appendChild(jb);
+    const brief = document.createElement('div'); brief.className = 'file-briefing';
+    const btag = document.createElement('div'); btag.className = 'brief-tag'; btag.textContent = `Pre-File Briefing | File ${fi + 1} of ${files.length}`;
+    const fp = document.createElement('div'); fp.className = 'file-path'; fp.textContent = fObj.file;
+    brief.appendChild(btag); brief.appendChild(fp); renderProse(brief, fObj.briefing || ''); sec.appendChild(brief);
+    const srByStep = new Map(), unplaced = [];
+    for (const q of fObj.srQuizzes || []) {
+      if (q.afterStepId) { if (!srByStep.has(q.afterStepId)) srByStep.set(q.afterStepId, []); srByStep.get(q.afterStepId).push(q); }
+      else unplaced.push(q);
+    }
+    for (const h of fObj.hunks || []) {
+      const hb = document.createElement('div'); hb.className = 'hunk-block'; const note = h.note || {};
+      if (note.whyNow) { const wn = document.createElement('div'); wn.className = 'why-now'; wn.textContent = `Why now: ${note.whyNow}`; hb.appendChild(wn); }
+      if (note.beforeProse) renderProse(hb, note.beforeProse);
+      hb.appendChild(buildCodeFrame(h));
+      if (note.afterProse) renderProse(hb, note.afterProse);
+      (srByStep.get(h.id) || []).forEach((sq) => hb.appendChild(buildSrCardEl(sq, 'Spaced Recall')));
+      sec.appendChild(hb);
+    }
+    unplaced.forEach((sq) => sec.appendChild(buildSrCardEl(sq, 'File Boundary Recall')));
+    litInner.appendChild(sec);
+  });
+  requeueMount = document.createElement('div'); requeueMount.className = 'requeue-box'; requeueMount.style.display = 'none';
+  litInner.appendChild(requeueMount); refreshRequeueBox();
+}
+
+let fqBuilt = false;
+function buildFinalQuizPane() {
+  if (fqBuilt) return;
+  fqBuilt = true; fqInner.innerHTML = '';
+  const items = DATA.finalQuiz || []; let score = 0; const done = new Set();
+  const head = document.createElement('div'); head.className = 'fq-head';
+  const h2 = document.createElement('h2'); h2.textContent = 'Final Quiz - 5 Questions (Medium Difficulty)';
+  const sc = document.createElement('span'); sc.className = 'score-pill'; sc.textContent = `Score: 0 / ${items.length}`;
+  head.appendChild(h2); head.appendChild(sc); fqInner.appendChild(head);
+  items.forEach((item, qi) => {
+    const srCard = { id: `final-q-${qi + 1}`, q: item.q, options: item.options, answer: item.answer, explain: item.explain, ref: item.ref };
+    registerSr(srCard);
+    const box = document.createElement('div'); box.className = 'fq-item';
+    const q = document.createElement('div'); q.className = 'fq-q'; appendInlineCode(q, `${qi + 1}. ${item.q}`); box.appendChild(q);
+    const opts = document.createElement('div'); opts.className = 'fq-opts';
+    const fb = document.createElement('div'); fb.className = 'sr-feedback'; fb.style.display = 'none';
+    const ans = Number(item.answer ?? item.ans ?? 0), btns = [];
+    (item.options || []).forEach((oTxt, oi) => {
+      const b = document.createElement('button'); b.type = 'button'; appendInlineCode(b, oTxt);
+      b.addEventListener('click', () => {
+        if (done.has(qi)) return; done.add(qi); btns.forEach((x) => { x.disabled = true; });
+        const ok = oi === ans;
+        if (ok) { b.classList.add('correct'); score++; } else { b.classList.add('wrong'); if (btns[ans]) btns[ans].classList.add('correct'); rateSr(srCard, 'again'); }
+        sc.textContent = `Score: ${score} / ${items.length}`; fb.style.display = 'block'; fb.innerHTML = '';
+        appendInlineCode(fb, (ok ? '' : 'Added to SR Review queue. ') + (item.explain || ''));
+        if (item.ref) { const r = document.createElement('div'); r.className = 'ref-tag'; r.textContent = `Ref: ${item.ref}`; fb.appendChild(r); }
+      });
+      btns.push(b); opts.appendChild(b);
+    });
+    box.appendChild(opts); box.appendChild(fb); fqInner.appendChild(box);
+  });
+}
+
+const edgeMap = DATA.overview.edgeCases || {};
+const edgeKeys = Object.keys(edgeMap);
+const commitLabel = DATA.commitSha || 'ae1d76a';
+
+const modules = [
+  {
+    id: 'background', title: '1. System Background', kind: 'visual', trayDefaultOpen: true, trayLabel: `System Background (Before ${commitLabel})`,
+    controls: [
+      { id: 'waveCount', label: 'Pipeline stages', type: 'range', min: 2, max: 6, step: 1, value: Math.min(Math.max((DATA.files || []).length + 2, 3), 6) },
+      { id: 'failWave', label: 'Fail at stage (0 = none)', type: 'range', min: 0, max: 6, step: 1, value: 3 }
+    ],
+    build() { camera.position.set(7.5, 5.5, 9.5); controls.target.set(0, 0.8, 0); this.refs = { group: new THREE.Group(), arrow: addArrowField([], 0xff6b6b) }; content.add(this.refs.group, this.refs.arrow); },
+    update() {
+      const n = this.state.waveCount, failAt = Math.min(this.state.failWave, n); disposeGroup(this.refs.group);
+      this.refs.group.add(makeBox(n * 2.1 + 1, 0.25, 2.2, 0x1b2c47, 0, 0.12, 0));
+      this.refs.group.add(makeLabel('change scope (before)', '#8fa3bf', 0, 0.3, 1.85, 4.0));
+      for (let i = 1; i <= n; i++) {
+        const x = (i - (n + 1) / 2) * 2.0, failed = failAt > 0 && i === failAt, skipped = failAt > 0 && i > failAt;
+        this.refs.group.add(makeBox(1.25, failed ? 1.45 : 1.0, 1.25, failed ? 0xff6b6b : (skipped ? 0x334155 : 0x7fd1ff), x, failed ? 0.98 : 0.75, 0, skipped ? 0.55 : 1));
+        this.refs.group.add(makeLabel(`step-${i}`, failed ? '#fecaca' : '#e6edf7', x, failed ? 2.0 : 1.55, 0, 1.6));
+      }
+      if (failAt > 1) {
+        const fx = (failAt - (n + 1) / 2) * 2.0, sx = (1 - (n + 1) / 2) * 2.0;
+        this.refs.arrow.setVectors([{ origin: new THREE.Vector3(fx, 2.15, 0), dir: new THREE.Vector3(sx - fx, 0, 0), len: Math.abs(fx - sx), color: 0xff6b6b }]);
+      } else this.refs.arrow.setVectors([]);
+      const lost = failAt > 0 ? (failAt - 1) : 0, tot = n + lost;
+      const ctx = beginChart('Rework cost on failure');
+      ctx.strokeStyle = '#24344d'; ctx.strokeRect(26, 22, 272, 140);
+      for (let i = 1; i <= n; i++) {
+        const bw = 240 / n - 8, bx = 36 + (i - 1) * (240 / n);
+        ctx.fillStyle = (failAt > 0 && i < failAt) ? '#f59e0b' : (failAt === i ? '#ff6b6b' : '#7fd1ff');
+        ctx.fillRect(bx, 84, bw, 68);
+        if (failAt > 0 && i < failAt) { ctx.fillStyle = 'rgba(255,107,107,0.45)'; ctx.fillRect(bx, 40, bw, 44); }
+        ctx.fillStyle = '#8fa3bf'; ctx.font = '10px monospace'; ctx.fillText(`S${i}`, bx + 4, 178);
+      }
+      ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace';
+      ctx.fillText(failAt > 0 ? `S${failAt} fails -> re-run S1..S${Math.max(failAt - 1, 1)}` : 'No failure (clean run)', 26, 16);
+      setHud(`Before ${commitLabel}`, '$T_{\\text{old}} = \\sum t_i + T_{\\text{redo}}$', [{ k: 'stages', v: String(n) }, { k: 're-run lost', v: `${lost.toFixed(1)}u` }, { k: 'total time', v: `${tot.toFixed(1)}u` }, { k: 'files', v: String((DATA.files || []).length) }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.backgroundProse || '');
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[0], 'Background Recall'));
+    }
+  },
+  {
+    id: 'intuition', title: '2. Intuition & Trade-Offs', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Intuition & Architectural Trade-Offs',
+    controls: [
+      { id: 'focusIdx', label: 'Focus file index (0 = all)', type: 'range', min: 0, max: Math.max((DATA.files || []).length, 1), step: 1, value: 0 },
+      { id: 'costMult', label: 'Complexity multiplier', type: 'range', min: 2, max: 6, step: 1, value: 4 }
+    ],
+    build() { camera.position.set(7.8, 5.8, 9.6); controls.target.set(0, 1.2, 0); this.refs = { group: new THREE.Group() }; content.add(this.refs.group); },
+    update() {
+      const st = this.state, files = DATA.files || []; disposeGroup(this.refs.group);
+      const colors = [0x7fd1ff, 0x3ddc84, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf];
+      const shown = files.slice(0, 6);
+      const span = Math.max((shown.length - 1) * 2.4, 2.4);
+      shown.forEach((fObj, idx) => {
+        const x = shown.length === 1 ? 0 : (idx * 2.4 - span / 2);
+        const h = Math.min(1.4 + (fObj.hunks || []).length * 0.25, 3.6);
+        const on = st.focusIdx === 0 || st.focusIdx === idx + 1;
+        this.refs.group.add(makeBox(1.6, h, 1.6, colors[idx % colors.length], x, h / 2, 0, on ? 0.95 : 0.25));
+        const shortName = String(fObj.file || '').split('/').pop();
+        this.refs.group.add(makeLabel(shortName, on ? '#ffffff' : '#64748b', x, h + 0.55, 0, 2.3));
+      });
+      this.refs.group.add(makeBox(Math.max(span + 3.2, 5.2), 0.24, 3.0, 0x16233a, 0, -0.1, 0));
+      const totalHunks = files.reduce((a, f) => a + (f.hunks || []).length, 0);
+      const m = st.costMult, beforeC = totalHunks * m, afterC = totalHunks * (m * 0.45), maxC = Math.max(beforeC, afterC, 1);
+      const ctx = beginChart('Change footprint'); ctx.fillStyle = '#e6edf7'; ctx.font = '11px monospace'; ctx.fillText(`Hunks across ${files.length} file(s)`, 20, 18);
+      ctx.fillStyle = '#ff6b6b'; const bw = (beforeC / maxC) * 195; ctx.fillRect(102, 52, bw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Unstructured', 12, 72); ctx.fillText(`${beforeC.toFixed(0)}`, 108 + Math.min(bw, 165), 72);
+      ctx.fillStyle = '#3ddc84'; const aw = (afterC / maxC) * 195; ctx.fillRect(102, 112, aw, 32);
+      ctx.fillStyle = '#cbd5e1'; ctx.fillText('Refactored', 12, 132); ctx.fillText(`${afterC.toFixed(0)}`, 108 + aw, 132);
+      // HUD removed: Architecture Overview (H = sum h_i)
+      trayBody.innerHTML = ''; renderProse(trayBody, DATA.overview.intuitionProse || '');
+      if ((DATA.overview.alternatives || []).length) {
+        const g = document.createElement('div'); g.className = 'tradeoff-grid';
+        for (const alt of DATA.overview.alternatives) {
+          const c = document.createElement('div'); c.className = 'to-card';
+          const h = document.createElement('h4'); h.textContent = `Rejected: ${alt.name}`; c.appendChild(h);
+          const p = document.createElement('div'); appendInlineCode(p, alt.whyNot || ''); c.appendChild(p); g.appendChild(c);
+        }
+        trayBody.appendChild(g);
+      }
+      if (DATA.overview.srQuizzes && DATA.overview.srQuizzes[1]) trayBody.appendChild(buildSrCardEl(DATA.overview.srQuizzes[1], 'Intuition Recall'));
+    }
+  },
+  { id: 'walkthrough', title: '3. Show Me the Code', kind: 'literate' },
+  {
+    id: 'edge_cases', title: '4. Edge Cases & Recovery', kind: 'visual', trayDefaultOpen: true, trayLabel: 'Failure Scenario & Recovery Path',
+    controls: edgeKeys.length ? [{ id: 'scenario', label: 'Scenario', type: 'select', value: edgeKeys[0], options: edgeKeys.map((k) => ({ value: k, label: (edgeMap[k] && edgeMap[k].title) || k })) }] : [],
+    build() { camera.position.set(7.5, 5.2, 10.0); controls.target.set(0, 1.0, 0); this.refs = { group: new THREE.Group(), arrows: addArrowField([], 0xfbbf24) }; content.add(this.refs.group, this.refs.arrows); },
+    update() {
+      const id = this.state.scenario || edgeKeys[0] || 'default'; disposeGroup(this.refs.group);
+      const entry = edgeMap[id] || { title: id, invariant: '', prose: '' };
+      const keys = edgeKeys.length ? edgeKeys : [id], arrows = [];
+      this.refs.group.add(makeBox(1.5, 0.9, 1.5, 0x7fd1ff, -3.5, 0.9, 0)); this.refs.group.add(makeLabel('trigger', '#7fd1ff', -3.5, 1.8, 0, 1.8));
+      const mid = (keys.length - 1) / 2;
+      keys.forEach((k, idx) => {
+        const z = (idx - mid) * 1.8, on = k === id;
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0xfbbf24 : 0x1e2a3d, 0.2, 0.75, z, on ? 0.98 : 0.45));
+        this.refs.group.add(makeBox(1.4, 0.75, 1.1, on ? 0x3ddc84 : 0x16233a, 3.6, 0.75, z, on ? 0.98 : 0.4));
+        if (on) {
+          this.refs.group.add(makeLabel(entry.short || k, '#fde68a', 0.2, 1.55, z, 2.5));
+          this.refs.group.add(makeLabel('safe exit', '#3ddc84', 3.6, 1.55, z, 2.0));
+          arrows.push({ origin: new THREE.Vector3(-2.6, 0.85, 0), dir: new THREE.Vector3(2.1, 0, z), len: Math.hypot(2.1, z), color: 0xfbbf24 });
+          arrows.push({ origin: new THREE.Vector3(1.0, 0.75, z), dir: new THREE.Vector3(1, 0, 0), len: 1.8, color: 0x3ddc84 });
+        }
+      });
+      this.refs.arrows.setVectors(arrows);
+      const ctx = beginChart('Recovery state flow');
+      [['Trigger','#7fd1ff',14],['Guard','#fbbf24',114],['Recovered','#3ddc84',214]].forEach(([t,c,bx]) => { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(bx, 72, 92, 46); ctx.fillStyle = c; ctx.font = 'bold 11px monospace'; ctx.fillText(t, bx + 14, 99); });
+      ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px monospace'; ctx.fillText(String(entry.title || id).slice(0, 36), 14, 28); ctx.fillText(String(entry.invariant || '').slice(0, 38), 14, 152);
+      setHud(entry.title || id, '', [{ k: 'scenario', v: id }, { k: 'invariant', v: entry.invariant || 'handled' }]);
+      trayBody.innerHTML = ''; renderProse(trayBody, entry.prose || '');
+      if (DATA.edgeSrQuizzes && DATA.edgeSrQuizzes[0]) trayBody.appendChild(buildSrCardEl(DATA.edgeSrQuizzes[0], 'Edge-Case Spiral Recall'));
+    }
+  },
+  { id: 'final_quiz', title: '5. Final Quiz (5 Medium)', kind: 'quiz' }
+];
+
+let activeMod = null;
+function buildControls(mod) {
+  controlsEl.innerHTML = ''; const list = mod.controls || []; controlsEl.style.display = list.length ? 'flex' : 'none';
+  for (const c of list) {
+    const wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (c.type === 'range') {
+      const top = document.createElement('div'); top.className = 'ctrl-top';
+      const lbl = document.createElement('span'); lbl.textContent = c.label;
+      const val = document.createElement('strong'); val.textContent = String(mod.state[c.id]);
+      top.appendChild(lbl); top.appendChild(val);
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = c.min; inp.max = c.max; inp.step = c.step; inp.value = mod.state[c.id];
+      inp.addEventListener('input', () => { mod.state[c.id] = parseFloat(inp.value); val.textContent = String(mod.state[c.id]); mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(inp);
+    } else if (c.type === 'select') {
+      const top = document.createElement('div'); top.className = 'ctrl-top'; const lbl = document.createElement('span'); lbl.textContent = c.label; top.appendChild(lbl);
+      const sel = document.createElement('select');
+      for (const o of c.options) { const opt = document.createElement('option'); opt.value = o.value; opt.textContent = o.label; sel.appendChild(opt); }
+      sel.value = mod.state[c.id]; sel.addEventListener('change', () => { mod.state[c.id] = sel.value; mod.update(); });
+      wrap.appendChild(top); wrap.appendChild(sel);
+    } else if (c.type === 'check') {
+      const lbl = document.createElement('label'); lbl.className = 'chk';
+      const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!mod.state[c.id];
+      inp.addEventListener('change', () => { mod.state[c.id] = inp.checked; mod.update(); });
+      const txt = document.createElement('span'); txt.textContent = c.label;
+      lbl.appendChild(inp); lbl.appendChild(txt); wrap.appendChild(lbl);
+    }
+    controlsEl.appendChild(wrap);
+  }
+}
+function resize() { const w = Math.max(threeHost.clientWidth, 1), h = Math.max(threeHost.clientHeight, 1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setTrayOpen(open) { proseTray.classList.toggle('collapsed', !open); if (trayToggleBtn) trayToggleBtn.textContent = open ? 'Collapse' : 'Expand'; setTimeout(resize, 20); }
+if (trayToggleBtn) trayToggleBtn.addEventListener('click', () => setTrayOpen(proseTray.classList.contains('collapsed')));
+
+function loadModule(mod) {
+  activeMod = mod;
+  listEl.querySelectorAll('li').forEach((li) => li.classList.toggle('active', li.dataset.id === mod.id));
+  if (mod.kind === 'literate') {
+    visualWrap.style.display = 'none'; finalQuizPane.style.display = 'none'; literatePane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'flex';
+    sideNote.textContent = 'Reading order: implementation files first, tests last.';
+    buildLiteratePane(); return;
+  }
+  if (mod.kind === 'quiz') {
+    visualWrap.style.display = 'none'; literatePane.style.display = 'none'; finalQuizPane.style.display = 'block';
+    hudEl.style.display = 'none'; controlsEl.style.display = 'none'; fileJumpWrap.style.display = 'none';
+    sideNote.textContent = `5 medium-difficulty synthesis questions grounded in ${commitLabel}.`;
+    buildFinalQuizPane(); return;
+  }
+  literatePane.style.display = 'none'; finalQuizPane.style.display = 'none'; visualWrap.style.display = 'flex';
+  hudEl.style.display = 'block'; fileJumpWrap.style.display = 'none'; sideNote.textContent = '';
+  trayTitle.textContent = mod.trayLabel || mod.title; setTrayOpen(Boolean(mod.trayDefaultOpen));
+  disposeGroup(content); mod.state = mod.state || {};
+  for (const c of mod.controls || []) { if (!(c.id in mod.state)) mod.state[c.id] = c.value; }
+  resize(); mod.build(); buildControls(mod); mod.update();
+}
+for (const mod of modules) { const li = document.createElement('li'); li.textContent = mod.title; li.dataset.id = mod.id; li.addEventListener('click', () => loadModule(mod)); listEl.appendChild(li); }
+srOpenBtn.addEventListener('click', () => {
+  srModalBody.innerHTML = ''; const due = getDue();
+  if (!due.length) { const p = document.createElement('div'); p.className = 'prose'; p.textContent = 'No cards due right now.'; srModalBody.appendChild(p); }
+  else due.forEach((c) => srModalBody.appendChild(buildSrCardEl(c, 'Due Review')));
+  srModal.classList.add('open');
+});
+srCloseBtn.addEventListener('click', () => srModal.classList.remove('open'));
+srModal.addEventListener('click', (e) => { if (e.target === srModal) srModal.classList.remove('open'); });
+srResetBtn.addEventListener('click', () => { srState = {}; requeueIds.length = 0; saveSr(); updateSrBtn(); refreshRequeueBox(); });
+updateSrBtn();
+window.addEventListener('resize', resize);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(threeHost);
+loadModule(modules[0]);
+setThreeHidden(true);
+let last = performance.now();
+function animate(now) {
+  const dt = Math.min(((now || performance.now()) - last) / 1000, 0.05); last = now || performance.now();
+  if (visualWrap.style.display !== 'none') { if (activeMod && activeMod.tick) activeMod.tick(dt); controls.update(); renderer.render(scene, camera); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
