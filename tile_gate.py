@@ -362,7 +362,9 @@ def _clamp_lease_ttl(requested: object) -> int:
 
 
 def _issue_token(user_id: str, doc_id: str, session_id: str,
-                 ttl: int = LEASE_TTL) -> str:
+                 ttl: int = LEASE_TTL,
+                 device_id: str | None = None,
+                 key_epoch: int | None = None) -> str:
     now = int(time.time())
     payload = {
         "sub": user_id,
@@ -372,6 +374,10 @@ def _issue_token(user_id: str, doc_id: str, session_id: str,
         "iat": now,
         "exp": now + ttl,
     }
+    if device_id:
+        payload["device_id"] = device_id
+    if key_epoch is not None:
+        payload["key_epoch"] = int(key_epoch)
     return jwt.encode(payload, _secret(), algorithm="HS256")
 
 
@@ -829,8 +835,22 @@ async def lease(request: Request):
     finally:
         doc.close()
 
+    device_id = str(body.get("device_id") or body.get("did") or "").strip() or None
+    key_epoch = None
+    try:
+        from epoch_store import EpochStore
+        epoch_path = os.environ.get("CC_EPOCH_STORE_PATH", "/var/lib/contextcut/key_epochs.sqlite3")
+        state = EpochStore(epoch_path).load(doc_id)
+        if state is not None:
+            key_epoch = int(state.key_epoch)
+    except Exception:
+        key_epoch = None
+
     return {
-        "lease_token": _issue_token(user_id, doc_id, session_id, ttl=ttl),
+        "lease_token": _issue_token(
+            user_id, doc_id, session_id, ttl=ttl,
+            device_id=device_id, key_epoch=key_epoch,
+        ),
         "session_id": session_id,
         "expires_in": ttl,
         "page_count": page_count,
@@ -858,7 +878,11 @@ async def renew(request: Request):
     _audit("LEASE_RENEWED", session_id, payload["sub"], payload["doc"],
            auth_mode="lease_token")
     return {
-        "lease_token": _issue_token(payload["sub"], payload["doc"], session_id),
+        "lease_token": _issue_token(
+            payload["sub"], payload["doc"], session_id,
+            device_id=payload.get("device_id") or payload.get("did"),
+            key_epoch=payload.get("key_epoch"),
+        ),
         "session_id": session_id,
         "expires_in": LEASE_TTL,
     }
