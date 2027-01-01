@@ -207,7 +207,8 @@ def _spv_fixtures():
 
     txid_a = bytes.fromhex("11" * 32)
     txid_b = bytes.fromhex("22" * 32)
-    merkle_root = dsha(txid_a + txid_b)
+    merkle_root = hashlib.sha256(
+        hashlib.sha256(txid_a[::-1] + txid_b[::-1]).digest()).digest()
     header = (
         (1).to_bytes(4, "little")
         + b"\x00" * 32
@@ -218,7 +219,7 @@ def _spv_fixtures():
     )
     assert len(header) == 80
     expected_blockhash = dsha(header)[::-1].hex()
-    return txid_a.hex(), expected_blockhash, header.hex()
+    return txid_a[::-1].hex(), expected_blockhash, header.hex()
 
 
 def _serve_spv(header_hex: str, proof: dict):
@@ -269,6 +270,33 @@ def test_spv_templates_valid_loopback(monkeypatch):
         assert result["header_ok"] is True
         assert result["merkle_ok"] is True
         assert result["error"] is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_spv_templates_blockhash_mismatch_fails_closed(monkeypatch):
+    import chain_observer
+
+    txid_a, expected_blockhash, header_hex = _spv_fixtures()
+    wrong_blockhash = "ef" * 32
+    proof = {"index": 0, "siblings": [{"hash": "22" * 32, "pos": "R"}],
+             "merkle_root": None, "blockhash": wrong_blockhash}
+    server, thread = _serve_spv(header_hex, proof)
+    try:
+        port = server.server_address[1]
+        monkeypatch.setenv("BSV_HEADER_URL_TEMPLATE",
+                           f"http://127.0.0.1:{port}/header/{{blockhash}}")
+        monkeypatch.setenv("BSV_MERKLE_PROOF_URL_TEMPLATE",
+                           f"http://127.0.0.1:{port}/proof/{{txid}}")
+        result = chain_observer.verify_tx_spv_via_templates(
+            txid_a, expected_blockhash, timeout=5)
+        assert result["header_ok"] is True
+        assert result["merkle_ok"] is False
+        assert result["spv_verified"] is False
+        assert isinstance(result["error"], str)
+        assert "blockhash mismatch" in result["error"]
     finally:
         server.shutdown()
         server.server_close()
