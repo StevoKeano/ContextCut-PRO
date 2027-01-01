@@ -656,13 +656,14 @@ def _lease_identity_ok(payload: dict, doc_id: str) -> JSONResponse | None:
     if epoch_store_path:
         try:
             from epoch_store import EpochStore
-            store = EpochStore(epoch_store_path)
-            device_id = payload.get("device_id") or payload.get("did")
-            if device_id and store.is_device_retired(doc_id, device_id):
-                return JSONResponse({"error": "DEVICE_RETIRED"}, status_code=403)
-            token_epoch = payload.get("key_epoch")
-            if token_epoch is not None and store.is_stale_epoch(doc_id, int(token_epoch)):
-                return JSONResponse({"error": "STALE_EPOCH"}, status_code=403)
+            state = EpochStore(epoch_store_path).load(doc_id)
+            if state is not None:
+                device_id = payload.get("device_id") or payload.get("did")
+                if device_id and device_id in state.retired_devices:
+                    return JSONResponse({"error": "DEVICE_RETIRED"}, status_code=403)
+                token_epoch = payload.get("key_epoch")
+                if token_epoch is not None and int(token_epoch) < state.key_epoch:
+                    return JSONResponse({"error": "STALE_EPOCH"}, status_code=403)
         except Exception:
             return JSONResponse({"error": "epoch store check failed"}, status_code=503)
     return None
