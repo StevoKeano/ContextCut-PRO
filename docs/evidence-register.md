@@ -13,3 +13,16 @@ Reviewed: 2026-12-31 | Environment: `openclaw` (`127.0.0.1:8790` live service ke
 - Physical-phone or hardware-attested protected rendering and OS capture/clipboard refusal.
 - End-to-end public-testnet multi-party loan expiry, autonomous return, and dual-provider header/BEEF revalidation.
 - Production SLA/availability guarantees, independent key custody, or external cryptographic audit.
+
+### Track 1–3 Server-Side Parity Additions (`CC-E05`–`CC-E07`)
+
+| ID | Control / Claim | Artifact | Result (UTC) | Honest Caveat / Scope Limit |
+| :--- | :--- | :--- | :--- | :--- |
+| `CC-E05` | Dual-path `bsv_testnet` anchor verification | `scripts/dual_provider_verify_poc.py` | **PASS** — `agreement: true`, `all_passed: true` on batch 1 txid `f6a534ae9e2959cb0f511726305722cf8cb2303bcb917677555b10923a479aef` (`140` confirmations, block `1778007`, blockhash `00000000c3f0714d25d64ee37efbaf2a13d07ac4bbf8732e04d7d8adb2bcf06a`, root `e1c56320f0cc487e882169a46c2147aa7d9abaa384557b74c110976ab3348270`) | Both paths currently query **WhatsOnChain** (`GET /v1/bsv/test/tx/hash/{txid}` JSON + `GET /v1/bsv/test/tx/{txid}/hex` raw hex with case-insensitive root fallback). Proves parser/root consistency without `BSV_TESTNET_WIF`, not two independent upstream indexers. |
+| `CC-E06` | Real-clock timed-loan expiry & auto-return | `scripts/timed_loan_expiry_poc.py` | **PASS** — `2027-01-01T01:48:42Z`–`01:48:47Z` (`ttl_seconds=2`): `pre_expiry_allowed: true`, `post_expiry_denied: true`, `auto_return_recorded: true`, `all_passed: true` | Isolated `TemporaryDirectory` run (zero writes to `/var/lib/contextcut/`). Returned `audit_events` list shows `["LEASE_ISSUED", "TILE_SERVED"]`; confirm whether expiry/auto-return is logged in a separate table or needs an explicit `EXPIRED`/`AUTO_RETURNED` audit event. |
+| `CC-E07` | Multi-party custody transfer & return-only revalidation | `scripts/multi_party_custody_poc.py` | **PASS** — Party A (`73eac7613868972b`) → Party B (`e3ef0575eaed51e4`) → Party A: `mint_party_a`, `transfer_a_to_b`, `party_b_active_custody`, `party_a_denied_active_custody` (`403`), `return_b_to_a`, `party_a_custody_restored`, `party_b_denied_after_return`, `return_only_revalidation` (`A: OK`, `B: DEVICE_RETIRED`), and `custody_chain_valid` (`MINT → TRANSFER → TRANSFER`) all `true` | Isolated `TemporaryDirectory` store with `CC_ANCHOR_BACKEND=noop`; does not broadcast new on-chain transactions or prove live multi-device custody. |
+
+#### Still Not Yet Established
+- **Two independent BSV testnet indexers / header-BEEF SPV proofs** (beyond WhatsOnChain JSON + raw hex).
+- **Native mobile client & OS capture protections** (Android/iOS render journals, screenshot/copy blocking, hardware attestation).
+- **Live multi-party public-testnet loan/return flows** (current `CC-E06` and `CC-E07` runs use isolated `TemporaryDirectory` ledgers and `noop` anchoring).
