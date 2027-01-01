@@ -41,3 +41,5 @@ Reviewed: 2026-12-31 | Environment: `openclaw` (`127.0.0.1:8790` live service ke
 - **Distributed multi-host threshold committee & key-ceremony ops** (current `CC-E10` PoC is an in-process 3-node stdlib simulation without network transport, HSM-backed shares, or automated share rotation/persistence).
 
 > **Scope Boundary:** ContextCut-PRO Vault establishes server-side cryptographic custody, epoch gating, timed-loan expiry, `bsv_testnet` anchor-verification parity, adversarial refusal checks, observer `STATE_UNCERTAIN` gating, and in-process 2-of-3 threshold-committee simulation (`CC-E01`–`CC-E10`) without claiming native Android/iOS clients, OS-level screenshot/capture blocking, or Play Integrity / App Attest hardware attestation.
+
+- [step7-20270101-778424] Step 7 restart verified: `tile-gate.service` active (`MainPID=778424`, `WorkingDirectory=/home/steve/dev/ContextCut-PRO`), `/api/health` 200 OK, `tile_viewer.html?doc=seller.pdf` (`sid: d5aa9a573fc74a129a5e7066e35aa714`) 200 OK with tiles 0/2 serving 200 OK and pages 3-14 404; Vault files synced to `~/contextcut/` with `$SNAP` and `contextcut_runtime.tgz` (`c103e681...`) retained.
