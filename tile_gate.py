@@ -1214,6 +1214,7 @@ import ballot_crypto as _kg_ballot
 import unlinkable_token as _kg_token
 
 _KG_ELECTION_ID = "keangauss-preview-001"
+_KG_PARAMS, _KG_PRIV_X, _KG_PUB_H = _kg_ballot.generate_keypair()
 _KG_SIGNER_SECRET = b"keangauss-preview-secret"
 _KG_SIGNER_PUBKEY_HEX = "00" * 32
 _KG_NULLIFIER_DB = _vault_dir() / "keangauss_nullifiers.sqlite3"
@@ -1237,6 +1238,19 @@ async def keangauss_preview():
     html = Path(__file__).resolve().parent / "tile_viewer_keangauss_preview.html"
     if not html.is_file():
         return JSONResponse({"error": "tile_viewer_keangauss_preview.html not found"},
+                            status_code=404)
+    return Response(
+        content=html.read_text(encoding="utf-8"),
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+@app.get("/keangauss-admin")
+async def keangauss_admin():
+    html = Path(__file__).resolve().parent / "keangauss_admin.html"
+    if not html.is_file():
+        return JSONResponse({"error": "keangauss_admin.html not found"},
                             status_code=404)
     return Response(
         content=html.read_text(encoding="utf-8"),
@@ -1332,9 +1346,8 @@ async def keangauss_ballot_cast(request: Request):
     except Exception:
         return JSONResponse({"error": "invalid JSON body"}, status_code=400)
     bit = int(body.get("bit", 1))
-    params, x, h = _kg_ballot.generate_keypair()
-    ct, r = _kg_ballot.encrypt_bit(params, h, bit)
-    proof = _kg_ballot.prove_bit(params, h, ct, bit, r, _KG_ELECTION_ID)
+    ct, r = _kg_ballot.encrypt_bit(_KG_PARAMS, _KG_PUB_H, bit)
+    proof = _kg_ballot.prove_bit(_KG_PARAMS, _KG_PUB_H, ct, bit, r, _KG_ELECTION_ID)
     return {"bit": bit, "c1": str(ct.c1), "c2": str(ct.c2),
             "proof": {"a0": str(proof.a0), "b0": str(proof.b0),
                       "c0": str(proof.c0), "z0": str(proof.z0),
@@ -1349,7 +1362,6 @@ async def keangauss_ballot_verify(request: Request):
     except Exception:
         return JSONResponse({"error": "invalid JSON body"}, status_code=400)
     try:
-        params, _x, h = _kg_ballot.generate_keypair()
         ct = _kg_ballot.ElGamalCiphertext(
             c1=int(body.get("c1", "0")), c2=int(body.get("c2", "0")))
         p = body.get("proof") or {}
@@ -1358,7 +1370,7 @@ async def keangauss_ballot_verify(request: Request):
             c0=int(p.get("c0", 0)), z0=int(p.get("z0", 0)),
             a1=int(p.get("a1", 0)), b1=int(p.get("b1", 0)),
             c1=int(p.get("c1", 0)), z1=int(p.get("z1", 0)))
-        valid = _kg_ballot.verify_bit_proof(params, h, ct, proof,
+        valid = _kg_ballot.verify_bit_proof(_KG_PARAMS, _KG_PUB_H, ct, proof,
                                             _KG_ELECTION_ID)
     except (ValueError, TypeError):
         valid = False
@@ -1372,7 +1384,6 @@ async def keangauss_tally(request: Request):
     except Exception:
         return JSONResponse({"error": "invalid JSON body"}, status_code=400)
     raw = body.get("ciphertexts") or []
-    params, x, h = _kg_ballot.generate_keypair()
     cts = []
     excluded = 0
     for item in raw:
@@ -1383,10 +1394,10 @@ async def keangauss_tally(request: Request):
             excluded += 1
     if not cts:
         return JSONResponse({"error": "no valid ciphertexts"}, status_code=400)
-    agg = _kg_ballot.homomorphic_add(params, cts)
-    tally = _kg_ballot.decrypt_tally(params, x, agg, len(cts))
-    proof = _kg_ballot.prove_tally(params, x, h, agg, tally, _KG_ELECTION_ID)
-    proof_valid = _kg_ballot.verify_tally_proof(params, h, agg, proof,
+    agg = _kg_ballot.homomorphic_add(_KG_PARAMS, cts)
+    tally = _kg_ballot.decrypt_tally(_KG_PARAMS, _KG_PRIV_X, agg, len(cts))
+    proof = _kg_ballot.prove_tally(_KG_PARAMS, _KG_PRIV_X, _KG_PUB_H, agg, tally, _KG_ELECTION_ID)
+    proof_valid = _kg_ballot.verify_tally_proof(_KG_PARAMS, _KG_PUB_H, agg, proof,
                                                  _KG_ELECTION_ID)
     return {"tally": tally, "valid_count": len(cts), "excluded_count": excluded,
             "proof_valid": proof_valid}
