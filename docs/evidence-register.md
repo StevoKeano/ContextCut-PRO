@@ -1,3 +1,5 @@
+> **Tagline:** Server-side cryptographic custody anchored on the BSV blockchain—with epoch-gated revocation, timed-loan expiry, and Ed25519 return-only handoffs.
+
 # ContextCut-PRO Vault Evidence Register
 
 Reviewed: 2026-12-31 | Environment: `openclaw` (`127.0.0.1:8790` live service kept untouched; PoCs run in `TemporaryDirectory` with isolated `CC_EPOCH_STORE_PATH`) | Independent audit: none claimed.
