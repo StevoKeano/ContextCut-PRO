@@ -10,6 +10,7 @@ DB, ownership ledger, and CC_EPOCH_STORE_PATH. Never touches
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -54,6 +55,15 @@ def decode(token: str) -> dict:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-txid", type=str, default=None,
+                        help="BSV testnet txid to verify via verify_anchor_v2")
+    parser.add_argument("--expected-root-hex", type=str, default=None,
+                        help="Expected 32-byte Merkle root (hex) for the anchor")
+    parser.add_argument("--min-confirmations", type=int, default=1,
+                        help="Minimum confirmations required for --verify-txid")
+    args = parser.parse_args()
+
     with tempfile.TemporaryDirectory(prefix="cc-epoch-poc-") as tmp:
         tmp_path = Path(tmp)
         vault = tmp_path / "vault"
@@ -145,6 +155,25 @@ def main() -> int:
 
     all_passed = all(item["pass"] for item in results)
     report = {"all_passed": all_passed, "steps": results}
+
+    if args.verify_txid:
+        from bsv_anchor import BsvTestnetAnchor
+
+        anchor = BsvTestnetAnchor()
+        verified = anchor.verify_anchor_v2(
+            args.verify_txid,
+            expected_root_hex=args.expected_root_hex,
+            min_confirmations=args.min_confirmations,
+        )
+        report["verify_anchor_v2"] = {
+            "txid": args.verify_txid,
+            "expected_root_hex": args.expected_root_hex,
+            "min_confirmations": args.min_confirmations,
+            "pass": bool(verified),
+        }
+        all_passed = all_passed and bool(verified)
+        report["all_passed"] = all_passed
+
     print(json.dumps(report, indent=2))
     return 0 if all_passed else 1
 
