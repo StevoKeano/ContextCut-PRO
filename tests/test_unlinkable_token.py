@@ -72,3 +72,29 @@ def test_double_spend_rejection():
     token_other = unblind(key, issue_blind_signature(key, blinded_other), r_other, token_bytes)
     ok3, _ = store.redeem(key, "elec-2", token_other)
     assert ok3 is True
+
+
+def test_nullifier_store_sqlite_persistence(tmp_path):
+    key = generate_issuer_keypair()
+    token_bytes = b"voter-token-1"
+    db_path = tmp_path / "nullifiers.db"
+
+    store = TokenNullifierStore(db_path)
+    blinded, r = blind(key, "elec-1", token_bytes)
+    token = unblind(key, issue_blind_signature(key, blinded), r, token_bytes)
+
+    ok, nullifier_hex = store.redeem(key, "elec-1", token)
+    assert ok is True
+    assert len(nullifier_hex) == 64
+    store.close()
+
+    store2 = TokenNullifierStore(db_path)
+    ok2, reason = store2.redeem(key, "elec-1", token)
+    assert (ok2, reason) == (False, "double_spend")
+
+    blinded_other, r_other = blind(key, "elec-1", b"voter-token-2")
+    token_other = unblind(key, issue_blind_signature(key, blinded_other), r_other, b"voter-token-2")
+    ok3, nullifier_other = store2.redeem(key, "elec-1", token_other)
+    assert ok3 is True
+    assert len(nullifier_other) == 64
+    store2.close()

@@ -15,7 +15,9 @@ from __future__ import annotations
 import hashlib
 import math
 import secrets
+import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 
 
 # ---------------------------------------------------------------------------
@@ -140,10 +142,28 @@ def _gcd(a: int, b: int) -> int:
 
 
 class TokenNullifierStore:
-    """Minimal in-memory nullifier store (SQLite persistence not required yet)."""
+    """Nullifier store with optional SQLite persistence."""
 
-    def __init__(self) -> None:
-        self._nullifiers: set[str] = set()
+    def __init__(self, db_path: str | Path | None = None) -> None:
+        self._db_path = db_path
+        if db_path is None:
+            self._nullifiers: set[str] = set()
+            self._conn: sqlite3.Connection | None = None
+        else:
+            self._nullifiers = set()
+            self._conn = sqlite3.connect(str(db_path))
+            if str(db_path) != ":memory:":
+                self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS token_nullifiers (
+                    election_id TEXT NOT NULL,
+                    nullifier_hex TEXT NOT NULL,
+                    PRIMARY KEY (election_id, nullifier_hex)
+                )
+                """
+            )
+            self._conn.commit()
 
     def redeem(self, key: IssuerKeypair, election_id: str, token: UnblindedToken) -> tuple[bool, str]:
         """Verify the token and record its nullifier, rejecting double spends."""
@@ -152,7 +172,27 @@ class TokenNullifierStore:
         nullifier = hashlib.sha256(
             f"{election_id}|".encode() + token.token_bytes
         ).hexdigest()
-        if nullifier in self._nullifiers:
+        if self._conn is None:
+            if nullifier in self._nullifiers:
+                return (False, "double_spend")
+            self._nullifiers.add(nullifier)
+            return (True, nullifier)
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO token_nullifiers (election_id, nullifier_hex) VALUES (?, ?)",
+            (election_id, nullifier),
+        )
+        self._conn.commit()
+        if cur.rowcount == 0:
             return (False, "double_spend")
-        self._nullifiers.add(nullifier)
         return (True, nullifier)
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+    def __enter__(self) -> "TokenNullifierStore":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
