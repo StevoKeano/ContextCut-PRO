@@ -1205,6 +1205,193 @@ async def viewer_html():
     )
 
 
+# ---------------------------------------------------------------------------
+# KEANGAUSS Voting preview (additive; existing routes untouched)
+# ---------------------------------------------------------------------------
+
+import bsv_script_state as _kg_state
+import ballot_crypto as _kg_ballot
+import unlinkable_token as _kg_token
+
+_KG_ELECTION_ID = "keangauss-preview-001"
+_KG_SIGNER_SECRET = b"keangauss-preview-secret"
+_KG_SIGNER_PUBKEY_HEX = "00" * 32
+_KG_NULLIFIER_DB = _vault_dir() / "keangauss_nullifiers.sqlite3"
+
+
+def _kg_election_state(phase: str, version: int) -> _kg_state.ElectionState:
+    state = _kg_state.ElectionState(
+        election_id=_KG_ELECTION_ID, phase=phase, state_hash="", version=version)
+    return _kg_state.ElectionState(
+        election_id=state.election_id, phase=state.phase,
+        state_hash=_kg_state.hash_state(state), version=state.version)
+
+
+def _kg_state_json(state: _kg_state.ElectionState) -> dict:
+    return {"election_id": state.election_id, "phase": state.phase,
+            "state_hash": state.state_hash, "version": state.version}
+
+
+@app.get("/keangauss-preview")
+async def keangauss_preview():
+    html = Path(__file__).resolve().parent / "tile_viewer_keangauss_preview.html"
+    if not html.is_file():
+        return JSONResponse({"error": "tile_viewer_keangauss_preview.html not found"},
+                            status_code=404)
+    return Response(
+        content=html.read_text(encoding="utf-8"),
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+@app.get("/api/keangauss/state")
+async def keangauss_state():
+    return _kg_state_json(_kg_election_state("OPEN", 1))
+
+
+@app.post("/api/keangauss/transition")
+async def keangauss_transition(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    current_phase = str(body.get("phase", "OPEN"))
+    current_version = int(body.get("version", 1))
+    prev = _kg_election_state(current_phase, current_version)
+    allowed = _kg_state.VALID_TRANSITIONS.get(prev.phase, ())
+    if not allowed:
+        return JSONResponse({"ok": False, "reason": "no further transitions",
+                             **_kg_state_json(prev)}, status_code=409)
+    next_phase = allowed[0]
+    nxt = _kg_election_state(next_phase, prev.version + 1)
+    sig = _kg_state.sign_transition(_KG_SIGNER_SECRET, prev, nxt)
+    locking = _kg_state.build_locking_script(prev, _KG_SIGNER_PUBKEY_HEX)
+    unlocking = _kg_state.build_unlocking_script(nxt, _KG_SIGNER_PUBKEY_HEX, sig)
+    ok, reason = _kg_state.eval_state_transition(locking, unlocking,
+                                                  _KG_SIGNER_SECRET)
+    return {"ok": ok, "reason": reason, **_kg_state_json(nxt)}
+
+
+_KG_ISSUER_KEY_FILE = _vault_dir() / "keangauss_issuer_key.json"
+
+
+def _kg_issuer_key() -> _kg_token.IssuerKeypair:
+    if _KG_ISSUER_KEY_FILE.is_file():
+        import json as _kg_json
+        data = _kg_json.loads(_KG_ISSUER_KEY_FILE.read_text(encoding="utf-8"))
+        return _kg_token.IssuerKeypair(n=int(data["n"], 16),
+                                        e=int(data["e"], 16),
+                                        d=int(data["d"], 16))
+    key = _kg_token.generate_issuer_keypair()
+    import json as _kg_json
+    _KG_ISSUER_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _KG_ISSUER_KEY_FILE.write_text(_kg_json.dumps(
+        {"n": format(key.n, "x"), "e": format(key.e, "x"),
+         "d": format(key.d, "x")}), encoding="utf-8")
+    return key
+
+
+@app.post("/api/keangauss/token/issue")
+async def keangauss_token_issue():
+    key = _kg_issuer_key()
+    token_bytes = secrets.token_bytes(16)
+    blinded, r = _kg_token.blind(key, _KG_ELECTION_ID, token_bytes)
+    blinded_sig = _kg_token.issue_blind_signature(key, blinded)
+    token = _kg_token.unblind(key, blinded_sig, r, token_bytes)
+    return {"token_hex": token.token_bytes.hex(),
+            "signature_hex": format(token.signature, "x"),
+            "verified": _kg_token.verify_token(key, _KG_ELECTION_ID, token)}
+
+
+@app.post("/api/keangauss/token/redeem")
+async def keangauss_token_redeem(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    token_hex = str(body.get("token_hex", ""))
+    signature_hex = str(body.get("signature_hex", ""))
+    if not token_hex or not signature_hex:
+        return JSONResponse({"error": "token_hex and signature_hex required"},
+                            status_code=400)
+    key = _kg_issuer_key()
+    token = _kg_token.UnblindedToken(
+        token_bytes=bytes.fromhex(token_hex),
+        signature=int(signature_hex, 16))
+    with _kg_token.TokenNullifierStore(_KG_NULLIFIER_DB) as store:
+        ok, detail = store.redeem(key, _KG_ELECTION_ID, token)
+    return {"ok": ok, "nullifier_hex": detail if ok else "",
+            "reason": "" if ok else detail}
+
+
+@app.post("/api/keangauss/ballot/cast")
+async def keangauss_ballot_cast(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    bit = int(body.get("bit", 1))
+    params, x, h = _kg_ballot.generate_keypair()
+    ct, r = _kg_ballot.encrypt_bit(params, h, bit)
+    proof = _kg_ballot.prove_bit(params, h, ct, bit, r, _KG_ELECTION_ID)
+    return {"bit": bit, "c1": str(ct.c1), "c2": str(ct.c2),
+            "proof": {"a0": str(proof.a0), "b0": str(proof.b0),
+                      "c0": str(proof.c0), "z0": str(proof.z0),
+                      "a1": str(proof.a1), "b1": str(proof.b1),
+                      "c1": str(proof.c1), "z1": str(proof.z1)}}
+
+
+@app.post("/api/keangauss/ballot/verify")
+async def keangauss_ballot_verify(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    try:
+        params, _x, h = _kg_ballot.generate_keypair()
+        ct = _kg_ballot.ElGamalCiphertext(
+            c1=int(body.get("c1", "0")), c2=int(body.get("c2", "0")))
+        p = body.get("proof") or {}
+        proof = _kg_ballot.ChaumPedersenORProof(
+            a0=int(p.get("a0", 0)), b0=int(p.get("b0", 0)),
+            c0=int(p.get("c0", 0)), z0=int(p.get("z0", 0)),
+            a1=int(p.get("a1", 0)), b1=int(p.get("b1", 0)),
+            c1=int(p.get("c1", 0)), z1=int(p.get("z1", 0)))
+        valid = _kg_ballot.verify_bit_proof(params, h, ct, proof,
+                                            _KG_ELECTION_ID)
+    except (ValueError, TypeError):
+        valid = False
+    return {"valid": valid}
+
+
+@app.post("/api/keangauss/tally")
+async def keangauss_tally(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    raw = body.get("ciphertexts") or []
+    params, x, h = _kg_ballot.generate_keypair()
+    cts = []
+    excluded = 0
+    for item in raw:
+        try:
+            cts.append(_kg_ballot.ElGamalCiphertext(
+                c1=int(item.get("c1", "0")), c2=int(item.get("c2", "0"))))
+        except (ValueError, TypeError):
+            excluded += 1
+    if not cts:
+        return JSONResponse({"error": "no valid ciphertexts"}, status_code=400)
+    agg = _kg_ballot.homomorphic_add(params, cts)
+    tally = _kg_ballot.decrypt_tally(params, x, agg, len(cts))
+    proof = _kg_ballot.prove_tally(params, x, h, agg, tally, _KG_ELECTION_ID)
+    proof_valid = _kg_ballot.verify_tally_proof(params, h, agg, proof,
+                                                 _KG_ELECTION_ID)
+    return {"tally": tally, "valid_count": len(cts), "excluded_count": excluded,
+            "proof_valid": proof_valid}
+
+
 def main() -> None:
     import uvicorn
     port = int(os.environ.get("CC_TILE_GATE_PORT", "8790"))

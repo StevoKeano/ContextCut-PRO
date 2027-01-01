@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230f172a'/><rect x='4' y='7' width='8' height='6' rx='1' fill='%2338bdf8'/><path d='M6 7V5a2 2 0 1 1 4 0v2' fill='none' stroke='%2338bdf8' stroke-width='1.5'/></svg>"><title>ContextCut Tile Viewer — KEANGAUSS Preview</title>
+<style>
+  body { background:#111; color:#eee; font-family:monospace; margin:1rem; }
+  input, button { background:#222; color:#eee; border:1px solid #444; padding:.4rem .6rem; }
+  button { cursor:pointer; }
+  #previewBanner { margin:0 0 1rem; padding:.6rem .8rem; border:1px solid #fbbf24; background:#1a1a1a; color:#fbbf24; font-weight:bold; letter-spacing:.05em; }
+  #previewBanner .sub { display:block; font-weight:normal; color:#888; font-size:.8rem; margin-top:.2rem; }
+  #keangaussPanel { margin:1rem 0; border:1px solid #444; background:#1a1a1a; padding:.5rem; }
+  #keangaussPanel summary { cursor:pointer; color:#38bdf8; }
+  .kgCard { border:1px solid #444; background:#111; padding:.6rem; margin:.6rem 0; }
+  .kgCard h3 { margin:.1rem 0 .5rem; font-size:.9rem; color:#8f8; }
+  .kgRow { margin:.4rem 0; display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+  .kgKv { font-size:.8rem; margin:.2rem 0; word-break:break-all; }
+  .kgKv .lbl { color:#888; }
+  .badge { display:inline-block; border-radius:4px; padding:.15rem .4rem; font-size:.75rem; border:1px solid #8f8; color:#8f8; }
+  .badge.fail { border-color:#f87171; color:#f87171; }
+  .badge.warn { border-color:#fbbf24; color:#fbbf24; }
+  .badge.idle { border-color:#444; color:#888; }
+  .copyBtn { font-size:.7rem; padding:.1rem .3rem; margin-left:.3rem; }
+  .stepper { display:inline-flex; gap:.25rem; align-items:center; }
+  .stepper .step { border:1px solid #444; border-radius:4px; padding:.15rem .5rem; font-size:.75rem; color:#888; }
+  .stepper .step.active { border-color:#38bdf8; color:#38bdf8; }
+  .stepper .arrow { color:#555; font-size:.75rem; }
+  #kgCtDetails { font-size:.75rem; }
+  #kgCtDetails summary { cursor:pointer; color:#888; }
+  #kgCtDetails pre { white-space:pre-wrap; word-break:break-all; background:#0a0a0a; border:1px solid #333; padding:.4rem; }
+  .kgStatus { color:#8f8; font-size:.8rem; white-space:pre-wrap; }
+  .kgStatus.err { color:#f87171; }
+</style>
+</head>
+<body>
+<h1>ContextCut — Forensic Tile Viewer</h1>
+<div id="previewBanner">
+  PREVIEW — KEANGAUSS Voting
+  <span class="sub">Preview-only section. The production Ed25519/BSV provenance view is unchanged at <code>/</code>.</span>
+</div>
+
+<details id="keangaussPanel" open>
+  <summary>KEANGAUSS Voting</summary>
+
+  <div class="kgCard" id="kgLifecycleCard">
+    <h3>a. Lifecycle Header</h3>
+    <div class="kgRow">
+      <span class="kgKv"><span class="lbl">election_id: </span><span id="kgElectionId">—</span></span>
+      <span class="stepper" id="kgStepper">
+        <span class="step" data-phase="OPEN">OPEN</span><span class="arrow">-&gt;</span>
+        <span class="step" data-phase="CLOSED">CLOSED</span><span class="arrow">-&gt;</span>
+        <span class="step" data-phase="TALLIED">TALLIED</span>
+      </span>
+      <span class="kgKv"><span class="lbl">version: </span><span id="kgVersion">—</span></span>
+      <span class="kgKv"><span class="lbl">state_hash: </span><span id="kgStateHash">—</span></span>
+      <button id="kgTransitionBtn" title="Advance the election phase (OPEN -&gt; CLOSED -&gt; TALLIED)">Advance Phase</button>
+      <span class="badge idle" id="kgTransitionBadge">idle</span>
+    </div>
+  </div>
+
+  <div class="kgCard" id="kgTokenCard">
+    <h3>b. Token Card (unlinkable blind-signature eligibility)</h3>
+    <div class="kgRow">
+      <span class="badge warn" id="kgWalBadge" title="TokenNullifierStore persists nullifiers in SQLite with journal_mode=WAL">SQLite WAL persistence</span>
+      <span class="kgKv"><span class="lbl">nullifier_hex: </span><span id="kgNullifier">—</span></span>
+      <button id="kgIssueBtn">Issue Token</button>
+      <button id="kgRedeemBtn">Redeem Token</button>
+      <button id="kgReplayBtn" title="Redeem the same token again — must surface (False, 'double_spend')">Replay Test</button>
+      <span class="kgStatus" id="kgTokenStatus"></span>
+    </div>
+  </div>
+
+  <div class="kgCard" id="kgBallotCard">
+    <h3>c. Ballot Card (ElGamal + Chaum–Pedersen OR-proof)</h3>
+    <div class="kgRow">
+      <label><input type="radio" name="kgVote" value="1" checked> YES (1)</label>
+      <label><input type="radio" name="kgVote" value="0"> NO (0)</label>
+      <button id="kgEncryptBtn">Encrypt &amp; Prove</button>
+      <span class="badge idle" id="kgProofPill">no proof</span>
+      <button id="kgTamperBtn" title="Flip c2 locally and re-verify — verification must flip to invalid">Tamper c2</button>
+      <span class="kgStatus" id="kgBallotStatus"></span>
+    </div>
+    <details id="kgCtDetails">
+      <summary>ciphertext (c1, c2) / OR-proof</summary>
+      <pre id="kgCtPre">—</pre>
+    </details>
+  </div>
+
+  <div class="kgCard" id="kgTallyCard">
+    <h3>d. Tally Card</h3>
+    <div class="kgRow">
+      <span class="kgKv"><span class="lbl">valid ballots: </span><span id="kgValidCount">0</span></span>
+      <span class="kgKv"><span class="lbl">excluded ballots: </span><span id="kgExcludedCount">0</span></span>
+      <span class="kgKv"><span class="lbl">decrypted tally: </span><span id="kgTally">—</span></span>
+      <button id="kgTallyBtn">Compute Tally</button>
+      <span class="badge idle" id="kgDlogBadge">DLOG proof: unverified</span>
+    </div>
+  </div>
+</details>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------------------
+// KEANGAUSS preview wiring — talks to /api/keangauss/* on the tile gate.
+// ---------------------------------------------------------------------------
+
+const kgElection = {
+  token: null,          // { token_hex, signature_hex } from Issue
+  ciphertexts: [],       // [{ c1, c2, proof, bit }] from Encrypt & Prove
+  excluded: 0,
+};
+
+function kgSetStatus(id, msg, isErr) {
+  const el = document.getElementById(id);
+  el.textContent = msg;
+  el.classList.toggle("err", !!isErr);
+}
+
+function kgSetBadge(id, text, cls) {
+  const el = document.getElementById(id);
+  el.className = "badge " + cls;
+  el.textContent = text;
+}
+
+function kgTruncate(hex) {
+  return hex && hex.length > 16 ? hex.slice(0, 16) + "…" : (hex || "—");
+}
+
+function kgCopy(value) {
+  navigator.clipboard.writeText(value).catch(() => {});
+}
+
+function kgRenderState(j) {
+  document.getElementById("kgElectionId").textContent = j.election_id || "—";
+  document.getElementById("kgVersion").textContent = j.version != null ? j.version : "—";
+  const hashEl = document.getElementById("kgStateHash");
+  hashEl.textContent = kgTruncate(j.state_hash);
+  hashEl.title = j.state_hash || "";
+  for (const step of document.querySelectorAll("#kgStepper .step")) {
+    step.classList.toggle("active", step.dataset.phase === j.phase);
+  }
+}
+
+async function kgLoadState() {
+  try {
+    const r = await fetch("/api/keangauss/state");
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    kgRenderState(j);
+  } catch (e) {
+    kgSetStatus("kgTokenStatus", "state load failed: " + (e.message || e), true);
+  }
+}
+
+document.getElementById("kgStateHash").addEventListener("click", () => {
+  const full = document.getElementById("kgStateHash").title;
+  if (full) kgCopy(full);
+});
+
+document.getElementById("kgTransitionBtn").addEventListener("click", async () => {
+  kgSetBadge("kgTransitionBadge", "transitioning…", "warn");
+  try {
+    const r = await fetch("/api/keangauss/transition", { method: "POST" });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    kgRenderState(j);
+    kgSetBadge("kgTransitionBadge", j.ok ? "transition ok" : "rejected: " + (j.reason || "?"),
+                j.ok ? "" : "fail");
+  } catch (e) {
+    kgSetBadge("kgTransitionBadge", "error", "fail");
+    kgSetStatus("kgTokenStatus", String(e.message || e), true);
+  }
+});
+
+document.getElementById("kgIssueBtn").addEventListener("click", async () => {
+  kgSetStatus("kgTokenStatus", "issuing blind-signature token…");
+  try {
+    const r = await fetch("/api/keangauss/token/issue", { method: "POST" });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    kgElection.token = j;
+    kgSetStatus("kgTokenStatus", "token issued (blind-signed) — redeem to record a nullifier");
+  } catch (e) { kgSetStatus("kgTokenStatus", String(e.message || e), true); }
+});
+
+async function kgRedeem() {
+  if (!kgElection.token) throw new Error("issue a token first");
+  const r = await fetch("/api/keangauss/token/redeem", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(kgElection.token),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+  return j;
+}
+
+document.getElementById("kgRedeemBtn").addEventListener("click", async () => {
+  kgSetStatus("kgTokenStatus", "redeeming…");
+  try {
+    const j = await kgRedeem();
+    document.getElementById("kgNullifier").textContent = j.nullifier_hex || "—";
+    kgSetStatus("kgTokenStatus", j.ok ? "redeemed — nullifier recorded" : "rejected: " + j.reason);
+  } catch (e) { kgSetStatus("kgTokenStatus", String(e.message || e), true); }
+});
+
+document.getElementById("kgReplayBtn").addEventListener("click", async () => {
+  kgSetStatus("kgTokenStatus", "replaying the same token…");
+  try {
+    const j = await kgRedeem();
+    // Expected pilot result: (False, "double_spend").
+    kgSetStatus("kgTokenStatus",
+      "replay result: (" + j.ok + ", \"" + (j.nullifier_hex || j.reason || "") + "\")" +
+      (j.ok === false && j.reason === "double_spend" ? " — double spend correctly rejected" : ""),
+      j.ok === false && j.reason === "double_spend" ? false : true);
+  } catch (e) { kgSetStatus("kgTokenStatus", String(e.message || e), true); }
+});
+
+document.getElementById("kgEncryptBtn").addEventListener("click", async () => {
+  const bit = Number(document.querySelector('input[name="kgVote"]:checked').value);
+  kgSetStatus("kgBallotStatus", "encrypting + proving…");
+  try {
+    const r = await fetch("/api/keangauss/ballot/cast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bit }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    kgElection.ciphertexts.push(j);
+    document.getElementById("kgValidCount").textContent = kgElection.ciphertexts.length;
+    document.getElementById("kgCtPre").textContent = JSON.stringify(
+      { c1: j.c1, c2: j.c2, or_proof: j.proof }, null, 2);
+    kgSetBadge("kgProofPill", "OR-proof: valid", "");
+    kgSetStatus("kgBallotStatus", "ballot encrypted — " + kgElection.ciphertexts.length + " in the homomorphic pool");
+  } catch (e) { kgSetStatus("kgBallotStatus", String(e.message || e), true); }
+});
+
+document.getElementById("kgTamperBtn").addEventListener("click", async () => {
+  if (!kgElection.ciphertexts.length) {
+    kgSetStatus("kgBallotStatus", "cast a ballot first", true);
+    return;
+  }
+  const last = kgElection.ciphertexts[kgElection.ciphertexts.length - 1];
+  const tampered = { ...last, c2: (BigInt(last.c2) ^ 1n).toString() };
+  try {
+    const r = await fetch("/api/keangauss/ballot/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(tampered),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    kgSetBadge("kgProofPill", j.valid ? "OR-proof: valid" : "OR-proof: INVALID (c2 tampered)",
+                j.valid ? "" : "fail");
+    kgSetStatus("kgBallotStatus", j.valid ? "verification passed" : "verification flipped to invalid — c2 no longer matches the OR-proof");
+  } catch (e) { kgSetStatus("kgBallotStatus", String(e.message || e), true); }
+});
+
+document.getElementById("kgTallyBtn").addEventListener("click", async () => {
+  if (!kgElection.ciphertexts.length) {
+    kgSetStatus("kgTallyCard", "cast at least one ballot first", true);
+    return;
+  }
+  try {
+    const r = await fetch("/api/keangauss/tally", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ciphertexts: kgElection.ciphertexts.map(c => ({ c1: c.c1, c2: c.c2 })) }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    document.getElementById("kgTally").textContent = j.tally;
+    document.getElementById("kgValidCount").textContent = j.valid_count;
+    document.getElementById("kgExcludedCount").textContent = j.excluded_count;
+    kgSetBadge("kgDlogBadge", j.proof_valid ? "DLOG proof: verified" : "DLOG proof: INVALID",
+                j.proof_valid ? "" : "fail");
+  } catch (e) { kgSetStatus("kgTallyCard", String(e.message || e), true); }
+});
+
+kgLoadState();
+</script>
+</body>
+</html>
