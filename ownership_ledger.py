@@ -2,7 +2,7 @@
 ownership_ledger.py — cryptographic ownership ledger for ContextCut PRO.
 
 Append-only, hash-chained ownership transactions (Ed25519 signatures) backed
-by SQLite.  Modeled on the INTEGYRS-style Ownership Layer: every MINT /
+by SQLite.  Modeled on the KEANGAUSS-style Ownership Layer: every MINT /
 FREEZE / TRANSFER is a signed transaction chained to its predecessor via
 ``prev_tx_hash``, giving a tamper-evident history per document.
 

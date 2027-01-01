@@ -1,4 +1,4 @@
-"""Tests for integyrs gate/vault/key/SPV/claim subsystems.
+"""Tests for keangauss gate/vault/key/SPV/claim subsystems.
 
 Uses pytest + Python stdlib only. Each subsystem is skipped gracefully
 if the module is not present in the environment.
