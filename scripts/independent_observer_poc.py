@@ -272,15 +272,24 @@ def _run_self_test():
     cases.append({"case": "spv_header_tampered", "expected": False, "got": r,
                   "passed": r is False})
 
-    # Case 9/10: SPV Merkle branch (2-leaf and 3-leaf odd-duplication)
+    # Case 9/10: SPV Merkle branch (2-leaf and 3-leaf odd-duplication).
+    # Vectors are true Bitcoin/BSV display big-endian hex: raw internal LE
+    # hashes are combined via double_sha256(left_le + right_le), then passed
+    # as raw[::-1].hex().
+    def _dsha(left: bytes, right: bytes) -> bytes:
+        return hashlib.sha256(hashlib.sha256(left + right).digest()).digest()
+
+    def _be(raw: bytes) -> str:
+        return raw[::-1].hex()
+
     leaf0 = bytes([0x11] * 32)
     leaf1 = bytes([0x22] * 32)
-    root2 = hashlib.sha256(hashlib.sha256(leaf1 + leaf0).digest()).digest()
-    r = verify_merkle_branch(leaf0.hex(), [leaf1.hex()], 0, root2.hex())
+    root2 = _dsha(leaf0, leaf1)
+    r = verify_merkle_branch(_be(leaf0), [_be(leaf1)], 0, _be(root2))
     cases.append({"case": "spv_merkle_valid", "expected": True, "got": r,
                   "passed": r is True})
-    r = verify_merkle_branch(leaf0.hex(), [leaf1.hex()], 0,
-                              bytes([0x33] * 32).hex())
+    r = verify_merkle_branch(_be(leaf0), [_be(leaf1)], 0,
+                              _be(bytes([0x33] * 32)))
     cases.append({"case": "spv_merkle_tampered", "expected": False, "got": r,
                   "passed": r is False})
 
@@ -289,16 +298,34 @@ def _run_self_test():
     # root = H(node01||node22). For tx_index=2 the level-1 sibling is a
     # duplicate of the leaf itself ("*"), level-2 sibling is node01 (L).
     leaf2 = bytes([0x44] * 32)
-    node01 = hashlib.sha256(hashlib.sha256(leaf0 + leaf1).digest()).digest()
-    node22 = hashlib.sha256(hashlib.sha256(leaf2 + leaf2).digest()).digest()
-    root3 = hashlib.sha256(hashlib.sha256(node01 + node22).digest()).digest()
+    node01 = _dsha(leaf0, leaf1)
+    node22 = _dsha(leaf2, leaf2)
+    root3 = _dsha(node01, node22)
     r = verify_merkle_branch(
-        leaf2.hex(),
+        _be(leaf2),
         [{"hash": "*", "pos": "*"},
-         {"hash": node01.hex(), "pos": "L"}],
-        2, root3.hex())
+         {"hash": _be(node01), "pos": "L"}],
+        2, _be(root3))
     cases.append({"case": "spv_merkle_odd_duplication", "expected": True,
                   "got": r, "passed": r is True})
+
+    # Case 11b: string "*" sibling on leaf index 2 of a 3-leaf tree
+    r = verify_merkle_branch(
+        _be(leaf2), ["*", _be(node01)], 2, _be(root3))
+    cases.append({"case": "spv_merkle_string_star_odd", "expected": True,
+                  "got": r, "passed": r is True})
+
+    # Case 11c: string sibling list on leaf index 0 and index 1 of a
+    # 2-leaf tree; swapped tx_index must fail closed.
+    r = verify_merkle_branch(_be(leaf0), [_be(leaf1)], 0, _be(root2))
+    r_swapped = verify_merkle_branch(_be(leaf0), [_be(leaf1)], 1, _be(root2))
+    cases.append({"case": "spv_merkle_string_index_order", "expected": True,
+                  "got": r, "passed": r is True and r_swapped is False})
+
+    # Case 11d: out-of-range tx_index on a 2-leaf tree is rejected
+    r = verify_merkle_branch(_be(leaf0), [_be(leaf1)], 2, _be(root2))
+    cases.append({"case": "spv_merkle_oob_index_rejected", "expected": False,
+                  "got": r, "passed": r is False})
 
     # Case 12: unconfigured observer B fails closed
     os.environ.pop("BSV_OBSERVER_B_URL_TEMPLATE", None)

@@ -111,7 +111,11 @@ def _parse_hash_hex(value) -> bytes | None:
 
 def verify_merkle_branch(txid_hex: str, siblings: list, tx_index: int,
                          expected_merkle_root_hex: str) -> bool:
-    """Standard Bitcoin/BSV internal little-endian Merkle-branch verifier.
+    """Merkle-branch verifier taking display big-endian hex inputs.
+
+    txid_hex, sibling hashes, and expected_merkle_root_hex are display
+    big-endian hex (matching verify_block_header_hash's convention) and are
+    converted to internal little-endian bytes via [::-1] before hashing.
 
     siblings entries may be hex strings (positioned via tx_index LSB shift)
     or TSC-style dicts {"hash": hex, "pos": "L"|"R"}. A "*" hash means the
@@ -129,30 +133,49 @@ def verify_merkle_branch(txid_hex: str, siblings: list, tx_index: int,
         if not isinstance(siblings, list):
             return False
 
-        cur = txid
+        cur = txid[::-1]
         idx = tx_index
         for sibling in siblings:
+            is_dup = False
             if isinstance(sibling, dict):
-                sib_hash = _parse_hash_hex(sibling.get("hash"))
+                raw_hash = sibling.get("hash")
+                sib_hash = _parse_hash_hex(raw_hash)
                 pos = sibling.get("pos")
-                if pos == "*":
+                if raw_hash == "*" or pos == "*":
+                    if pos == "*" and isinstance(raw_hash, str) and raw_hash.strip() not in ("", "*"):
+                        return False
+                    if pos not in ("*", "R") or (idx & 1) != 0:
+                        return False
                     sib_hash = cur
+                    pos = "R"
+                    is_dup = True
                 elif pos not in ("L", "R"):
                     return False
             elif isinstance(sibling, str):
-                sib_hash = _parse_hash_hex(sibling)
-                pos = "L" if (idx & 1) == 0 else "R"
+                if sibling == "*":
+                    if (idx & 1) != 0:
+                        return False
+                    sib_hash = cur
+                    pos = "R"
+                    is_dup = True
+                else:
+                    sib_hash = _parse_hash_hex(sibling)
+                    pos = "R" if (idx & 1) == 0 else "L"
             else:
                 return False
             if sib_hash is None or len(sib_hash) != 32:
                 return False
+            if not is_dup:
+                sib_hash = sib_hash[::-1]
             if pos == "L":
                 cur = double_sha256(sib_hash + cur)
             else:
                 cur = double_sha256(cur + sib_hash)
             idx >>= 1
 
-        return cur == expected
+        if idx != 0:
+            return False
+        return hmac.compare_digest(cur, expected[::-1])
     except (ValueError, TypeError, AttributeError):
         return False
 
@@ -458,10 +481,21 @@ def verify_tx_spv_via_templates(txid_hex: str, expected_blockhash_hex: str, *,
         if len(header_bytes) != 80:
             result["error"] = "header: expected 80 bytes"
             return result
-        merkle_root_hex = header_bytes[36:68].hex()
+        merkle_root_hex = header_bytes[36:68][::-1].hex()
     except ValueError:
         result["error"] = "header: invalid hex"
         return result
+
+    proof_blockhash = proof.get("blockhash")
+    if isinstance(proof_blockhash, str) and proof_blockhash.strip():
+        if proof_blockhash.strip().lower() != expected_blockhash_hex.strip().lower():
+            result["error"] = "merkle proof blockhash mismatch"
+            return result
+    proof_root = proof.get("merkle_root")
+    if isinstance(proof_root, str) and proof_root.strip():
+        if proof_root.strip().lower() != merkle_root_hex:
+            result["error"] = "merkle proof root mismatch"
+            return result
 
     result["merkle_ok"] = verify_merkle_branch(
         txid_hex, proof["siblings"], proof["tx_index"], merkle_root_hex)
