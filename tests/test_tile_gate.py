@@ -814,3 +814,68 @@ def test_vault_tile_epoch_store_retired_device_and_stale_epoch(client, vault, mo
     resp_stale = _tile(client, _signed_token("dev-active-1", 1), doc_id=doc_id)
     assert resp_stale.status_code == 403, resp_stale.text
     assert resp_stale.json().get("error") == "STALE_EPOCH"
+
+
+def test_lease_and_renew_include_and_preserve_device_id_and_key_epoch(
+    client, vault, monkeypatch, tmp_path
+):
+    """Verify /api/vault/lease mints device_id/key_epoch and /api/vault/lease/renew preserves them."""
+    import jwt
+
+    from epoch_store import EpochStore
+    from key_epoch_draft import EpochPolicyState
+
+    doc_id = "sample.pdf"
+    owner_pubkey = "alice"
+    device_id = "dev-ipad-01"
+    expected_epoch = 3
+
+    db_path = tmp_path / "key_epochs_lease_claims.sqlite3"
+    store = EpochStore(db_path)
+    store.save(
+        EpochPolicyState(
+            doc_id=doc_id,
+            key_epoch=expected_epoch,
+            active_owner_pubkey=owner_pubkey,
+            recovery_pubkey=None,
+            quarantined=False,
+            retired_devices=set(),
+        )
+    )
+    monkeypatch.setenv("CC_EPOCH_STORE_PATH", str(db_path))
+
+    issued = client.post(
+        "/api/vault/lease",
+        json={
+            "user_id": owner_pubkey,
+            "doc_id": doc_id,
+            "device_id": device_id,
+        },
+    )
+    assert issued.status_code == 200, issued.text
+    issued_body = issued.json()
+
+    issued_claims = jwt.decode(
+        issued_body["lease_token"], "test-secret", algorithms=["HS256"]
+    )
+    assert issued_claims["sub"] == owner_pubkey
+    assert issued_claims["doc"] == doc_id
+    assert issued_claims["sid"] == issued_body["session_id"]
+    assert issued_claims["device_id"] == device_id
+    assert issued_claims["key_epoch"] == expected_epoch
+
+    renewed = client.post(
+        "/api/vault/lease/renew",
+        headers={"Authorization": f"Bearer {issued_body['lease_token']}"},
+    )
+    assert renewed.status_code == 200, renewed.text
+    renewed_body = renewed.json()
+
+    renewed_claims = jwt.decode(
+        renewed_body["lease_token"], "test-secret", algorithms=["HS256"]
+    )
+    assert renewed_claims["sub"] == owner_pubkey
+    assert renewed_claims["doc"] == doc_id
+    assert renewed_claims["sid"] == issued_body["session_id"]
+    assert renewed_claims["device_id"] == device_id
+    assert renewed_claims["key_epoch"] == expected_epoch
