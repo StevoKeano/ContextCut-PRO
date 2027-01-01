@@ -26,3 +26,5 @@ Reviewed: 2026-12-31 | Environment: `openclaw` (`127.0.0.1:8790` live service ke
 - **Two independent BSV testnet indexers / header-BEEF SPV proofs** (beyond WhatsOnChain JSON + raw hex).
 - **Native mobile client & OS capture protections** (Android/iOS render journals, screenshot/copy blocking, hardware attestation).
 - **Live multi-party public-testnet loan/return flows** (current `CC-E06` and `CC-E07` runs use isolated `TemporaryDirectory` ledgers and `noop` anchoring).
+
+> **Scope Boundary:** ContextCut-PRO Vault establishes server-side cryptographic custody, epoch gating, timed-loan expiry, and `bsv_testnet` anchor-verification parity (`CC-E01`–`CC-E07`) without claiming native Android/iOS clients, OS-level screenshot/capture blocking, or Play Integrity / App Attest hardware attestation.
