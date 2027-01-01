@@ -24,9 +24,20 @@ Reviewed: 2026-12-31 | Environment: `openclaw` (`127.0.0.1:8790` live service ke
 | `CC-E06` | Real-clock timed-loan expiry & auto-return | `scripts/timed_loan_expiry_poc.py` | **PASS** — `2027-01-01T01:48:42Z`–`01:48:47Z` (`ttl_seconds=2`): `pre_expiry_allowed: true`, `post_expiry_denied: true`, `auto_return_recorded: true`, `all_passed: true` | Isolated `TemporaryDirectory` run (zero writes to `/var/lib/contextcut/`). Returned `audit_events` list shows `["LEASE_ISSUED", "TILE_SERVED"]`; confirm whether expiry/auto-return is logged in a separate table or needs an explicit `EXPIRED`/`AUTO_RETURNED` audit event. |
 | `CC-E07` | Multi-party custody transfer & return-only revalidation | `scripts/multi_party_custody_poc.py` | **PASS** — Party A (`73eac7613868972b`) → Party B (`e3ef0575eaed51e4`) → Party A: `mint_party_a`, `transfer_a_to_b`, `party_b_active_custody`, `party_a_denied_active_custody` (`403`), `return_b_to_a`, `party_a_custody_restored`, `party_b_denied_after_return`, `return_only_revalidation` (`A: OK`, `B: DEVICE_RETIRED`), and `custody_chain_valid` (`MINT → TRANSFER → TRANSFER`) all `true` | Isolated `TemporaryDirectory` store with `CC_ANCHOR_BACKEND=noop`; does not broadcast new on-chain transactions or prove live multi-device custody. |
 
+### Server-Side Gap-Closure PoCs (`CC-E08`–`CC-E10`)
+
+| ID | Control / Claim | Artifact | Result (UTC) | Honest Caveat / Scope Limit |
+| :--- | :--- | :--- | :--- | :--- |
+| `CC-E08` | Adversarial refusal (replay, rollback, transfer, retirement) | `scripts/adversarial_refusal_poc.py` | **PASS** — `2027-01-01` (`exit=0`) | Isolated `TemporaryDirectory` store with zero writes to `/var/lib/contextcut/`; does not execute live multi-device attacks or broadcast on-chain transactions. |
+| `CC-E09` | Independent-observer `STATE_UNCERTAIN` gating | `scripts/independent_observer_poc.py` | **PASS** — `2027-01-01` (`exit=0`): pure `evaluate_observers()` 4/4 cases (`confirmed_chain`→`ALLOW`, `disagreement`/`mempool_only`/`observer_unavailable`→`STATE_UNCERTAIN`) | In-process stdlib decision-logic self-test (no HTTP servers or live second BSV testnet indexer beyond WhatsOnChain). |
+| `CC-E10` | 2-of-3 Shamir threshold committee with `(pubkey, epoch)` binding | `scripts/threshold_committee_poc.py` | **PASS** — `2027-01-01` (`exit=0`): `{"cases":{"single_share_fails":true,"any_two_shares_succeed":true,"stale_epoch_node_refuses":true,"colliding_recipient_denied":true},"all_passed":true}` | In-process 3-node stdlib simulation over $GF(2^{521}-1)$ with shared random slope `a1`; no networked committee nodes, HSM/MPC transport, or persistent share rotation. |
+
+*(Note: `scripts/demo_evidence_60s.sh` is added alongside these PoCs as a 5-step read-only runner for `CC-E01`–`CC-E07`.)*
+
 #### Still Not Yet Established
 - **Two independent BSV testnet indexers / header-BEEF SPV proofs** (beyond WhatsOnChain JSON + raw hex).
 - **Native mobile client & OS capture protections** (Android/iOS render journals, screenshot/copy blocking, hardware attestation).
 - **Live multi-party public-testnet loan/return flows** (current `CC-E06` and `CC-E07` runs use isolated `TemporaryDirectory` ledgers and `noop` anchoring).
+- **Distributed multi-host threshold committee & key-ceremony ops** (current `CC-E10` PoC is an in-process 3-node stdlib simulation without network transport, HSM-backed shares, or automated share rotation/persistence).
 
-> **Scope Boundary:** ContextCut-PRO Vault establishes server-side cryptographic custody, epoch gating, timed-loan expiry, and `bsv_testnet` anchor-verification parity (`CC-E01`–`CC-E07`) without claiming native Android/iOS clients, OS-level screenshot/capture blocking, or Play Integrity / App Attest hardware attestation.
+> **Scope Boundary:** ContextCut-PRO Vault establishes server-side cryptographic custody, epoch gating, timed-loan expiry, `bsv_testnet` anchor-verification parity, adversarial refusal checks, observer `STATE_UNCERTAIN` gating, and in-process 2-of-3 threshold-committee simulation (`CC-E01`–`CC-E10`) without claiming native Android/iOS clients, OS-level screenshot/capture blocking, or Play Integrity / App Attest hardware attestation.
