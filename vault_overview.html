@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ContextCut-PRO — Vault Overview</title>
+<style>
+  :root {
+    --slate-900: #0f172a;
+    --slate-800: #1e293b;
+    --slate-700: #334155;
+    --slate-600: #475569;
+    --slate-400: #94a3b8;
+    --slate-200: #e2e8f0;
+    --cyan: #22d3ee;
+    --cyan-dim: #0e7490;
+    --brass: #d4a94e;
+    --brass-dim: #92702a;
+    --amber: #f59e0b;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--slate-900);
+    color: var(--slate-200);
+    font-family: "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+  }
+  header {
+    background: linear-gradient(90deg, var(--slate-800), var(--slate-900));
+    border-bottom: 2px solid var(--brass);
+    padding: 1.25rem 2rem;
+  }
+  header h1 {
+    color: var(--cyan);
+    font-size: 1.6rem;
+    letter-spacing: 0.05em;
+  }
+  header h1 span { color: var(--brass); }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    background: var(--slate-800);
+    padding: 0.5rem 2rem;
+    border-bottom: 1px solid var(--slate-700);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  nav a {
+    color: var(--slate-400);
+    text-decoration: none;
+    padding: 0.5rem 0.9rem;
+    border-radius: 4px;
+    font-size: 0.9rem;
+    text-transform: capitalize;
+    transition: color 0.15s, background 0.15s;
+  }
+  nav a:hover { color: var(--cyan); background: var(--slate-700); }
+  nav a.active {
+    color: var(--slate-900);
+    background: var(--cyan);
+    font-weight: 600;
+  }
+  main { padding: 2rem; max-width: 1100px; margin: 0 auto; }
+  section[data-tab] { display: none; }
+  section[data-tab].visible { display: block; }
+  section[data-tab] h2 {
+    color: var(--brass);
+    border-bottom: 1px solid var(--slate-700);
+    padding-bottom: 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .placeholder {
+    color: var(--slate-400);
+    font-style: italic;
+    padding: 1rem;
+    border: 1px dashed var(--slate-600);
+    border-radius: 6px;
+  }
+  .arch-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1rem;
+    margin-top: 1.5rem;
+  }
+  .arch-box {
+    background: var(--slate-800);
+    border: 1px solid var(--cyan-dim);
+    border-radius: 8px;
+    padding: 1.25rem;
+  }
+  .arch-box h3 { color: var(--cyan); font-size: 1rem; margin-bottom: 0.5rem; }
+  .arch-box p { color: var(--slate-400); font-size: 0.85rem; }
+  .arch-box.proposed {
+    border: 2px dashed var(--amber);
+    background: rgba(245, 158, 11, 0.05);
+  }
+  .arch-box.proposed h3 { color: var(--amber); }
+  .arch-box.proposed h3::after {
+    content: " (proposed)";
+    font-size: 0.7rem;
+    color: var(--brass);
+    font-weight: 400;
+  }
+  .fact-list { list-style: none; margin-top: 1rem; }
+  .fact-list li {
+    background: var(--slate-800);
+    border-left: 3px solid var(--cyan-dim);
+    border-radius: 0 6px 6px 0;
+    padding: 0.75rem 1rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.9rem;
+    color: var(--slate-200);
+  }
+  .fact-list li strong { color: var(--cyan); }
+  .fact-list li code {
+    background: var(--slate-900);
+    color: var(--brass);
+    padding: 0.1rem 0.35rem;
+    border-radius: 3px;
+    font-size: 0.8rem;
+  }
+  .fact-list li.gap { border-left-color: var(--amber); }
+  .fact-list li.gap strong { color: var(--amber); }
+  .stat-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin: 1rem 0;
+  }
+  .stat {
+    background: var(--slate-800);
+    border: 1px solid var(--cyan-dim);
+    border-radius: 8px;
+    padding: 1rem 1.5rem;
+    text-align: center;
+    min-width: 140px;
+  }
+  .stat .num { color: var(--cyan); font-size: 1.6rem; font-weight: 700; display: block; }
+  .stat .lbl { color: var(--slate-400); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0; }
+  .filter-bar button {
+    background: var(--slate-800);
+    color: var(--slate-400);
+    border: 1px solid var(--slate-600);
+    border-radius: 4px;
+    padding: 0.4rem 0.9rem;
+    font-size: 0.8rem;
+    cursor: pointer;
+    text-transform: capitalize;
+  }
+  .filter-bar button:hover { color: var(--cyan); border-color: var(--cyan-dim); }
+  .filter-bar button.active { background: var(--cyan); color: var(--slate-900); border-color: var(--cyan); font-weight: 600; }
+  .evidence-item {
+    background: var(--slate-800);
+    border: 1px solid var(--slate-700);
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.85rem;
+  }
+  .evidence-item .tag {
+    display: inline-block;
+    font-size: 0.7rem;
+    padding: 0.1rem 0.5rem;
+    border-radius: 3px;
+    margin-right: 0.5rem;
+    background: var(--slate-700);
+    color: var(--cyan);
+  }
+  .evidence-item.unbuilt { border: 2px dashed var(--amber); }
+  .evidence-item.unbuilt .tag { background: rgba(245, 158, 11, 0.15); color: var(--amber); }
+  .evidence-item.hidden { display: none; }
+  .evidence-item .src { display: block; margin-top: 0.35rem; font-size: 0.7rem; color: var(--slate-400); }
+</style>
+</head>
+<body>
+<header>
+  <h1>ContextCut-<span>PRO</span> — Vault Overview</h1>
+</header>
+
+<nav id="tabnav">
+  <a href="#features" data-nav="features">Features</a>
+  <a href="#test" data-nav="test">Test</a>
+  <a href="#scarcity" data-nav="scarcity">Scarcity</a>
+  <a href="#technology" data-nav="technology">Technology</a>
+  <a href="#security" data-nav="security">Security</a>
+  <a href="#digital-id" data-nav="digital-id">Digital ID</a>
+  <a href="#voting" data-nav="voting">Voting</a>
+  <a href="#roadmap" data-nav="roadmap">Roadmap</a>
+  <a href="#evidence" data-nav="evidence">Evidence</a>
+</nav>
+
+<main>
+  <section data-tab="features" id="features">
+    <h2>Features</h2>
+    <ul class="fact-list">
+      <li><strong>FastAPI tile gate</strong> — <code>tile_gate.py</code> serves on <code>127.0.0.1:8790</code> with routes <code>/api/health</code>, <code>/keangauss-admin</code>, <code>/keangauss-preview</code>, and <code>/keangauss-tests</code>.</li>
+      <li><strong>JWT lease</strong> — 15-second TTL leases issued by the tile gate; closed via <code>/api/vault/lease/close</code>.</li>
+      <li><strong>Denial receipts</strong> — <code>_denial()</code> + <code>_refusal_receipt()</code> reuse <code>ReceiptStore.record_refusal()</code> with 9 reason codes: <code>OWNER_PUBKEY_INVALID</code>, <code>OWNER_REVOKED</code>, <code>TIER0_PROOF_REQUIRED</code>, <code>SIGNATURE_UNAUTHORIZED</code>, <code>LEASE_REVOKED</code>, <code>LEASE_DOC_MISMATCH</code>, <code>DEVICE_RETIRED</code>, <code>STALE_EPOCH</code>, <code>EPOCH_STORE_UNAVAILABLE</code> — while keeping the legacy <code>{"error": ...}</code> response shape.</li>
+      <li><strong>Expiry bookkeeping</strong> — <code>_record_expired_lease</code> writes <code>LEASE_EXPIRED</code> exactly once per session.</li>
+    </ul>
+  </section>
+
+  <section data-tab="test" id="test">
+    <h2>Test</h2>
+    <div class="stat-row">
+      <div class="stat"><span class="num">1,220</span><span class="lbl">Passed</span></div>
+      <div class="stat"><span class="num">12</span><span class="lbl">Skipped</span></div>
+      <div class="stat"><span class="num">71</span><span class="lbl">Warnings</span></div>
+    </div>
+    <ul class="fact-list">
+      <li><strong>Suite breakdown</strong> — <code>test_tile_gate.py</code> (46 tests), <code>test_keangauss_gates.py</code> (24 tests), <code>test_tile_gate_observer.py</code> (4 SPV template tests).</li>
+      <li><strong>Warnings</strong> — 71 warnings including PyJWT <code>InsecureKeyLength Warning</code> on 11-byte <code>"test-secret"</code> fixtures.</li>
+      <li><strong>CLOSED</strong> — pre→post expiry 401 transition verified via <code>test_lease_expiry_tile_401_after_ttl_clock_advance</code> (patches both <code>time.time</code> and <code>jwt.api_jwt.datetime</code>).</li>
+      <li><strong>CLOSED</strong> — former-holder denial post-transfer verified via <code>test_seller_lease_denied_after_transfer_to_buyer</code>.</li>
+      <li><strong>CLOSED</strong> — once-per-session <code>LEASE_EXPIRED</code> audit idempotency verified via <code>test_lease_expired_recorded_once_per_session</code>.</li>
+      <li class="gap"><strong>SKIP/XFAIL GATED</strong> — BEEF verification test in <code>tests/test_tile_gate_observer.py</code> gated on missing production <code>verify_tx_beef()</code>; no fake parser, unbuilt BEEF boundary preserved.</li>
+    </ul>
+  </section>
+
+  <section data-tab="scarcity" id="scarcity">
+    <h2>Scarcity</h2>
+    <ul class="fact-list">
+      <li><strong>Ownership ledger</strong> — <code>ownership_ledger.py</code> implements mint, freeze, transfer, Merkle batching, and anchoring.</li>
+      <li><strong>No OP_RETURN</strong> — E09/E11 anchors deliberately avoid OP_RETURN.</li>
+      <li><strong>Anchor format</strong> — <code>bsv_anchor.py</code> embeds <code>CC_VAULT\x00v2\x00&lt;32-byte root&gt;</code>.</li>
+    </ul>
+  </section>
+
+  <section data-tab="technology" id="technology">
+    <h2>Technology</h2>
+    <div class="arch-grid">
+      <div class="arch-box">
+        <h3>Owner key</h3>
+        <p>Ed25519 identity root for vault ownership.</p>
+      </div>
+      <div class="arch-box">
+        <h3>Ledger</h3>
+        <p><code>ownership_ledger.py</code> — mint, freeze, transfer, Merkle batching, anchoring.</p>
+      </div>
+      <div class="arch-box">
+        <h3>State observer</h3>
+        <p>Watches ledger state and gates access.</p>
+      </div>
+      <div class="arch-box">
+        <h3>Encrypted content</h3>
+        <p>Vault payload held behind the tile gate.</p>
+      </div>
+      <div class="arch-box">
+        <h3>Access committee</h3>
+        <p>Threshold-based access control layer.</p>
+      </div>
+      <div class="arch-box proposed">
+        <h3>Recipient endpoint</h3>
+        <p>Future hardware delivery target.</p>
+      </div>
+    </div>
+    <ul class="fact-list">
+      <li><strong>Deployment</strong> — <code>tile-gate.service</code> runs on <code>openclaw</code>.</li>
+    </ul>
+  </section>
+
+  <section data-tab="security" id="security">
+    <h2>Security</h2>
+    <ul class="fact-list">
+      <li><strong>Env prerequisites — PARTIAL / HARDENED</strong> — <code>_validate_lease_secret()</code> (fail-fast in prod, >=32-byte check; 64-char secret in <code>/etc/contextcut/tile-gate.env</code>) and <code>_check_receipt_vault_db()</code> advisory probe active on PID 869559; <code>CC_RECEIPT_VAULT_DB</code> and <code>CC_REFUSAL_SPOOL_JSONL</code> still not explicitly listed in env file output (deferred while Brad tests).</li>
+      <li><strong>Fail-open risk in <code>_refusal_receipt</code> — MITIGATED / DEGRADED</strong> — blanket <code>except</code> narrowed to <code>ImportError</code> + <code>(sqlite3.Error, OSError)</code> with structured <code>warnings.warn</code> log and JSONL spool fallback; still degraded spool rather than hard fail-closed 503.</li>
+      <li class="gap"><strong>OPEN</strong> — no independent audit: external review not yet performed; freeze commit + bundle threat model/vectors to close.</li>
+      <li class="gap"><strong>OPEN</strong> — no physical-phone attestation: software-only device binding; requires hardware-backed keystore/attestation + server verifier to close.</li>
+    </ul>
+  </section>
+
+  <section data-tab="digital-id" id="digital-id">
+    <h2>Digital ID</h2>
+    <ul class="fact-list">
+      <li><strong>Owner pubkey</strong> — Ed25519, 32 bytes.</li>
+      <li><strong>Identity binding</strong> — enforced via <code>_lease_identity_ok</code>.</li>
+      <li><strong>Device gates</strong> — <code>DEVICE_RETIRED</code>, <code>STALE_EPOCH</code>, and <code>EPOCH_STORE_UNAVAILABLE</code> reason codes gate access.</li>
+    </ul>
+  </section>
+
+  <section data-tab="voting" id="voting">
+    <h2>Voting</h2>
+    <div class="arch-grid">
+      <div class="arch-box">
+        <h3>Ballot crypto (implemented)</h3>
+        <p><code>ballot_crypto.py</code> (5,522 bytes, Jan 1) — stdlib-only ElGamal ballot tally over a synthetic 256-bit safe-prime group (<code>PILOT_P</code>/<code>PILOT_Q</code>/<code>PILOT_G</code>, pilot-only). Key primitives: <code>generate_keypair</code> (deterministic via seed), <code>encrypt_bit</code>, <code>homomorphic_add</code> (componentwise multiply), <code>decrypt_tally</code> (linear-scan recovery of the tally M).</p>
+      </div>
+      <div class="arch-box">
+        <h3>Zero-knowledge proofs (implemented)</h3>
+        <p>Chaum–Pedersen OR-proofs per ballot bit (<code>prove_bit</code>/<code>verify_bit_proof</code>, domain-separated by <code>election_id</code> via Fiat–Shamir), plus a Schnorr-style tally proof (<code>prove_tally</code>/<code>verify_tally_proof</code>) binding the decrypted sum to the aggregated ciphertext.</p>
+      </div>
+      <div class="arch-box">
+        <h3>Unlinkable eligibility tokens (implemented)</h3>
+        <p><code>unlinkable_token.py</code> (6,259 bytes) — RSA blind-signature flow: client blinds a token hash (<code>blind</code>), issuer blind-signs (<code>issue_blind_signature</code>, never sees token or blinding factor), client unblinds (<code>unblind</code>), verifier checks (<code>verify_token</code>). <code>TokenNullifierStore</code> (in-memory or SQLite/WAL) rejects double spends via per-election nullifiers.</p>
+      </div>
+      <div class="arch-box">
+        <h3>Tests</h3>
+        <p><code>tests/test_ballot_crypto.py</code> (2,382 bytes) — <strong>6 passed in 1.59s</strong>: deterministic keypair, invalid-bit rejection, valid OR-proofs for 0 and 1, wrong-election/tampered-ciphertext rejection, homomorphic tally + proof, wrong-sum tally-proof rejection. <code>tests/test_unlinkable_token.py</code> (3,644 bytes) — <strong>6 passed in 2.00s</strong>. Note: <code>tile_gate.py</code> imports <code>ballot_crypto</code> as <code>_kg_ballot</code> and <code>unlinkable_token</code> as <code>_kg_token</code> (lines 1365–1366).</p>
+      </div>
+      <div class="arch-box">
+        <h3>Wired FastAPI routes (tile_gate.py)</h3>
+        <p>Four verified routes are wired in <code>tile_gate.py</code>:</p>
+        <ol>
+          <li><code>POST /api/keangauss/token/issue</code></li>
+          <li><code>POST /api/keangauss/token/redeem</code></li>
+          <li><code>POST /api/keangauss/ballot/cast</code></li>
+          <li><code>POST /api/keangauss/ballot/verify</code></li>
+        </ol>
+      </div>
+      <div class="arch-box">
+        <h3>Keypair caveat (pilot-only)</h3>
+        <p>Line 1369: <code>_KG_PARAMS, _KG_PRIV_X, _KG_PUB_H = _kg_ballot.generate_keypair()</code> runs at module import/level rather than from a persisted election key store — pilot-only.</p>
+      </div>
+      <div class="arch-box">
+        <h3>Threshold committee harness (implemented)</h3>
+        <p><code>threshold_committee_harness.py</code> is now present in the workspace, verified by <code>tests/test_threshold_committee_harness.py</code> — <strong>5 passed in 1.60s</strong>: quorum recovery, insufficient-quorum rejection, VSS share checks, duplicate member IDs, and DLEQ rejection.</p>
+      </div>
+      <div class="arch-box">
+        <h3>Multi-party custody PoC (implemented)</h3>
+        <p><code>multi_party_custody_poc.py</code> is now an implemented PoC alongside <code>threshold_committee_harness.py</code>. It implements a k-of-m proposal state machine, canonical payload hash binding, an HMAC-SHA256 PoC signer (with an Ed25519 swap-in point), and replay/expiry/veto guards. Verified by <code>tests/test_multi_party_custody_poc.py</code>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section data-tab="roadmap" id="roadmap">
+    <h2>Roadmap</h2>
+    <ul class="fact-list">
+      <li><strong>Phase 1 — Complete</strong> — KEANGAUSS, <code>_denial</code>, boundary note, live 200 OK.</li>
+      <li><strong>Phase 2 — Partial / held for Brad</strong> — 32-byte test secret, env check, and 3 lease tests are done; <code>CC_RECEIPT_VAULT_DB</code> and <code>CC_REFUSAL_SPOOL_JSONL</code> are not yet in the service env file, and BSV_TESTNET_WIF rotation plus service restart remain deferred until Brad finishes testing.</li>
+      <li><strong>Phase 3 — Partial</strong> — <code>gate_errors.py</code> (<code>tests/test_gate_errors.py</code>: 4 passed in 1.53s), <code>verify_tx_beef.py</code> (<code>tests/test_verify_tx_beef.py</code>: 4 passed in 1.56s), and <code>stage_timer.py</code> (<code>tests/test_stage_timer.py</code>: monotonic <code>perf_counter</code> stage timings attached to success and refusal receipts) are now in the dev tree; full BRC-62 wire parsing and live <code>tile_gate.py</code> wiring remain pending.</li>
+      <li><strong>Phase 4 — Partial</strong> — <code>threshold_committee_harness.py</code> and <code>multi_party_custody_poc.py</code> are implemented as standalone PoC harnesses with 20 passed across the 4 voting/custody suites (ballot_crypto: 6, unlinkable_token: 6, threshold_committee_harness: 5, multi_party_custody_poc: 3), not yet wired into live production; physical-phone attestation and independent audit remain open.</li>
+    </ul>
+  </section>
+
+  <section data-tab="evidence" id="evidence">
+    <h2>Evidence</h2>
+    <div class="filter-bar" id="evidence-filter">
+      <button data-filter="all" class="active">All</button>
+      <button data-filter="offline">Offline-Regtest</button>
+      <button data-filter="testnet">Public Testnet</button>
+      <button data-filter="gap">Unbuilt-Gap</button>
+    </div>
+    <div id="evidence-list">
+      <div class="evidence-item" data-cat="offline"><span class="tag">CC-E01</span>Offline-Regtest evidence verified — demo_tier0.sh, ownership_ledger.py transfer checks, cc-commit-v1 receipts, prod_tx SQLite health checks. <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item" data-cat="offline"><span class="tag">CC-E02</span>Offline-Regtest evidence verified — demo_tier0.sh, ownership_ledger.py freeze checks, cc-commit-v1 receipts, prod_tx SQLite health checks. <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item" data-cat="offline"><span class="tag">CC-E03</span>Offline-Regtest evidence verified — demo_tier0.sh, ownership_ledger.py escrow checks, cc-commit-v1 receipts, prod_tx SQLite health checks. <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item" data-cat="testnet"><span class="tag">CC-E04</span>Public Testnet evidence verified — bsv_testnet MINT/TRANSFER smoke tests and bsv_anchor.py 12-test retry/backoff suite. <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item" data-cat="testnet"><span class="tag">CC-E05</span>Public Testnet evidence verified — contextcut-anchor-flush.service/.timer and BsvTestnetAnchor.verify_anchor_v2 root checks. <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item" data-cat="testnet"><span class="tag">CC-E06</span>Public Testnet evidence verified — Batch 1 Merkle root e1c56320f0cc487e882169a46c2147aa7d9abaa384557b74c110976ab3348270 anchored to txid f6a534ae9e2959cb0f511726305722cf8cb2303bcb917677555b10923a479aef (pin explorer link once verified). <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item" data-cat="gap"><span class="tag">CC-E07</span>Unbuilt gap (pending spec/harness). <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item" data-cat="gap"><span class="tag">CC-E08</span>Unbuilt gap (Dev-Tested / Unwired) — gate_errors.py (4 passed in 1.53s) and verify_tx_beef.py (4 passed in 1.56s) pass in dev; full BRC-62 wire parse and live tile_gate.py wiring pending. <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item" data-cat="gap"><span class="tag">CC-E09</span>Unbuilt gap (Dev-Tested / Unwired) — multi_party_custody_poc.py (3 passed in 1.59s) and E09 conflict/replay guards; live wiring pending. <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item" data-cat="gap"><span class="tag">CC-E10</span>Unbuilt gap (pending physical attestation and independent audit artifact). <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+      <div class="evidence-item unbuilt" data-cat="gap"><span class="tag">CC-E11</span>Unbuilt gap (Dev-Tested / Unwired) — E11 policies and stage_timer.py tested in dev; borrower-render failure, audit/attestation, and live spool/service wiring pending. <span class="src">Source: docs/evidence_log_snapshot.jsonl</span></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  var tabs = document.querySelectorAll('section[data-tab]');
+  var links = document.querySelectorAll('#tabnav a');
+
+  function activate(hash) {
+    var name = (hash || '').replace('#', '') || 'features';
+    var found = false;
+    tabs.forEach(function (s) {
+      var match = s.getAttribute('data-tab') === name;
+      s.classList.toggle('visible', match);
+      if (match) found = true;
+    });
+    if (!found) {
+      tabs[0].classList.add('visible');
+      name = tabs[0].getAttribute('data-tab');
+    }
+    links.forEach(function (a) {
+      a.classList.toggle('active', a.getAttribute('data-nav') === name);
+    });
+  }
+
+  window.addEventListener('hashchange', function () { activate(location.hash); });
+  activate(location.hash);
+
+  var filterBar = document.getElementById('evidence-filter');
+  if (filterBar) {
+    filterBar.addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-filter]');
+      if (!btn) return;
+      filterBar.querySelectorAll('button').forEach(function (b) {
+        b.classList.toggle('active', b === btn);
+      });
+      var f = btn.getAttribute('data-filter');
+      document.querySelectorAll('#evidence-list .evidence-item').forEach(function (item) {
+        item.classList.toggle('hidden', f !== 'all' && item.getAttribute('data-cat') !== f);
+      });
+    });
+  }
+})();
+</script>
+</body>
+</html>
